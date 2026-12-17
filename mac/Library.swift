@@ -6,6 +6,9 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     let id:String
     var watts:[Double]=[]
     var samples=0
+    var charge=0.0
+    var ticks:[Double]=[]
+    var voltage:[Double]=[],current:[Double]=[]
     var energy=0.0,seconds=0.0,peak=0.0
     var date=Date.distantPast
     var name:String {
@@ -32,8 +35,16 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
                 let c=String(decoding:bytes[start..<i],as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines).split(separator:",",omittingEmptySubsequences:false)
                 guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite else{continue}
                 peak=max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
-                if index%stride==0{watts.append(w)}
-                if watts.count>=1024 {watts=watts.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil};stride*=2}
+                charge=(Double(c[5]) ?? 0)*1000
+                if index%stride==0{
+                    ticks.append(seconds);watts.append(w)
+                    voltage.append(Double(c[0]) ?? 0);current.append(Double(c[1]) ?? 0)
+                }
+                if watts.count>=1024 {
+                    ticks=ticks.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
+                    current=current.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
+                    voltage=voltage.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
+                    watts=watts.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil};stride*=2}
                 index+=1;samples=index
             }
         }
@@ -50,6 +61,57 @@ struct Comparison:View {
                 }
             }
         }.chartYScale(domain:.automatic(includesZero:true))
+    }
+}
+struct SessionPreview:View {
+    let r:Recording
+    @State private var range=0
+    @State private var channel=2
+    var values:[Double]{channel==0 ? r.voltage : channel==1 ? r.current:r.watts}
+    var start:Double{range==0 ? 0:max(0,r.seconds-Double(range))}
+    var body:some View{
+        VStack(alignment:.leading,spacing:12){
+            Text("Session summary").font(.headline)
+            HStack{
+                metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
+                metric("Charge",num(r.charge,3)+" mAh",Ink.current)
+                metric("Peak power",num(r.peak,3)+" W",aqua)
+                metric("Elapsed",clockText(r.seconds*1000),.primary)
+            }.card(verticalPadding:12)
+            DisclosureGroup("Sampling"){
+                HStack{Text(r.samples.formatted()+" samples");Spacer()
+                    if r.seconds>0{Text(num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS average")}
+                }.padding(.top,6)
+            }
+            VStack{
+                HStack{
+                    Picker("Trace",selection:$channel){
+                        Text("Power (W)").tag(2);Text("Voltage (V)").tag(0);Text("Current (A)").tag(1)
+                    }.labelsHidden().frame(width:144)
+                    Spacer()
+                    Picker("Preview range",selection:$range){
+                        Text("1 min").tag(60);Text("5 min").tag(300);Text("15 min").tag(900);Text("All").tag(0)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:264)
+                }
+                let points=values
+                Chart{
+                    ForEach(r.ticks.indices.filter{r.ticks[$0]>=start},id:\.self){i in
+                        AreaMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i])).foregroundStyle(inks[channel].opacity(0.09))
+                        LineMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i])).foregroundStyle(inks[channel]).lineStyle(StrokeStyle(lineWidth:1.3))
+                    }
+                }.chartXAxis{
+                    AxisMarks(values:.automatic(desiredCount:5)){axis in
+                        AxisValueLabel{if let t=axis.as(Double.self){Text(String(clockText(t*1000).prefix(8)))}}
+                    }
+                }.chartYScale(domain:.automatic(includesZero:true)).frame(height:175)
+            }.card(verticalPadding:12)
+        }
+    }
+    func metric(_ label:String,_ value:String,_ color:Color)->some View{
+        VStack(alignment:.leading,spacing:4){
+            Text(label).foregroundStyle(TileInk.secondary)
+            Text(value).foregroundStyle(color).bold().monospacedDigit()
+        }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }
 struct Library:View {
@@ -133,12 +195,16 @@ struct Library:View {
                 HStack(spacing:7){
                     Text(dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name).font(.headline).lineLimit(1)
                     Button("Rename",systemImage:"pencil"){editing=editing==r.id ? nil:r.id}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
+                    if locked(r.id){
+                        Spacer()
+                        Text(r.id==info(16)||r.id==info(18) && flag(15) ? "● Recording":"● Session").foregroundStyle(Ink.efficiency).font(.caption)
+                    }
                     if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
                 }
                 Text(r.date.formatted(date:.abbreviated,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).foregroundStyle(TileInk.secondary)
                 HStack{
                     Button{expanded=expanded==r.id ? nil:r.id}label:{
-                        Image(systemName:expanded==r.id ? "chevron.down":"chevron.right")
+                        Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
                     }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
                     Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
                     Spacer()
@@ -173,7 +239,7 @@ struct Library:View {
         let selected=selection.contains(r.id)
         return VStack(spacing:10){
             HStack(spacing:10){
-                if locked(r.id){Image(systemName:"lock.fill").frame(width:20).help("Active recording")}
+                if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
                 Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).help("Open graph")
@@ -183,7 +249,7 @@ struct Library:View {
             }.buttonStyle(.bordered)
             if editing==r.id{TextField(r.name,text:field($labels,r.id)).onSubmit{editing=nil}}
             if open{
-                Comparison(rows:[r]).chartLegend(.hidden).chartForegroundStyleScale(range:[aqua]).frame(height:190)
+                SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
         }.card(tint:open ? aqua:.clear,verticalPadding:12)
@@ -212,11 +278,20 @@ struct Library:View {
             }
         }message:{r in Text(r.name+" will leave the list. The original CSV stays on disk.")}
         .task{
-            let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
-            for path in paths{
+            c2action(118)
+            var lastLocked=Set<String>()
+            while !Task.isCancelled{
+              let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
+              let active=Set(paths.filter{locked($0)})
+              selection.subtract(active)
+              for path in paths where active.contains(path) || lastLocked.contains(path) || !rows.contains(where:{$0.id==path}){
                 if Task.isCancelled{return}
                 let result=await Task.detached(priority:.utility){Recording(path)}.value
-                rows.append(result)
+                guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
+                if let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
+              }
+              lastLocked=active
+              try? await Task.sleep(for:.seconds(4))
             }
         }
     }

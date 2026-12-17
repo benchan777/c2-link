@@ -170,8 +170,8 @@ struct MonitorPage:View{
                     }
                     Spacer()
                     HStack(spacing:5){
-                        Circle().fill(flag(18) ? Ink.efficiency:TileInk.secondary).frame(width:7,height:7)
-                        Text(info(21)).lineLimit(1).foregroundStyle(flag(18) ? Ink.efficiency:TileInk.secondary)
+                        Circle().fill(flag(18) ? Ink.efficiency:Color.secondary).frame(width:7,height:7)
+                        Text(info(21)).lineLimit(1).foregroundStyle(flag(18) ? Ink.efficiency:Color.secondary)
                         if flag(15){Text(String(clockText(c2metric(4,3)).prefix(8))).monospacedDigit().foregroundStyle(TileInk.secondary)}
                     }.font(.caption)
                     Picker("Range",selection:$seconds){
