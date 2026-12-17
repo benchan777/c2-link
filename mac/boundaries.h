@@ -11,6 +11,8 @@ static void rebuildLive(Session *live,ActivityBase *base,Activity *g,int start,i
  for(int i=0;i<n;i++){
   Reading r=g->rows[(start+i)%PendingLimit];
   if(r.split)live->active=0;
+  if(i&&r.loss)linkInterrupted(live);
+  live->resumed=r.resumed;
   C2_Sample sample=i==n-1?current:(C2_Sample){r.v,r.a,r.w};
   addReading(live,sample,payload,time-(lastRow.ms-r.ms)/1000.);
  }

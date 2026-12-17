@@ -1,5 +1,6 @@
 name: Android launch
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       build:
@@ -17,7 +18,7 @@ jobs:
         with:
           name: android
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ inputs.build }}
+          run-id: ${{ inputs.build || github.run_id }}
       - name: Test an ephemeral debug signature on the newest available Pixel image
         run: |
           set -euo pipefail

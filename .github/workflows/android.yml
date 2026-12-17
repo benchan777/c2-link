@@ -1,5 +1,7 @@
 name: Android
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -13,9 +15,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.4.1'
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: gradle -p android assembleRelease --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: android
+          compression-level: 0
           path: android/build/outputs/apk/release/*unsigned.apk
           if-no-files-found: error

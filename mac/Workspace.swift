@@ -157,7 +157,7 @@ struct Workspace:View{
     var connection:some View{
         TimelineView(.periodic(from:.now,by:0.5)){_ in
             let linked=flag(2),scanning=flag(12),live=flag(13)
-            HStack(spacing:7){
+            HStack(spacing:10){
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
                         Circle().fill(live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
@@ -185,7 +185,7 @@ struct Workspace:View{
                     else if scanning{c2action(108)}
                     else{desk.go(0);c2action(103)}
                 }.buttonStyle(.plain).disabled(!linked && !flag(3))
-            }.font(.system(size:12,weight:.medium)).padding(.horizontal,7).frame(minHeight:28).glassCapsule().fixedSize()
+            }.font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(minHeight:30).glassCapsule().fixedSize()
         }
     }
     var body:some View{
@@ -207,7 +207,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v2.5").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text("C2 Pro · v2.6").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

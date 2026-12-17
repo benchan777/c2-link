@@ -190,7 +190,7 @@ static C2Controller *controller;
  put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);
 }
 -(void)waiting{
- flushSnapshot();[self clear];[self noSignal];
+ linkInterrupted(&stats);flushSnapshot();[self clear];[self noSignal];
  if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
 }
 -(void)lost{
@@ -350,11 +350,11 @@ static C2Controller *controller;
  int n1=stats.n-1,n0=n1;
  while(n0>0&&!stats.points[n0].split&&stats.points[n1].time-stats.points[n0-1].time<=6)n0--;
  double dt=stats.points[n1].time-stats.points[n0].time;
- put(&status,dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro");
+ put(&status,dt>0?fmt:@"Live   ·   %.2f SPS received",(n1-n0)/dt]:@"Live   ·   Bluetooth");
  double sampleTime=stats.points[n1].time;
  int rebuilt=0;
  if(armed()&&!recording&&!choosingCSV){
-  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split};
+  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split,stats.points[n1].loss,stats.points[n1].resumed};
   if(activityInput(&gate,policy(),reading,reading.split)){
    int edge=gate.seal;
    int first=(gate.head+gate.ready)%PendingLimit,count=gate.count-gate.ready;
@@ -555,6 +555,19 @@ double c2device(int i,int field){
  MeterSlot s=shown[i];return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
 }
 double c2metric(int group,int k){
+ if(group==7){
+  if(k<4)return c2live()?recentMetric(&stats,k):NAN;
+  double total=stats.seconds+stats.excluded;
+  switch(k){
+   case 4:return total>0?100*stats.seconds/total:NAN;
+   case 5:return stats.excluded;
+   case 6:return stats.gaps;
+   case 7:return stats.losses;
+   case 8:return stats.linkSeconds;
+   case 9:return 1/intervalFor(rateIndex);
+   default:return NAN;
+  }
+ }
  if(group<4){
   if(!stats.count)return NAN;
   if(group==0)return stats.active&&stats.n?stats.points[stats.n-1].v[k]:NAN;

@@ -1,0 +1,80 @@
+name: Release builds
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [auto, mac, android, both]
+        default: auto
+permissions:
+  contents: read
+  actions: read
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    if: github.event.inputs.platform == 'auto'
+    outputs:
+      mac: ${{ steps.diff.outputs.mac }}
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Look up each platform separately so a Mac-only release cannot mask Android changes.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=20" --jq '.workflow_runs[] | [.id,.head_sha] | @tsv' > /tmp/runs
+          for app in mac android; do
+            changed=true
+            while read -r run sha; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[].name' | grep -qx "$app"; then
+                if git diff --quiet "$sha" HEAD -- "$app/" tests/ signing/ .github/workflows/; then changed=false; fi
+                break
+              fi
+            done < /tmp/runs
+            echo "$app=$changed" >> "$GITHUB_OUTPUT"
+          done
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash tests/run.sh
+  mac:
+    needs: select
+    if: "!cancelled() && (inputs.platform == 'mac' || inputs.platform == 'both' || needs.select.outputs.mac == 'true')"
+    uses: ./.github/workflows/mac.yml
+  android:
+    needs: select
+    if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
+    uses: ./.github/workflows/android.yml
+  emulator:
+    needs: android
+    if: "!cancelled() && needs.android.result == 'success'"
+    uses: ./.github/workflows/launch.yml
+  stage:
+    needs: [checks, mac, android, emulator]
+    if: "!failure() && !cancelled() && (needs.mac.result == 'success' || needs.android.result == 'success')"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: '{mac,android}'
+          path: incoming
+      - name: Stage verified builds for local signing
+        run: |
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name github-actions
+          git switch --orphan staging-$GITHUB_RUN_ID
+          sha256sum incoming/*/*
+          git add -f incoming
+          git commit -m "Stage builds from $GITHUB_SHA"
+          git push origin HEAD

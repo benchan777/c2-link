@@ -1,5 +1,7 @@
 name: Mac
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -14,9 +16,21 @@ jobs:
           persist-credentials: false
       - name: Verify automatic recording recovery
         run: xcrun clang -fno-objc-arc -I mac tests/mac_checkpoint.m -framework Foundation -o /tmp/checkpoint-test && /tmp/checkpoint-test
+      - name: Identify compiler and SDK
+        id: sdk
+        run: echo "id=$( (xcodebuild -version; xcrun swiftc --version; xcrun --show-sdk-build-version) | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: mac/build/Core.o
+          key: core-${{ runner.arch }}-${{ steps.sdk.outputs.id }}-${{ hashFiles('mac/*.h','mac/app.m','mac/build.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: mac/build/UI.o
+          key: ui-${{ runner.arch }}-${{ steps.sdk.outputs.id }}-${{ hashFiles('mac/Bridge.h','mac/*.swift','mac/build.sh') }}
       - run: bash mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: mac/build/C2-Link-Mac-2.5.zip
+          compression-level: 0
+          path: mac/build/C2-Link-Mac-2.6.zip
           if-no-files-found: error

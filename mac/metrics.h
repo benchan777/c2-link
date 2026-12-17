@@ -2,11 +2,13 @@
 #include <stdio.h>
 #include <math.h>
 #include <time.h>
-typedef struct {double time,v[3];int split;} Point;
+typedef struct {double time,v[3];int split,loss,resumed;} Point;
 typedef struct {
  double low[3],high[3],mean[3],seconds,mah,wh;
  unsigned long long count;
- int active,n,paused;
+ int active,n,paused,pendingLoss,resumed;
+ unsigned long long gaps,losses;
+ double excluded,linkSeconds;
  double pauseStart,pausedSeconds;
  Point points[800];
  C2_Sample current;
@@ -35,6 +37,15 @@ static void addReading(Session *s,C2_Sample a,const uint8_t *p,double t){
    s->seconds+=dt;cur.split=0;
   }
  }
+ cur.loss=s->pendingLoss;cur.resumed=s->resumed;
+ if(s->n&&cur.split){
+  double dt=t-s->points[s->n-1].time;
+  if(dt>0&&!cur.resumed){
+   s->excluded+=dt;s->gaps++;
+   if(cur.loss)s->linkSeconds+=dt;
+  }
+ }
+ s->pendingLoss=s->resumed=0;
  for(int i=0;i<3;i++){
   double x=cur.v[i];
   if(!s->count||x<s->low[i])s->low[i]=x;
@@ -93,7 +104,7 @@ static void setPaused(Session *s,int value,double wall){
  if(value)s->pauseStart=wall;
  else{
   if(wall>s->pauseStart)s->pausedSeconds+=wall-s->pauseStart;
-  s->active=0;
+  s->active=0;s->resumed=1;
  }
  s->paused=value;
 }
@@ -108,3 +119,24 @@ static int acceptSample(Session *s,C2_Sample a,const uint8_t *p,double t){
  return 1;
 }
 static int confirmedQuit(long reply){return reply==1001;}
+
+// Count one interruption per signal-loss episode, even across repeated retries.
+static void linkInterrupted(Session *s){
+ if(s->n&&!s->paused&&!s->pendingLoss){s->pendingLoss=1;s->losses++;}
+}
+// Integrate only the contiguous tail. Clip the oldest segment at five seconds.
+static double recentMetric(const Session *s,int k){
+ if(s->n<2||!s->active||s->paused)return NAN;
+ double area=0,duration=0;
+ double start=s->points[s->n-1].time-5;
+ for(int i=s->n-1;i>0;i--){
+  const Point *b=&s->points[i],*a=b-1;
+  if(b->split||b->time<=start)break;
+  double dt=b->time-a->time,used=fmin(dt,b->time-start);
+  if(dt<=0)break;
+  if(k<3)area+=used*(b->v[k]+(a->v[k]-b->v[k])*used/(2*dt));
+  else area+=used/dt;
+  duration+=used;
+ }
+ return duration>0?area/duration:NAN;
+}
