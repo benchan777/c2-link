@@ -59,7 +59,7 @@ final class UsbRecords {
   if(busy)return;
   selection=id<0?null:list.metadata[id];
   if(id<0)list=null;
-  report="C2 Link 2.2 · USB offline recordings\n";
+  report="C2 Link 2.3 · USB offline recordings\n";
   busy=true;stopped=false;progress=-1;refresh();
   try{
    if(manager==null){finish("USB host mode is unavailable.",null);return;}

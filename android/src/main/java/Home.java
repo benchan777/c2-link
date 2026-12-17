@@ -15,7 +15,7 @@ import java.util.*;
 import static app.c2link.monitor.Engine.*;
 
 public class Home extends androidx.activity.ComponentActivity {
- static final int M=0xff50ddb8,B=0xff70acff,O=0xffffb45c,F=0xffecf3ff,S=0xffa2b8d1,P=0xff16263a,D=0xff091421;
+ static final int M=0xff76ed91,B=0xffff974a,O=0xff38dce6,F=0xffecf3ff,S=0xffa2b8d1,P=0xff16263a,D=0xff091421;
  int[] colors={M,B,O};
  String[] units={"V","A","W"},names={"Voltage","Current","Power"};
  Handler h=new Handler(Looper.getMainLooper());
@@ -118,7 +118,7 @@ public class Home extends androidx.activity.ComponentActivity {
   String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(new Date());
   try{
    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.startsWith("C2 Link 2.2 · USB")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
+    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.startsWith("C2 Link 2.3 · USB")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
   }catch(ActivityNotFoundException ex){pendingReport=null;say("File picker unavailable. Use Copy report.");}
  }
  File saving;

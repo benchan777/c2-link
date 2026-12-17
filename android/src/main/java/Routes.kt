@@ -108,7 +108,7 @@ class Routes {
     val pm=h.getSystemService(PowerManager::class.java)
     val uri=Uri.parse("package:"+h.packageName)
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
-        Column(Modifier.padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Column(Modifier.widthIn(max=640.dp).padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Settings",style=MaterialTheme.typography.headlineSmall)
             Text("Live monitoring",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
             ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
