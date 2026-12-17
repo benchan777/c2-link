@@ -55,7 +55,7 @@ private struct Plot:View{
     var body:some View{
         Canvas{c,s in
             let cfg=traces.config,mini=cfg.mode==3,keys=cfg.visible
-            let w=s.width,h=s.height
+            let w=Double(s.width),h=Double(s.height)
             func x(_ time:Double)->Double{(time-cfg.left)*w/cfg.span}
             if let interval{
                 let rect=CGRect(x:x(interval.lowerBound),y:0,width:max(1,x(interval.upperBound)-x(interval.lowerBound)),height:h)
@@ -287,6 +287,7 @@ struct GraphViewer:View {
     private var readout:some View{
         let wh=file.at(cursor,3),sum=file.total.wh
         let m=totals ?? file.total
+        let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"   ")
         return VStack(alignment:.leading,spacing:7){
             HStack{
                 Text(clockText(file.at(cursor,7))).bold()
@@ -296,7 +297,7 @@ struct GraphViewer:View {
                 if let ref=reference{Text("Δ "+num(wh-file.at(ref,3),6)+" Wh")}
                 Button(reference==nil ? "Set reference":"Clear reference"){reference=reference==nil ? cursor:nil}
             }
-            if sum>0{ProgressView(value:min(1,max(0,wh/sum))).tint(.mint)}
+            if sum>0 && wh.isFinite{ProgressView(value:min(1,max(0,wh/sum))).tint(.mint)}
             HStack{
                 if let interval{
                     Text(clockText(file.at(interval.lowerBound,7))+" – "+clockText(file.at(interval.upperBound,7)))
@@ -304,7 +305,7 @@ struct GraphViewer:View {
                 }else{Text("Full session")}
                 Spacer()
                 if interval==nil || totals != nil{
-                    Text(num(m.wh,6)+" Wh   "+num(m.mah,3)+" mAh   "+num(m.avg)+" W avg   "+num(m.peak)+" W peak")
+                    Text(summary)
                 }
             }.font(.callout)
             if !info(2).isEmpty{Text(info(2)).font(.caption)}
@@ -331,6 +332,7 @@ struct GraphViewer:View {
         }.padding().navigationTitle(info(1))
         .toolbar{
             ToolbarItem(placement:.navigation){Button("Back",systemImage:"chevron.backward"){c2action(50)}}
+            ToolbarItemGroup(placement:.primaryAction){
             Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
@@ -339,6 +341,7 @@ struct GraphViewer:View {
                 }
             }.disabled(chart==nil)
             Button("Inspector",systemImage:"sidebar.right"){detail.toggle()}
+            }
         }.inspector(isPresented:$detail){inspection}
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress{press in
