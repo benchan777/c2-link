@@ -164,22 +164,24 @@ struct MeterMetricStrip: View {
   let watts, wh, volts, amps: Double?
   var body: some View {
     HStack(spacing:16) {
-      metric("Power",number(watts,3),Ink.output,watts:true)
+      metric("Power",number(watts,3),Ink.output,"W")
       Divider()
-      metric("Session energy",number(wh,6) + " Wh",Ink.energy)
+      metric("Session energy",number(wh,6),Ink.energy,"Wh")
       Divider()
-      metric("Voltage",number(volts,4) + " V",Ink.voltage)
+      metric("Voltage",number(volts,4),Ink.voltage,"V")
       Divider()
-      metric("Current",number(amps,4) + " A",Ink.current)
+      metric("Current",number(amps,4),Ink.current,"A")
     }.fixedSize(horizontal:false,vertical:true).card()
   }
-  func metric(_ label:String,_ value:String,_ color:Color, watts:Bool = false) -> some View {
+  func metric(_ label:String,_ value:String,_ color:Color,_ unit:String) -> some View {
     VStack(alignment:.leading,spacing:5) {
       Text(label).font(.headline).foregroundStyle(TileInk.secondary)
+        .frame(width:unit=="Wh" ? 132:110,alignment:.trailing)
         .lineLimit(1).minimumScaleFactor(0.7)
       HStack(alignment:.firstTextBaseline,spacing:4) {
         Text(value).font(.system(size:26,weight:.semibold,design:.rounded))
-        if watts { Text("W").font(.system(size:18,weight:.semibold,design:.rounded)) }
+          .frame(width:unit=="Wh" ? 132:110,alignment:.trailing)
+        Text(unit).font(.system(size:18,weight:.semibold,design:.rounded))
       }.foregroundStyle(color)
     }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
       .frame(minWidth:0,maxWidth:.infinity,alignment:.leading)

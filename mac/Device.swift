@@ -63,13 +63,19 @@ struct Preferences:View {
     @AppStorage("SkipArchive") var temporary=false
     @AppStorage("NoRetry") var noRetry=false
     @AppStorage("USBManual") var usbManual=false
-    @State var rate=c2rate()
+    func preference(_ title:String,isOn:Binding<Bool>)->some View{
+        HStack{
+            Text(title)
+            Spacer()
+            Toggle(title,isOn:isOn).labelsHidden().accessibilityLabel(title)
+        }
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             VStack(alignment:.leading,spacing:14){
                 Label("Bluetooth",systemImage:"antenna.radiowaves.left.and.right").font(.headline)
-                Toggle("Auto-connect to the last meter",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
-                Toggle("Retry after signal loss and keep recording",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
+                preference("Auto-connect to the last meter",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
+                preference("Retry after signal loss and keep recording",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
                 HStack{
                     Text("Sample rate");Spacer()
                     RatePicker()
@@ -77,7 +83,7 @@ struct Preferences:View {
             }.card()
             VStack(alignment:.leading,spacing:14){
                 Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline)
-                Toggle("Detect USB recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
+                preference("Detect USB recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
                 HStack{
                     Text("Both offline slots stay on the meter.").foregroundStyle(TileInk.secondary)
                     Spacer()
@@ -87,7 +93,7 @@ struct Preferences:View {
             }.card()
             VStack(alignment:.leading,spacing:12){
                 Label("Session recovery",systemImage:"internaldrive").font(.headline)
-                Toggle("Keep a local CSV of each session",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
+                preference("Keep a local CSV of each session",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
                 Text("Applies to new sessions. Files stay in Application Support until removed in Finder.").foregroundStyle(TileInk.secondary)
             }.card()
             VStack(alignment:.leading,spacing:12){
