@@ -7,7 +7,7 @@ sudo chown "$USER" /dev/kvm
 adb start-server
 boot() {
   emulator -avd Pixel -no-window -no-snapshot-save -no-audio -no-boot-anim -gpu swiftshader \
-    -camera-back none -camera-front none -memory 3072 "$@" >"$RUNNER_TEMP/emulator.log" 2>&1 &
+    -partition-size 2048 -camera-back none -camera-front none -memory 3072 "$@" >"$RUNNER_TEMP/emulator.log" 2>&1 &
   pid=$!
   local until=$((SECONDS+$limit))
   while kill -0 "$pid" && ((SECONDS < until)); do
@@ -22,7 +22,7 @@ boot() {
   wait "$pid" || true
   return 1
 }
-if [[ -f "$avd/snapshots/clean/snapshot.pb" ]]; then
+if [[ -s "$ANDROID_AVD_HOME/Pixel.ini" && -s "$avd/snapshots/clean/snapshot.pb" ]]; then
   limit=90
   if boot -snapshot clean; then
     grep -i snapshot "$RUNNER_TEMP/emulator.log" | tail -6 || true
@@ -32,6 +32,8 @@ if [[ -f "$avd/snapshots/clean/snapshot.pb" ]]; then
 fi
 for attempt in 1 2; do
   echo no | avdmanager create avd --force -n Pixel -k "$image" -p "$avd" -d pixel_6
+  sed -i '/^disk.dataPartition.size/d' "$avd/config.ini"
+  echo "disk.dataPartition.size=2G" >> "$avd/config.ini"
   printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-37.0\n' "$avd" > "$ANDROID_AVD_HOME/Pixel.ini"
   limit=210
   if boot -no-snapshot-load -wipe-data; then break; fi
@@ -39,10 +41,10 @@ for attempt in 1 2; do
 done
 # Save only clean OS state. Neither the test runner nor C2 Link is installed.
 adb shell 'for key in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global "$key" 0; done'
-if [[ ${1:-} != resume ]] && adb emu avd snapshot save clean | grep -q '^OK' && test -s "$avd/snapshots/clean/snapshot.pb"; then
+if [[ -z ${1:-} ]] && adb emu avd snapshot save clean | grep -q '^OK' && test -s "$avd/snapshots/clean/snapshot.pb"; then
   adb emu kill
   wait "$pid" || true
   echo 'saved=true' >> "$GITHUB_OUTPUT"
-else
+elif [[ -z ${1:-} ]]; then
   echo "::warning::Snapshot unavailable, continuing with the cold boot"
 fi

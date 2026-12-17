@@ -56,16 +56,28 @@ jobs:
           done
           sha=$(cat "$IMAGE/source.properties" "$ANDROID_HOME/emulator/source.properties" | sha256sum | cut -c1-16)
           echo "key=pixel-clean-v1-$sha-${{ hashFiles('android/ci/pixel.sh') }}" >> "$GITHUB_OUTPUT"
+      - name: Check available space for the snapshot and extraction
+        id: space
+        run: |
+          free=$(df -Pm "$HOME" | awk 'END {print $4}')
+          echo "Available MiB before snapshot restore: $free"
+          echo "restore=$((free >= 12500))" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v5
+        if: steps.space.outputs.restore == '1'
         id: avd
         with:
           path: ~/.android/avd
           key: ${{ steps.version.outputs.key }}
       - name: Start Pixel or retry with a cold boot
         id: pixel
-        run: bash android/ci/pixel.sh
+        run: |
+          if [[ "${{ steps.space.outputs.restore }}" == 1 ]]; then
+            bash android/ci/pixel.sh
+          else
+            bash android/ci/pixel.sh cold
+          fi
       - uses: actions/cache/save@v5
-        if: steps.pixel.outputs.saved == 'true' && steps.avd.outputs.cache-hit != 'true'
+        if: steps.pixel.outputs.saved == 'true' && steps.avd.outputs.cache-hit != 'true' && steps.space.outputs.restore == '1'
         with:
           path: ~/.android/avd
           key: ${{ steps.version.outputs.key }}
