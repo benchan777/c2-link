@@ -89,7 +89,9 @@ static void openFile(NSString *path){
   NSOpenPanel *op=[NSOpenPanel openPanel];[op setAllowedContentTypes:@[UTTypeCommaSeparatedText]];
   if([op runModal]!=1)return;path=[[op URL]path];
  }
- queueGraph(path,[[path lastPathComponent]stringByDeletingPathExtension],nil,nil);
+ NSString *name=[[path lastPathComponent]stringByDeletingPathExtension];
+ if([name hasPrefix:@"USB Slot "]&&[name containsString:@" • "])name=[[name componentsSeparatedByString:@" • "]firstObject];
+ queueGraph(path,name,nil,nil);
 }
 static void saveGraph(void){
  NSSavePanel *s=[NSSavePanel savePanel];[s setAllowedContentTypes:@[UTTypeCommaSeparatedText]];[s setNameFieldStringValue:fmt:@"%@.csv",chartTitle]];

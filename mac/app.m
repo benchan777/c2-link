@@ -238,7 +238,7 @@ static C2Controller *controller;
  [devices addObject:p];
  NSString *hint=known?@" · Last used":rank==1?@" · Unverified FFF0":@"";
  [namesList addObject:fmt:@"%@%@ · %@ dBm",name?:@"Bluetooth device",hint,r]];
- if(!explicitSelection&&rank>preferredRank){selected=index;preferredRank=rank;}
+ if(!explicitSelection&&rank>1&&rank>preferredRank){selected=index;preferredRank=rank;}
  put(&status,@"Select your C2 Pro, then click Connect.");
  if(autoScan&&known){selected=index;[self toggle:nil];}
 }
@@ -401,7 +401,7 @@ int c2rate(void){return rateIndex;}
 int c2live(void){return phase==C2_Live&&!stalled&&stats.active&&!stats.paused;}
 double c2power(void){return c2live()?stats.current.watts:NAN;}
 void c2open(const char *path){if(!modal)openFile([NSString stringWithUTF8String:path]);}
-void c2select(int i){if(i>=0&&i<[devices count]&&!meter){selected=i;explicitSelection=1;}}
+void c2select(int i){if(i>=0&&i<[devices count]&&!meter){selected=i;explicitSelection=1;autoScan=0;}}
 void c2action(int code){
  if(modal)return;
  modal=1;

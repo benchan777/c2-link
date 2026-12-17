@@ -52,10 +52,10 @@ struct MonitorPage:View{
         return HStack{
             Button("Scan",systemImage:"dot.radiowaves.left.and.right"){c2action(103)}.disabled(connected || !flag(3))
             Picker("Meter",selection:Binding(get:{c2flag(5)},set:{c2select($0);tick+=1})){
-                if !flag(4){Text("Select C2 Pro").tag(Int32(-1))}
+                if c2flag(5)<0{Text("Select C2 Pro").tag(Int32(-1))}
                 ForEach(0..<Int(c2flag(4)),id:\.self){i in Text(info(Int32(i+100))).tag(Int32(i))}
             }.labelsHidden().disabled(connected)
-            Button(connected ? "Disconnect":"Connect"){c2action(104)}.buttonStyle(.glassProminent).disabled(!connected && (!flag(4) || !flag(3)))
+            Button(connected ? "Disconnect":"Connect"){c2action(104)}.buttonStyle(.glassProminent).disabled(!connected && (c2flag(5)<0 || !flag(3)))
             Spacer()
             Picker("Sampling rate",selection:Binding(get:{c2rate()},set:{c2action($0+110);tick+=1})){
                 ForEach(Array(["1","2","3.33","5","10"].enumerated()),id:\.offset){i,t in Text(t+" SPS").tag(Int32(i))}

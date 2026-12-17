@@ -42,8 +42,8 @@ struct Comparison:View {
         Chart {
             ForEach(rows){r in
                 ForEach(r.watts.indices,id:\.self){i in
-                    LineMark(x:.value("Progress (%)",Double(i)*100/Double(max(1,r.watts.count-1))),y:.value("W",r.watts[i]))
-                        .foregroundStyle(by:.value("Recording",r.name))
+                    LineMark(x:.value("Progress (%)",Double(i)*100/Double(max(1,r.watts.count-1))),y:.value("W",r.watts[i]),series:.value("File",r.id))
+                        .foregroundStyle(by:.value("Recording",rows.count==1 ? r.name : r.name+" · "+r.date.formatted(date:.numeric,time:.standard)))
                 }
             }
         }.chartYScale(domain:.automatic(includesZero:true))

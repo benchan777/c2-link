@@ -65,8 +65,9 @@ private struct AxisLabels:View{
                 let axis=traces.axes[k]
                 guard axis.present != 0 else{continue}
                 let y=Double(i)*row
-                let top=stacked ? y+10 : 10+Double(i)*17
-                let bottom=stacked ? y+row-10 : height-10-Double(keys.count-i-1)*17
+                let gap=min(17,(height-4)/(2*Double(keys.count)))
+                let top=stacked ? y+10 : 10+Double(i)*gap
+                let bottom=stacked ? y+row-10 : height-10-Double(keys.count-i-1)*gap
                 for (value,pos) in [(axis.max,top),(axis.min,bottom)]{
                     let text=String(format:"%.6g",value)+" "+units[k]
                     c.draw(Text(text).font(.callout.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:size.width-8,y:pos),anchor:.trailing)
