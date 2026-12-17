@@ -14,6 +14,8 @@ done
 "$signer" sign --ks "$out/test.p12" --ks-pass pass:android --out "$out/test.apk" "${apk[@]}"
 "$signer" verify "$out/test.apk"
 trap 'adb logcat -b crash -d | tail -60' EXIT
+adb shell "svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
+timeout 45 adb shell am wait-for-broadcast-idle || true
 adb root
 timeout 40 adb wait-for-device
 adb shell 'for key in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global "$key" 0; done'

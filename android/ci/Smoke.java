@@ -112,6 +112,10 @@ public final class Smoke extends Instrumentation {
     }
     private void tap(String label) throws IOException {
         AccessibilityNodeInfo node=expect(label);
+        // Text and icon nodes are often nested under the actionable Compose parent.
+        for (AccessibilityNodeInfo target=node;target!=null;target=target.getParent()) {
+            if (target.isClickable() && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        }
         click(node);
     }
 
