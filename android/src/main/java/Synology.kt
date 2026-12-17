@@ -92,13 +92,22 @@ internal object Synology {
         Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
             s.session.out!=null && s.session.file==f || s.record.out!=null && s.record.file==f}?:false
     }
+    private var followUp=false
+    fun synced(f:File):Boolean{
+        val d=target?:return false
+        val id=labels.getString("sync:"+f.name,null)?:return false
+        val l=ledger(d)
+        return l.contains("data.$id") && !l.contains("dirty.$id") && !l.contains("delete.$id")
+    }
     fun renamed(f:File){
         val d=target?:return
         val id=labels.getString("sync:"+f.name,null)?:return
         RecordingSync(store(),ledger(d)).rename(id)
+        if(busy)followUp=true
         next=android.os.SystemClock.elapsedRealtime()+3000
     }
     fun delete(f:File):Boolean{
+        if(busy)return false
         val d=target?:return f.delete()
         val id=labels.getString("sync:"+f.name,null)?:return f.delete()
         val l=ledger(d)
@@ -155,7 +164,7 @@ internal object Synology {
             }catch(e:javax.net.ssl.SSLException){status="Check the HTTPS certificate and SHA-256 fingerprint."}
             catch(e:java.io.IOException){status="Could not complete transfer. Check the NAS connection and storage."}
             catch(e:Exception){status="Could not verify recording or NAS response. Check files and retry."}
-            finally{busy=false;next=android.os.SystemClock.elapsedRealtime()+if(visible)45000 else 120000}
+            finally{busy=false;next=android.os.SystemClock.elapsedRealtime()+if(followUp)3000 else if(visible)45000 else 120000;followUp=false}
         }
     }
 }
@@ -174,6 +183,7 @@ internal object Synology {
     var password by remember{mutableStateOf("")}
     var otp by remember{mutableStateOf("")}
     var preview by remember{mutableStateOf("")}
+    var renew by remember{mutableStateOf(false)}
     var clean by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
@@ -190,7 +200,13 @@ internal object Synology {
                 SettingSwitch("Automatic sync",sync.automatic,change=sync::auto)
                 Button({sync.run()},enabled=!sync.busy){Text("Sync now")}
                 TextButton({clean=true},enabled=!sync.busy){Text("Clean up NAS metadata")}
-                TextButton({sync.off()},enabled=!sync.busy){Text("Turn off sync")}
+                TextButton({renew=!renew},enabled=!sync.busy){Text("Sign in again")}
+                if(renew){
+                    OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(otp,{otp=it},label={Text("New one-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    Button({sync.run(d,password,otp);password="";otp="";renew=false},enabled=!sync.busy){Text("Update credentials")}
+                }
+                TextButton({sync.off();renew=false},enabled=!sync.busy){Text("Turn off sync")}
             }else{
                 OutlinedTextField(ip,{ip=it},label={Text("DSM IPv4 address")},singleLine=true)
                 OutlinedTextField(port,{port=it},label={Text("HTTPS port")},singleLine=true)

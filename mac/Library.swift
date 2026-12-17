@@ -157,7 +157,7 @@ struct Library:View {
             if selection.isEmpty{
                 Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold()
                 Spacer()
-                if nas.target != nil {Button("Sync now"){nas.run()}.disabled(nas.busy).help(nas.status)}
+                if nas.target != nil {Button(nas.busy ? "Syncing…" : "Sync now"){nas.run()}.disabled(nas.busy).help(nas.status)}
                 TextField("Search",text:$query).frame(width:132)
                 Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
                 Picker("Sort",selection:$sort){
@@ -196,6 +196,11 @@ struct Library:View {
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:6){
                 HStack(spacing:7){
+                    if nas.target != nil && !locked(r.id) {
+                        let sent=nas.synced(r.id)
+                        Image(systemName:sent ? "checkmark.icloud":"icloud.and.arrow.up").foregroundStyle(TileInk.secondary)
+                            .accessibilityLabel(sent ? "Synced":"Pending sync").help(sent ? "Synced":"Pending sync")
+                    }
                     Text(dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name).font(.headline).lineLimit(1)
                     Button("Rename",systemImage:"pencil"){editing=editing==r.id ? nil:r.id}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
                     if locked(r.id){
@@ -247,7 +252,7 @@ struct Library:View {
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
                 Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).help("Open graph")
                 Button("CSV"){copyCSV(r)}.help("Save CSV copy")
-                Button("Remove",systemImage:"trash"){removal=r}.labelStyle(.iconOnly).disabled(locked(r.id)).help("Remove from Recordings")
+                Button("Remove",systemImage:"trash"){removal=r}.labelStyle(.iconOnly).disabled(locked(r.id) || nas.busy).help("Remove from Recordings")
                 Menu{secondaryActions(r)}label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:34)
             }.buttonStyle(.bordered)
             if editing==r.id{TextField(r.name,text:Binding(get:{dictionary(labels)[r.id] ?? ""},set:{field($labels,r.id).wrappedValue=$0;nas.renamed(r.id)})).onSubmit{editing=nil}}
@@ -271,7 +276,7 @@ struct Library:View {
         .alert("Remove from Recordings?",isPresented:Binding(get:{removal != nil},set:{if !$0{removal=nil}}),presenting:removal){r in
             Button("Cancel",role:.cancel){}
             Button("Remove",role:.destructive){
-                guard !locked(r.id) else{return}
+                guard !locked(r.id),!nas.busy else{return}
                 nas.remove(r.id)
                 let key="C2RecentCSV"
                 let paths=UserDefaults.standard.stringArray(forKey:key) ?? []

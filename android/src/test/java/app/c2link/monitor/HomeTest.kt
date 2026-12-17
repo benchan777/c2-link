@@ -98,6 +98,15 @@ class HomeTest {
         ui.onNodeWithText("Automatic recording").assertIsOff()
     }
 
+    @Test fun syncSetupIsOptIn(){
+        ui.onNodeWithContentDescription("Settings").performClick()
+        tap("Recording sync")
+        await("Synology File Station")
+        ui.onNodeWithText("Test and save account").assertExists()
+        assertNull(Synology.target)
+        assertFalse(Synology.automatic)
+    }
+
     @Test fun historySelectionRenameAndViewer() {
         val file = File(Exports.folder(ui.activity),"C2-Recording-20261216-230326-029.csv")
         file.writeText(Engine.HEADER + "5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n5,1,5,5,0.002778,0.000556,2000\n")

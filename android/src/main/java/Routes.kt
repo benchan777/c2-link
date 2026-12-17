@@ -75,7 +75,7 @@ class Routes {
                     TextButton({close();h.saveCSV(f)}){Text("Save CSV copy")}
                     TextButton({close();h.shareCSV(f)}){Text("Share CSV")}
                     TextButton({r.show("Edit label")}){Text("Edit label")}
-                    if(!h.isOpen(f))TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
+                    if(!h.isOpen(f) && !Synology.busy)TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
                 }
                 "Edit label"->OutlinedTextField(label,{label=it.take(64)},singleLine=true,placeholder={Text("Default name")})
                 "Delete"->Text("Delete "+file?.name+if(Synology.target==null)" from this device?" else " from this device and synced libraries? Meter memory is unchanged.")

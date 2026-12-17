@@ -32,11 +32,17 @@ private struct Login:Codable {
     @Published var last=UserDefaults.standard.object(forKey:"c2nas.last") as? Date
     var ledger:SyncLedger? {target.map{SyncLedger($0.identity)}}
     private var next=Date.distantPast
+    func synced(_ path:String)->Bool{
+        guard let id=CsvStore.id(path),let state=ledger else{return false}
+        return !state.deleted(id) && !state.value("key."+id).isEmpty && state.number("dirty."+id)==0
+    }
+    private var followUp=false
     func tick(){
         if automatic && !busy && target != nil && Date()>=next {run()}
     }
     func renamed(_ path:String){
         if let id=CsvStore.id(path){ledger?.renamed(id)}
+        if busy{followUp=true}
         next=Date().addingTimeInterval(3)
     }
     func remove(_ path:String){
@@ -60,7 +66,7 @@ private struct Login:Codable {
         busy=true;status="Connecting…"
         Task{
             var client:Station?
-            defer{busy=false;next=Date().addingTimeInterval(NSApp.isActive ? 45:120)}
+            defer{busy=false;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
             do{
                 try d.validate()
                 if setup != nil {try checkedSync(!password.isEmpty && (otp.isEmpty || otp.range(of:"^[0-9]{6}$",options:.regularExpression) != nil),"Enter password and optional six-digit code.")}
@@ -107,6 +113,11 @@ struct NasPanel:View {
                 Text("Synology File Station · "+t.user+" @ "+t.ip+":"+t.port).bold()
                 Text(t.folder).textSelection(.enabled)
                 if let date=sync.last{Text("Last synced "+date.formatted())}
+                DisclosureGroup("Sign in again"){
+                    SecureField("Password",text:$password)
+                    SecureField("New one-time code (optional)",text:$otp)
+                    Button("Update credentials"){sync.run(setup:t,password:password,otp:otp);password="";otp=""}.disabled(sync.busy)
+                }
                 Toggle("Automatic sync",isOn:$sync.automatic).toggleStyle(.switch)
                 HStack{
                     Button("Sync now"){sync.run()}.buttonStyle(.borderedProminent)

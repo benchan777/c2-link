@@ -347,6 +347,9 @@ private fun entry(h:Home,f:File):Entry {
               }
               Text(title,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
               Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))
+              if(!active && Synology.target!=null){
+                Small(if(e.bytes>MAX_SYNC_BYTES)"Local only · over 16 MiB" else if(Synology.synced(f))"Synced" else "Pending sync")
+              }
               if(active)Line{
                 val writing=h.s?.let{(it.e.recording&&it.record.file==f)||(it.gate.active&&it.archive.file==f)}==true
                 val color=if(writing)voltageInk() else c.onSurfaceVariant
