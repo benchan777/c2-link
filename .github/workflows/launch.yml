@@ -53,3 +53,46 @@ jobs:
           grep -q 'Recordings' ui.xml
           grep -q 'Scan' ui.xml
           adb shell pidof app.c2link.monitor
+          # Seed only this disposable Google APIs emulator with a synthetic CSV.
+          python3 - <<'PY' > sample.csv
+          print("Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)")
+          for i in range(601):
+              print(f"5,1,5,5,{5*i/3600:.6f},{i/3600:.6f},{i*1000}")
+          PY
+          adb root
+          adb wait-for-device
+          dir=/data/user/0/app.c2link.monitor/files/logs
+          owner=$(adb shell stat -c %u /data/user/0/app.c2link.monitor | tr -d '\r')
+          adb shell mkdir -p "$dir"
+          adb push sample.csv "$dir/C2-Recording-20261216-230326-029.csv"
+          adb shell chown -R "$owner:$owner" "$dir"
+          adb shell restorecon -R "$dir"
+          python3 - <<'PY'
+          import re, time, subprocess, xml.etree.ElementTree as ET
+          def shell(*args):
+              return subprocess.check_output(['adb','shell',*args],text=True)
+          def find(label, tap=True):
+              time.sleep(1)
+              shell('uiautomator','dump','/sdcard/ui.xml')
+              root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
+              texts=[node.get('text') for node in root.iter('node') if node.get('text')]
+              print(texts)
+              for node in root.iter('node'):
+                  if node.get('text')==label:
+                      x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      if tap:shell('input','tap',str((x+r)//2),str((y+b)//2))
+                      return
+              raise RuntimeError(label)
+          find("Recordings")
+          find("Recording")
+          find("Ref")
+          find("Clear",False)
+          find("Chart")
+          find("Raw")
+          find("Apply")
+          find("Back")
+          find("Device")
+          find("USB recordings & diagnostics")
+          find("Check slots",False)
+          PY
+          adb shell pidof app.c2link.monitor
