@@ -22,7 +22,7 @@ struct DevicePage:View {
             let busy=c2busy() != 0
             VStack(alignment:.leading,spacing:20){
                 HStack{
-                    Text("C2 Pro").font(.largeTitle.bold())
+                    Label("USB recordings",systemImage:"cable.connector").font(.title2.bold())
                     Spacer()
                     Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
                 }
@@ -34,7 +34,7 @@ struct DevicePage:View {
                     let slot=Int32(i)
                     let count=c2device(slot,0)
                     let period=c2device(slot,1)
-                    GroupBox {
+                    Group {
                         HStack{
                             VStack(alignment:.leading,spacing:8){
                                 Text("Slot \(i+1)").font(.headline)
@@ -48,12 +48,12 @@ struct DevicePage:View {
                                 Button("Save CSV…"){c2action(12+2*slot)}
                                 Button("Import and open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
                             }
-                        }.padding().disabled(busy)
+                        }.card(tint:count>0 ? aqua:.clear).disabled(busy)
                     }
                 }
                 Text("Imports stay on this Mac. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
                 Spacer()
-            }.padding(28)
+            }.padding(12)
         }
     }
 }
@@ -65,26 +65,38 @@ struct Preferences:View {
     @AppStorage("USBManual") var usbManual=false
     @State var rate=c2rate()
     var body:some View {
-        Form{
-            Section("Bluetooth · Live monitoring"){
+        VStack(alignment:.leading,spacing:16){
+            VStack(alignment:.leading,spacing:14){
+                Label("Bluetooth",systemImage:"antenna.radiowaves.left.and.right").font(.headline)
                 Toggle("Auto-connect to the last meter",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
                 Toggle("Retry after signal loss and keep recording",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
-                Picker("Sample rate",selection:$rate){
-                    ForEach(Array(["1","2","3.33","5","10"].enumerated()),id:\.offset){i,item in Text(item+" SPS").tag(Int32(i))}
-                }.onChange(of:rate){_,n in c2action(n+110)}
-            }
-            Section("USB · Offline recordings"){
-                Toggle("Detect recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
-            }
-            Section("Recording recovery"){
+                HStack{
+                    Text("Sample rate");Spacer()
+                    RatePicker()
+                }
+            }.card()
+            VStack(alignment:.leading,spacing:14){
+                Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline)
+                Toggle("Detect USB recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
+                HStack{
+                    Text("Both offline slots stay on the meter.").foregroundStyle(TileInk.secondary)
+                    Spacer()
+                    Button("USB recordings"){c2action(1)}
+                    Button("Diagnostics"){c2action(4)}
+                }
+            }.card()
+            VStack(alignment:.leading,spacing:12){
+                Label("Session recovery",systemImage:"internaldrive").font(.headline)
                 Toggle("Keep a local CSV of each session",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
-                Text("Applies to new sessions. Files stay in Application Support until removed in Finder.").foregroundStyle(.secondary)
-            }
-            Section("Alerts"){
-                TextField("High power (W)",value:$limit,format:.number)
-                Text("Play a sound when power reaches this limit. Set to zero to turn off.").foregroundStyle(.secondary)
-            }
-        }.formStyle(.grouped).frame(width:520,height:540)
+                Text("Applies to new sessions. Files stay in Application Support until removed in Finder.").foregroundStyle(TileInk.secondary)
+            }.card()
+            VStack(alignment:.leading,spacing:12){
+                Label("Alerts",systemImage:"bell").font(.headline)
+                HStack{Text("High power (W)");Spacer();TextField("Watts",value:$limit,format:.number).frame(width:110)}
+                Text("Play a sound when power reaches this limit. Set to zero to turn off.").foregroundStyle(TileInk.secondary)
+            }.card()
+        }.toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+
     }
 }
 

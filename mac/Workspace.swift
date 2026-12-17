@@ -4,12 +4,10 @@ import Combine
 
 func info(_ field:Int32)->String {String(cString:c2info(field))}
 func flag(_ field:Int32)->Bool {c2flag(field) != 0}
-let inks:[Color]=[0x50ddb8,0x70acff,0xffb45c,0xd4adff,0xff93b1,0x56d4e8].map { rgb in
-    Color(red:Double(rgb >> 16)/255,green:Double((rgb >> 8)&255)/255,blue:Double(rgb&255)/255)
-}
+let inks:[Color]=[Ink.voltage,Ink.current,Ink.output,Ink.energy,adaptive(Midnight.rgb(0xff93b1),0.6,0.15,0.33),Ink.input]
 let channels=["Voltage","Current","Power","Energy","Charge","Resistance"]
 let units=["V","A","W","Wh","mAh","Ω"]
-let surface=Color(red:0.07,green:0.12,blue:0.19)
+let surface=adaptive(Midnight.card,1,1,1)
 func num(_ n:Double,_ digits:Int=4)->String{n.isFinite ? String(format:"%.*f",digits,n) : "—"}
 func clockText(_ milliseconds:Double)->String{
     let n=Int(milliseconds.rounded())
@@ -78,7 +76,7 @@ func clockText(_ milliseconds:Double)->String{
         Window("C2 Link",id:"main"){
             Workspace(desk:desk,lifecycle:lifecycle)
                 .onAppear{lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
-        }.defaultSize(width:1260,height:830)
+        }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
             CommandGroup(replacing:.newItem){
                 Button("Open CSV…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
@@ -86,7 +84,9 @@ func clockText(_ milliseconds:Double)->String{
             CommandGroup(after:.sidebar){
                 Button("Monitor"){desk.go(0)}.keyboardShortcut("1")
                 Button("Recordings"){desk.go(2)}.keyboardShortcut("2")
-                Button("Device"){desk.go(1)}.keyboardShortcut("3")
+                Button("Settings"){desk.go(3)}.keyboardShortcut("3")
+                Button("USB recordings"){desk.go(1)}
+                Button("Diagnostics"){desk.go(4)}
             }
         }
         WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
@@ -94,14 +94,14 @@ func clockText(_ milliseconds:Double)->String{
                 Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
-        Settings{Preferences()}.defaultPosition(.center)
+        Settings{ScrollView{Preferences()}.frame(width:560,height:590)}.defaultPosition(.center)
         MenuBarExtra{
             Button("Show C2 Link"){openWindow(id:"main");NSApp.activate()}
             Text(desk.status)
             SettingsLink()
             Button("Quit C2 Link"){NSApp.terminate(nil)}
         }label:{
-            HStack{Image(systemName:"bolt.fill");if !desk.power.isEmpty{Text(desk.power).monospacedDigit()}}
+            HStack{Image(systemName:"bolt.fill");if !desk.power.isEmpty{Text(desk.power).readingColumn(78)}}
             .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         }
     }
@@ -109,44 +109,72 @@ func clockText(_ milliseconds:Double)->String{
 struct Workspace:View{
     @ObservedObject var desk:Desk
     @ObservedObject var lifecycle:Lifecycle
+    @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var showConnection=false
+    @State var compact=false
+    var navigation:Binding<Page>{
+        Binding(get:{desk.page==0 ? .monitor : desk.page==2 ? .history : .details},
+                set:{desk.go($0 == .monitor ? 0 : $0 == .history ? 2 : 3)})
+    }
+    var connection:some View{
+        TimelineView(.periodic(from:.now,by:0.5)){_ in
+            HStack(spacing:6){
+                Button{showConnection.toggle()}label:{
+                    HStack(spacing:5){
+                        Circle().fill(flag(1) ? Ink.efficiency : flag(2) ? aqua : Color.secondary).frame(width:8,height:8)
+                        Text(flag(2) ? desk.status : "Connect").lineLimit(1)
+                        if flag(2){Text(info(5)).monospacedDigit().frame(width:96).lineLimit(1).minimumScaleFactor(0.7)}
+                        Image(systemName:"chevron.down")
+                    }
+                }.buttonStyle(.plain).popover(isPresented:$showConnection){
+                    TimelineView(.periodic(from:.now,by:0.35)){_ in
+                        VStack(alignment:.leading,spacing:12){
+                            Text("Alientek C2 Pro").font(.headline)
+                            Text(info(4)).foregroundStyle(.secondary)
+                            MeterCommands()
+                        }.padding().frame(width:490)
+                    }
+                }
+                if flag(2){Button("Disconnect"){c2action(104)}.controlSize(.small)}
+            }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).frame(height:28).glassCapsule()
+        }
+    }
     var body:some View{
-        NavigationSplitView{
-            List(selection:Binding<Int32?>(get:{desk.page==5 ? c2origin():desk.page},set:{if let n=$0{desk.go(n)}})){
-                Section("C2 Link"){
-                    Label("Monitor",systemImage:"waveform.path.ecg").tag(Int32(0))
-                    Label("Recordings",systemImage:"chart.xyaxis.line").tag(Int32(2))
-                    Label("Device",systemImage:"cable.connector").tag(Int32(1))
-                }
-                Section{Label("Diagnostics",systemImage:"stethoscope").tag(Int32(4))}
-            }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:160,ideal:190,max:255)
-            .safeAreaInset(edge:.bottom){
-                VStack(alignment:.leading,spacing:8){
-                    Text("Alientek C2 Pro").font(.headline)
-                    Text(desk.status).foregroundStyle(.secondary)
-                    if desk.usb{Label("USB detected",systemImage:"cable.connector")}
-                    Text(desk.power).font(.title3.monospacedDigit())
-                    SettingsLink{Label("Settings",systemImage:"gear")}.buttonStyle(.glass)
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(14).glassEffect(.regular,in:RoundedRectangle(cornerRadius:20)).padding(10)
+        Group{
+            switch desk.page{
+            case 1:ScrollView{DevicePage()}
+            case 2:Library()
+            case 3:ScrollView{Preferences()}
+            case 4:Diagnostics()
+            case 5:if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
+            default:MonitorPage()
             }
-        }detail:{
-            Group{
-                switch desk.page{
-                case 1:DevicePage()
-                case 2:Library()
-                case 4:Diagnostics()
-                case 5:if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
-                default:MonitorPage()
-                }
-            }.frame(minWidth:780,minHeight:590)
-             .toolbar{
-                if desk.opening{ProgressView().controlSize(.small)}
-                Button("Open CSV",systemImage:"folder"){desk.go(20)}
-             }
-             .dropDestination(for:URL.self){urls,_ in
-                guard let url=urls.first,url.isFileURL,url.pathExtension.lowercased()=="csv" else{return false}
-                c2open(url.path);return true
-             }
-        }.onReceive(Timer.publish(every:0.15,on:.main,in:.common).autoconnect()){_ in desk.sync()}
+        }.frame(minWidth:860,maxWidth:.infinity,minHeight:610,maxHeight:.infinity,alignment:.top)
+        .foregroundStyle(TileInk.primary).tint(aqua)
+        .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
+        .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
+        .toolbarBackgroundVisibility(.hidden,for:.windowToolbar)
+        .toolbar{
+            if desk.page != 5{
+                ToolbarItem(placement:.navigation){
+                    HStack(spacing:6){
+                        Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
+                        Text("C2 Link").font(.system(size:13,weight:.semibold))
+                        Text("C2 Pro · v2.3").font(.system(size:11)).foregroundStyle(TileInk.secondary)
+                        if desk.opening{ProgressView().controlSize(.small)}
+                    }.fixedSize()
+                }.sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement:.principal){MeterNavigation(selected:navigation,compact:compact)}.sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible,placement:.primaryAction)
+                ToolbarItem(placement:.primaryAction){connection}.sharedBackgroundVisibility(.hidden)
+            }
+        }.transaction{if reduceMotion{$0.disablesAnimations=true}}
+        .dropDestination(for:URL.self){urls,_ in
+            guard let url=urls.first,url.isFileURL,url.pathExtension.lowercased()=="csv" else{return false}
+            c2open(url.path);return true
+        }
+.onReceive(Timer.publish(every:0.15,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         .alert("Quit C2 Link?",isPresented:$lifecycle.quit){
             Button("Cancel",role:.cancel){NSApp.reply(toApplicationShouldTerminate:false)}
             Button("Quit",role:.destructive){NSApp.reply(toApplicationShouldTerminate:true)}

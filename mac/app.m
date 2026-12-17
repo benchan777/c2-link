@@ -29,6 +29,7 @@ static NSMutableArray *namesList;
 #include "usb_panel.h"
 static NSString *sessionUID;
 static int archived;
+static NSString *activeArchive;
 enum {C2_Idle,C2_Scan,C2_Connecting,C2_Discover,C2_Subscribe,C2_Identify,C2_Handshake,C2_Live,C2_Retry,C2_Radio};
 static CBCentralManager *central;
 static NSMutableArray *devices,*notify;
@@ -329,7 +330,7 @@ static C2Controller *controller;
   NSString *archive=off(@"SkipArchive")?nil:newSessionPath();
   if(archive){
     historyFile=fopen([archive fileSystemRepresentation],"w+bx");
-    if(historyFile){remember(archive);archived=1;}
+    if(historyFile){put(&activeArchive,archive);remember(archive);archived=1;}
     [archive release];
   }
   if(!historyFile)historyFile=tmpfile();
@@ -453,6 +454,8 @@ const char *c2info(int field){
  case 5:v=signalField;break;
  case 6:v=fileNotice;break;
  case 7:v=problem;break;
+ case 16:v=recording?recordPath:nil;break;
+ case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
  }
  return v?[v UTF8String]:"";

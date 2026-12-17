@@ -102,7 +102,7 @@ private struct Plot:View{
                         let a=w*Double(j)/4
                         grid.move(to:CGPoint(x:a,y:area.minY));grid.addLine(to:CGPoint(x:a,y:area.maxY))
                     }
-                    c.stroke(grid,with:.color(.white.opacity(0.14)))
+                    c.stroke(grid,with:.color(.primary.opacity(0.14)))
                 }
                 let axis=traces.axes[k]
                 guard axis.present != 0 else{continue}
@@ -127,7 +127,7 @@ private struct Plot:View{
                 let a=x(t)
                 var guide=Path()
                 guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
-                c.stroke(guide,with:.color(t==reference ? inks[0]:.white),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
+                c.stroke(guide,with:.color(t==reference ? aqua:.primary),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
             }
         }.background(surface)
     }
@@ -195,7 +195,7 @@ struct GraphViewer:View {
                         Label(channels[k],systemImage:mask & (1<<k) != 0 ? "checkmark.circle.fill":"circle")
                             .foregroundStyle(mask & (1<<k) != 0 ? inks[k]:Color.secondary)
                         Text(num(file.at(cursor,k),k==3 ? 6:4)+" "+units[k]).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                    }.padding(8).frame(maxWidth:.infinity,alignment:.leading).background(surface,in:RoundedRectangle(cornerRadius:12)).environment(\.colorScheme,.dark)
+                    }.padding(8).frame(maxWidth:.infinity,alignment:.leading).background(mask & (1<<k) != 0 ? inks[k].opacity(0.09) : surface,in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(inks[k].opacity(mask & (1<<k) != 0 ? 0.45:0.08)))
                 }.buttonStyle(.plain).help("Toggle trace or Option-click to isolate")
             }
         }
@@ -230,7 +230,7 @@ struct GraphViewer:View {
     }
     private var controls:some View{
         HStack{
-            Picker("Scale",selection:$mode){Text("Adaptive").tag(0);Text("Fit Y").tag(1);Text("Zero").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:205)
+            Picker("Scale",selection:$mode){Text("Auto").tag(0);Text("Fit all").tag(1);Text("Zero-based").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:205)
             Button("Limits"){draft=limits;settings=true}.popover(isPresented:$settings){boundsEditor}
             Toggle("Stacked",isOn:$stacked)
             Toggle("Smooth",isOn:$smooth)
@@ -238,7 +238,7 @@ struct GraphViewer:View {
             Button("Peak"){choose(Int(c2peak(file.ptr)))}
             Button("Zoom out",systemImage:"minus.magnifyingglass"){zoom(2,cursorAnchor,range)}.labelStyle(.iconOnly)
             Button("Zoom in",systemImage:"plus.magnifyingglass"){zoom(0.5,cursorAnchor,range)}.labelStyle(.iconOnly)
-            Button("Fit all"){fit()}.buttonStyle(.glass)
+            Button("Reset"){fit()}.buttonStyle(.glass)
         }
     }
     private func plot(_ data:Traces)->Plot{

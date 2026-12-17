@@ -4,6 +4,7 @@ import Charts
 struct Recording:Identifiable,Sendable,Codable,Hashable {
     let id:String
     var watts:[Double]=[]
+    var samples=0
     var energy=0.0,seconds=0.0,peak=0.0
     var date=Date.distantPast
     var name:String {
@@ -31,7 +32,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
                 peak=max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
                 if index%stride==0{watts.append(w)}
                 if watts.count>=1024 {watts=watts.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil};stride*=2}
-                index+=1
+                index+=1;samples=index
             }
         }
     }
@@ -70,43 +71,103 @@ struct Library:View {
         rows.filter{r in (!favorites || dictionary(stars)[r.id]=="1") && (query.isEmpty || [r.name,dictionary(labels)[r.id] ?? "",dictionary(notes)[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
         .sorted{a,b in switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
     }
-    var body:some View {
-        VStack(alignment:.leading){
-            HStack{
-                Text("Recordings").font(.title.bold())
+    @State private var expanded:String?
+    @State private var selection=Set<String>()
+    @State private var anchor:String?
+    @State private var editing:String?
+    func locked(_ id:String)->Bool{id==info(16)||id==info(17)}
+    func select(_ id:String){
+        guard !locked(id) else{return}
+        let ids=ordered().map(\.id)
+        if NSEvent.modifierFlags.contains(.shift),let anchor,let a=ids.firstIndex(of:anchor),let b=ids.firstIndex(of:id){
+            selection.formUnion(ids[min(a,b)...max(a,b)].filter{!locked($0)})
+        }else{
+            if selection.contains(id){selection.remove(id)}else{selection.insert(id)}
+            anchor=id
+        }
+    }
+    private var actions:some View{
+        HStack{
+            if selection.isEmpty{
+                Text("\(ordered().count) recordings").bold()
                 Spacer()
-                Toggle("Favorites",isOn:$favorites).toggleStyle(.button)
+                TextField("Search",text:$query).frame(width:132)
+                Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
                 Picker("Sort",selection:$sort){
                     Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
-                }.frame(width:170)
-                TextField("Search recordings",text:$query).frame(width:185)
-                Button("Open CSV"){c2action(20)}.buttonStyle(.glassProminent)
-            }.padding()
-            if let ref=reference {Button("Clear comparison • "+ref.name){reference=nil}.padding(.leading)}
-            List(ordered()){r in
-                let star=field($stars,r.id)
-                HStack{
-                    Button(star.wrappedValue=="1" ? "★":"☆"){star.wrappedValue=star.wrappedValue=="1" ? "":"1"}.buttonStyle(.borderless)
-                    VStack(alignment:.leading){
-                        TextField(r.name,text:field($labels,r.id)).font(.headline)
-                        Text(r.date.formatted()).foregroundStyle(.secondary)
-                        Text(num(r.energy,6)+" Wh   ·   "+String(clockText(r.seconds*1000).prefix(8))+"   ·   "+num(r.peak,2)+" W peak").monospacedDigit().font(.headline)
-                        TextField("Add notes",text:field($notes,r.id))
-                    }.textFieldStyle(.plain)
-                    Comparison(rows:[r]).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width:180,height:74).padding(10).background(surface,in:RoundedRectangle(cornerRadius:12)).chartForegroundStyleScale(range: [inks[2]])
-                    Button("Open graph"){c2open(r.id)}.buttonStyle(.glass)
-                    Menu("More"){
-                        Button("Compare"){reference=r}
-                        Button("Open power preview in new window"){
-                            var items=[r]
-                            if let other=reference,other.id != r.id{items.append(other)}
-                            openWindow(value:items)
-                        }
-                        Button("Show in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
-                    }.frame(width:85)
-                }.padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:16)).listRowSeparator(.hidden)
-            }.overlay{if rows.isEmpty {ContentUnavailableView("Open or export a CSV",systemImage:"chart.xyaxis.line",description:Text("Your recent recordings appear here."))}}
-        }.task{
+                }.labelsHidden().frame(width:105)
+                Button("USB slots"){c2action(1)}
+                Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
+            }else{
+                Button("Clear selection",systemImage:"xmark"){selection=[];anchor=nil}.labelStyle(.iconOnly)
+                Text("\(selection.count) selected").bold()
+                Spacer()
+                Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}.disabled(selection.count<2)
+                Button("Favorite"){
+                    for id in selection{field($stars,id).wrappedValue="1"}
+                    selection=[]
+                }
+            }
+            Button("Select all"){selection=Set(ordered().map(\.id).filter{!locked($0)})}.buttonStyle(.plain).foregroundStyle(aqua)
+        }.card(verticalPadding:10)
+    }
+    func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
+        HStack(spacing:8){
+            VStack(alignment:.leading,spacing:4){
+                Text(dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name).font(.headline).lineLimit(1)
+                Text(r.date.formatted()).foregroundStyle(TileInk.secondary).lineLimit(1)
+                Text(String(clockText(r.seconds*1000).prefix(8))+" · "+num(r.peak,2)+" W peak").font(.caption).foregroundStyle(aqua)
+            }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
+            Text(String(r.samples)+" samples").readingColumn(112)
+            Comparison(rows:[r]).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).chartForegroundStyleScale(range:[aqua]).frame(width:preview,height:36)
+            Text(num(r.energy,6)+" Wh").readingColumn(104).foregroundStyle(Ink.energy)
+        }.contentShape(Rectangle())
+        .onTapGesture(count:2){c2open(r.id)}
+        .onTapGesture{
+            if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
+            else{expanded=expanded==r.id ? nil:r.id}
+        }
+    }
+    func row(_ r:Recording)->some View{
+        let open=expanded==r.id
+        let selected=selection.contains(r.id)
+        let star=field($stars,r.id)
+        return VStack(spacing:10){
+            HStack(spacing:8){
+                if locked(r.id){Image(systemName:"lock.fill").frame(width:20).help("Active recording")}
+                else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
+                Button(open ? "Collapse":"Expand",systemImage:open ? "chevron.down":"chevron.right"){expanded=open ? nil:r.id}.labelStyle(.iconOnly).buttonStyle(.plain)
+                ViewThatFits(in:.horizontal){summary(r,160,120);summary(r,120,64)}
+                Button("Rename",systemImage:"pencil"){editing=editing==r.id ? nil:r.id}.labelStyle(.iconOnly)
+                Button(star.wrappedValue=="1" ? "★":"☆"){star.wrappedValue=star.wrappedValue=="1" ? "":"1"}
+                Button("Open"){c2open(r.id)}
+                Menu("More"){
+                    Button("Compare"){reference=r}
+                    Button("Open power preview in new window"){
+                        var items=[r]
+                        if let other=reference,other.id != r.id{items.append(other)}
+                        openWindow(value:items)
+                    }
+                    Button("Show CSV in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
+                }.frame(width:68)
+            }
+            if editing==r.id{TextField(r.name,text:field($labels,r.id)).onSubmit{editing=nil}}
+            if open{
+                Comparison(rows:[r]).chartLegend(.hidden).chartForegroundStyleScale(range:[aqua]).frame(height:190)
+                TextField("Add notes",text:field($notes,r.id))
+            }
+        }.card(tint:open ? aqua:.clear,verticalPadding:10)
+        .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:open ? 0.55:0),lineWidth:selected ? 2:1.5))
+        .padding(.bottom,open ? 12:0)
+    }
+    var body:some View{
+        VStack(spacing:8){
+            actions
+            if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
+            ScrollView{
+                LazyVStack(spacing:8){ForEach(ordered()){r in row(r)}}
+            }.overlay{if rows.isEmpty{ContentUnavailableView("Open or export a CSV",systemImage:"chart.xyaxis.line",description:Text("Your recent recordings appear here."))}}
+        }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20).task{
             let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
             for path in paths{
                 if Task.isCancelled{return}
