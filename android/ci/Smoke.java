@@ -71,7 +71,7 @@ public final class Smoke extends Instrumentation {
     private AccessibilityNodeInfo expect(String label) throws IOException {
         long deadline = SystemClock.uptimeMillis()+20000;
         long nextScroll = SystemClock.uptimeMillis()+700;
-        boolean waited=false;
+        int retries=0;
         do {
             settle();
             ui.clearCache();
@@ -83,9 +83,14 @@ public final class Smoke extends Instrumentation {
                     shell("input swipe 498 1610 498 600 300");
                     nextScroll=SystemClock.uptimeMillis()+900;
                 }
-            } else if (!waited && match(root,"Wait")!=null && "android".contentEquals(String.valueOf(root.getPackageName()))) {
+            } else if (retries<3 && match(root,"System UI isn't responding")!=null
+                    && "android".contentEquals(String.valueOf(root.getPackageName()))) {
                 AccessibilityNodeInfo wait = match(root,"Wait");
-                if (wait!=null) { click(wait); waited=true; }
+                if (wait!=null) {
+                    retries++;
+                    if (!wait.performAction(AccessibilityNodeInfo.ACTION_CLICK)) click(wait);
+                    deadline=SystemClock.uptimeMillis()+20000;
+                }
             }
         } while (SystemClock.uptimeMillis()<deadline);
         throw new AssertionError("Missing control: "+label);
@@ -107,7 +112,7 @@ public final class Smoke extends Instrumentation {
     }
     private void tap(String label) throws IOException {
         AccessibilityNodeInfo node=expect(label);
-        if (!node.isClickable() || !node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) click(node);
+        click(node);
     }
 
     private void rotate(boolean landscape) throws IOException {

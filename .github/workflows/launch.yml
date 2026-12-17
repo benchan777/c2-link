@@ -27,6 +27,10 @@ jobs:
           echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
           echo "image=$ANDROID_HOME/system-images/android-37.0/google_apis/x86_64" >> "$GITHUB_OUTPUT"
           echo "epoch=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/c2check/aligned.apk
+          key: ui-runner-${{ hashFiles('android/ci/AndroidManifest.xml', 'android/ci/Smoke.java', 'android/ci/runner.sh') }}
       - name: Build standalone instrumentation runner
         run: bash android/ci/runner.sh
       - uses: actions/cache/restore@v5
