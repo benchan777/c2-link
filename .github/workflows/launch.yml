@@ -52,6 +52,7 @@ jobs:
           PY
           adb root
           adb wait-for-device
+          adb shell id
           dir=/data/user/0/app.c2link.monitor/files/logs
           owner=$(adb shell stat -c %u /data/user/0/app.c2link.monitor | tr -d '\r')
           adb shell mkdir -p "$dir"
@@ -77,9 +78,9 @@ jobs:
                   texts=[node.get('text') for node in root.iter('node') if node.get('text')]
                   print(texts,flush=True)
                   for node in root.iter('node'):
-                      if node.get('text')==label or node.get('content-desc')==label:
+                      if label in node.get('text','').splitlines() or node.get('content-desc')==label:
                           x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
-                          if tap:shell('input','tap',str((x+r)//2),str((y+b)//2))
+                          if tap:shell('input','tap',str((x+r)//2),str(min(y+55,(y+b)//2)))
                           return
                   if label=="Apply":shell('input','swipe','498','1610','498','600','350')
               raise RuntimeError(label)
