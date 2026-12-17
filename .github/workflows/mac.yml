@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Verify automatic recording recovery
+        run: xcrun clang -fno-objc-arc -I mac tests/mac_checkpoint.m -framework Foundation -o /tmp/checkpoint-test && /tmp/checkpoint-test
       - run: bash mac/build.sh
       - uses: actions/upload-artifact@v4
         with:
