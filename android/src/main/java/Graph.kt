@@ -39,18 +39,25 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     var frozen by remember{mutableStateOf<Review?>(null)}
     var change by remember{mutableIntStateOf(0)}
     LaunchedEffect(h){while(true){delay(240);if(frozen?.owner!==h.s?.e)frozen=null; change++}}
-    val v=remember(change,frozen){frozen?:h.s?.e?.let{Review(it)}}
+    var range by rememberSaveable{mutableIntStateOf(h.prefs.getInt("rangeSec",60))}
+    fun current(e:Engine)=Review(e).apply{zoom(60.0/range,1.0,1.0)}
+    val v=remember(change,frozen,range){frozen?:h.s?.e?.let{current(it)}}
     val measure=rememberTextMeasurer()
     Column(Modifier.fillMaxWidth()){
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(Engine.fmt("Range · %.1f s", (v?.span?:60000.0)/1000.0)+if(frozen==null&&h.s?.fresh()==true)Engine.fmt(" · %.2f SPS received",h.s.e.sps()) else "",Modifier.weight(1f))
             if(frozen!=null)TextButton({frozen=null}){Text("Go live",color=tint[0])}
         }
-        Canvas(Modifier.fillMaxWidth().height(194.dp).pointerInput(Unit){
+        if(frozen==null)Line{
+            for(n in listOf(15,30,60)){
+                FilterChip(range==n,{range=n;h.prefs.edit().putInt("rangeSec",n).apply()},{Text("${n}s")},Modifier.weight(1f))
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(168.dp).pointerInput(range){
             fun freeze():Review? {
                 val e=h.s?.e?:return null
                 if(e.graph.isEmpty())return null
-                return frozen?:Review(e).also{frozen=it}
+                return frozen?:current(e).also{frozen=it}
             }
             fun pos(x:Float)=((x-72.dp.toPx())/max(1f,size.width-72.dp.toPx())).coerceIn(0f,1f).toDouble()
             awaitEachGesture{
@@ -234,7 +241,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }
     }
     if(!nav)model?.frame?.let{f->
-        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · use Fit Y",color=tint[2],fontSize=12.sp)
+        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · use Fit all",color=tint[2],fontSize=12.sp)
         if(!stack&&mask.countOneBits()>1)Text(buildAnnotatedString{
             for(k in 0..5)f.axes[k]?.let{axis->withStyle(SpanStyle(color=tint[k])){
                 append(number(axis.bottom)+"–"+number(axis.top)+" "+Focus.units[k]+"   ")
@@ -312,7 +319,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton(back){Text("Back")}
         Text(h.title(file),Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.titleMedium)
-        FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
+        if(config.screenWidthDp>=500)FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
         TextButton({settings=true}){Text("Chart")}
         TextButton({full=!full}){Text(if(full)"Restore" else "Expand")}
     }
@@ -346,12 +353,12 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,::move)
                 Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,::move)
                 Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
-                if(full)Text(s.wh(index)+" · "+s.share(index),color=tint[0],fontSize=14.sp)
+                if(full)Text(s.wh(index)+" · "+s.share(index),color=tint[3],fontSize=14.sp)
             }
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
             TextButton({zoom(.5)}){Text("−")}
-            FilledTonalButton({zoom(0.0)}){Text("Fit all")}
+            FilledTonalButton({zoom(0.0)}){Text("Reset")}
             TextButton({zoom(2.0)}){Text("+")}
             TextButton({step(s.peak)}){Text("Peak")}
         }
@@ -366,7 +373,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
         Column(Modifier.weight(1f)){
             Text(time(s.raw(index))+" · Sample "+(index+1),style=MaterialTheme.typography.labelMedium)
-            Text(s.wh(index)+" · "+s.share(index)+if(total>0)" of total" else "",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+            Text(s.wh(index)+" · "+s.share(index)+if(total>0)" of total" else "",style=MaterialTheme.typography.titleSmall,color=tint[3])
         }
         TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp)}
@@ -384,10 +391,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         FilterChip(stack,{stack=!stack;h.prefs.edit().putBoolean("graphStack",stack).apply()},{Text(if(stack)"Stacked" else "Overlay")})
                         FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
                     }
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}
                     }
-                    Text("Limits apply in Adaptive. Leave either side blank to follow the data.")
+                    Text("Limits apply in Auto. Leave either side blank to follow the data.")
                     for(k in 0..5){
                         Text(Focus.names[k]+" · "+Focus.units[k])
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){

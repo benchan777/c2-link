@@ -124,7 +124,7 @@ fun mount(h:Home){
    if(ui.warning.isNotBlank())Text(ui.warning,color=MaterialTheme.colorScheme.error)
    Panel{
      Line{
-       Small(if(live)"Alientek C2 Pro" else if(ui.count>0)"Last session · no live data" else "Alientek C2 Pro · Offline",Modifier.weight(1f))
+       Small(if(live)"Alientek C2 Pro" else if(ui.count>0)"Last session · no live data" else "Alientek C2 Pro",Modifier.weight(1f))
        Small(ui.signal)
      }
      Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -200,7 +200,7 @@ private fun entry(h:Home,f:File):Entry {
  var marked by remember{mutableStateOf<Entry?>(null)}
  var note by remember{mutableStateOf<Entry?>(null)}
  var version by remember{mutableIntStateOf(0)}
- LaunchedEffect(version){
+ LaunchedEffect(version,h.routes.title){
     while(true){
       entries=withContext(Dispatchers.IO){Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.map{entry(h,it)}.orEmpty()}
       delay(5000)
@@ -229,7 +229,7 @@ private fun entry(h:Home,f:File):Entry {
         edit.apply();version++;clear()
       },enabled=selected.isNotEmpty()){Icon(Icons.Default.Star,"Toggle favorites")}
    } else Line{
-      Title("${rows.size} recordings",Modifier.weight(1f))
+      Text("${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
       IconButton({h.routes.show("USB recordings")}){Icon(Icons.Default.Refresh,"USB recordings & diagnostics",Modifier.size(18.dp))}
       IconButton({search=!search}){Icon(Icons.Default.Search,"Search and sort")}
       FilledTonalButton({selecting=true}){Text("Select")}

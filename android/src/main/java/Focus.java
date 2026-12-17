@@ -5,7 +5,7 @@ import static java.lang.Math.*;
 final class Focus {
  static final String[] units={"V","A","W","Wh","mAh","Ω"};
  static final String[] names={"Voltage","Current","Power","Energy","Charge","Resistance"};
- static final String[] modes={"Adaptive","Fit Y","Zero"};
+ static final String[] modes={"Auto","Fit all","Zero-based"};
  static final int NAV=3;
  static boolean valid(double a,double b){
   return (Double.isNaN(a)||abs(a)<=1e20)&&(Double.isNaN(b)||abs(b)<=1e20)&&
