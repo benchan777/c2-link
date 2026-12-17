@@ -132,6 +132,7 @@ public class Monitor extends Service {
  Map<Integer,Parser> streams=new HashMap<>();
  final ActivityGate gate=new ActivityGate();
  AutomaticCsv archive;
+ String protectedRecording="";
  boolean restorePending;
  long lastReading;
  boolean refreshable(){return running&&!testing&&phase==6&&!busy&&!waiting&&g!=null;}
@@ -142,7 +143,7 @@ public class Monitor extends Service {
  }
  public void onTaskRemoved(Intent root){checkpoint();super.onTaskRemoved(root);}
  private void recoverAutomatic(){
-  restorePending=false;
+  restorePending=false;protectedRecording="";
   try{
    File cache=new File(getCacheDir(),"latest-session.tmp");
    Engine previous=archive.restore(now(),cache);
@@ -228,7 +229,7 @@ public class Monitor extends Service {
  }
  public IBinder onBind(Intent i){return new Binder();}
  public void onCreate(){
-  super.onCreate();archive=new AutomaticCsv(Exports.folder(this));live=this;prefs=getSharedPreferences("c2",0);rate=prefs.getInt("rate",0);
+  super.onCreate();archive=new AutomaticCsv(Exports.folder(this));protectedRecording=archive.protectedName();live=this;prefs=getSharedPreferences("c2",0);rate=prefs.getInt("rate",0);
   nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel("meter","Live readings",NotificationManager.IMPORTANCE_LOW));
   nm.createNotificationChannel(new NotificationChannel("limits","Threshold alerts",NotificationManager.IMPORTANCE_HIGH));
@@ -264,7 +265,7 @@ public class Monitor extends Service {
   address=a;known=a.equals(prefs.getString("last",""));state="Connecting";retry=0;next=0;
   archive.owner=a;archive.boot=android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
   restorePending=recover&&armed()&&known&&!prefs.getBoolean("rec",false);
-  if(!restorePending)try{archive.forget();}catch(IOException ex){error="Could not clear recovery marker";stopSelf();return START_NOT_STICKY;}
+  if(!restorePending)try{archive.forget();protectedRecording="";}catch(IOException ex){error="Could not clear recovery marker";stopSelf();return START_NOT_STICKY;}
   if(recover){
    if(prefs.getBoolean("rec",false))e.start();
    if(prefs.getBoolean("pause",false))e.pause(now());

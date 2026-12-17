@@ -104,7 +104,7 @@ class Routes {
 }
 
 @Composable private fun SettingSwitch(label:String,checked:Boolean,enabled:Boolean=true,change:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled,Role.Switch,change),
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=checked,enabled=enabled,role=Role.Switch,onValueChange=change),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         Text(label,Modifier.weight(1f));Switch(checked,null,enabled=enabled)
     }
@@ -161,7 +161,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
             SettingSwitch("Automatic recording",armed,!manual){armed=it}
             if(manual)Text("Stop manual CSV before arming automatic recording.")
             if(armed){
-                Text("Shorter pauses stay in the recording. New sessions keep the full export in temporary storage and save automatic recordings in History.")
+                Text("Shorter pauses stay in the recording. Confirmation restarts the graph at the first buffered reading. Timeout saves to Recordings and clears live totals.")
                 ActivityOptions(fields){i,v->fields[i]=v}
                 SettingSwitch("Discard idle-only recordings",discard){discard=it}
             }

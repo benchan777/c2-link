@@ -109,7 +109,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  String title(File f){return prefs.getString("label:"+f.getName(),Review.name(f));}
  boolean isOpen(File f){
-  return s!=null&&((f.equals(s.archive.file)||f.getName().equals(s.archive.protectedName()))||(s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
+  return s!=null&&((f.equals(s.archive.file)||f.getName().equals(s.protectedRecording))||(s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
  }
  void history(){ DashboardKt.recordings(); }
  String pendingReport;
