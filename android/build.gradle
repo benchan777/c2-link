@@ -33,3 +33,27 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-core:1.7.8'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.10.0'
 }
+
+// Resolve the API 37 runtime through Gradle, including in offline mode.
+// Keep the large preinstrumented jar off the application and test classpaths.
+configurations { roboSdk { canBeConsumed = false } }
+android.testOptions.unitTests.includeAndroidResources = true
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+    roboSdk 'org.robolectric:android-all-instrumented:17-robolectric-16653203-i7@jar'
+}
+def sdkDirectory = layout.buildDirectory.dir('robolectric-sdk')
+def prepareSdk = tasks.register('prepareRobolectricSdk', Sync) {
+    from configurations.roboSdk
+    into sdkDirectory
+}
+tasks.withType(Test).configureEach {
+    dependsOn prepareSdk
+    inputs.files(configurations.roboSdk).withPathSensitivity(PathSensitivity.NONE)
+    systemProperty 'robolectric.dependency.dir', sdkDirectory.get().asFile.absolutePath
+    systemProperty 'robolectric.offline', 'true'
+    maxHeapSize = '2g'
+    maxParallelForks = 1
+}

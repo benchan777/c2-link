@@ -1,0 +1,42 @@
+name: Android JVM checks
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.4.1'
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Run Compose against Android 37 on the JVM
+        run: gradle -p android testDebugUnitTest --configuration-cache --console=plain
+      - name: Verify test execution
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as xml
+          from pathlib import Path
+          report = Path("android/build/test-results/testDebugUnitTest/TEST-app.c2link.monitor.HomeTest.xml")
+          suite = xml.parse(report).getroot()
+          assert int(suite.attrib["tests"]) >= 2 and int(suite.attrib["skipped"]) == 0
+          print(suite.attrib["tests"], "Home tests passed")
+          PY
+  portable:
+    if: github.workflow == 'Android JVM checks'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash tests/run.sh
