@@ -61,7 +61,7 @@ import Foundation
         let long=try MeterMerge.prepare([longB,longA],compact:false)
         precondition(long.map.rows==36000 && long.elapsed==35999000 && long.map.breaks==[18000])
         precondition(abs(long.wh-35998.0*5/3600)<1e-9)
-        var huge=longA;huge.samples=100000
+        let huge=MergeSource(id:longA.id,revision:longA.revision,name:"large",samples:100000,start:0,uncertain:false,identity:"large")
         try reject([huge,longB])
         var uncertain=longB;uncertain.uncertain=true
         try reject([longA,uncertain])
