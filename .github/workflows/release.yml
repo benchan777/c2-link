@@ -33,7 +33,7 @@ jobs:
               if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[].name' | grep -qx "$app"; then
                 paths=("$app/" ".github/workflows/$app.yml" .github/workflows/release.yml)
                 if [[ $app == mac ]]; then
-                  paths+=(tests/mac_checkpoint.m tests/SyncChecks.swift signing/verify.py)
+                  paths+=(tests/mac_checkpoint.m tests/mac_disconnect.m tests/SyncChecks.swift signing/verify.py)
                 else
                   paths+=(.github/workflows/android-jvm.yml)
                 fi

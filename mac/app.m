@@ -39,6 +39,24 @@ static CBCentralManager *central;
 static NSMutableArray *devices,*notify;
 static CBPeripheral *meter;
 static CBCharacteristic *tx;
+// This file uses manual reference counting. The scan list and CoreBluetooth
+// service cache may disappear independently of our in-flight connection.
+static void clearChannels(void){
+ [tx release];tx=nil;
+ [notify removeAllObjects];
+}
+static void detachMeter(BOOL cancel){
+ // Transfer our owned reference to the local before callbacks can re-enter.
+ CBPeripheral *previous=meter;
+ meter=nil;
+ [previous setDelegate:nil];
+ clearChannels();
+ if(cancel && [central state]==CBManagerStatePoweredOn){
+  [central stopScan];
+  if(previous)[central cancelPeripheralConnection:previous];
+ }
+ [previous release];
+}
 static int phase,remaining,retries;
 static double deadline,last;
 static C2_Frames queues[16];
@@ -111,7 +129,7 @@ static C2Controller *controller;
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
  finishActivity();
- if(meter&&[central state]==5)[central cancelPeripheralConnection:meter];
+ detachMeter(YES);
  if(recording)fclose(recording);
  if(historyFile)fclose(historyFile);
 }
@@ -199,7 +217,7 @@ static C2Controller *controller;
  if(!remembered && !retries && [[[meter identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]]){
    reconnectTimeout=1;[self stop:@"Couldn’t reach the saved C2 Pro. Move closer or disconnect other clients."];return;
  }
- [self waiting];[meter setDelegate:nil];tx=nil;[notify removeAllObjects];
+ [self waiting];[meter setDelegate:nil];clearChannels();
  if(off(@"NoRetry")){[self stop:@"Disconnected. Select a meter to reconnect."];return;}
  if(!retryAllowed(remembered,++retries)){[self stop:@"Could not connect. Check the meter and scan again."];return;}
  phase=C2_Retry;deadline=now()+backoff(retries);
@@ -211,11 +229,11 @@ static C2Controller *controller;
 }
 -(void)stop:(NSString*)reason{
  if(meter||phase==C2_Radio)finishActivity();
- [devices removeAllObjects];[namesList removeAllObjects];selected=-1;
  phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
+ detachMeter(YES);
+ [devices removeAllObjects];[namesList removeAllObjects];selected=-1;
  if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
- if([central state]==5){[central stopScan];if(meter)[central cancelPeripheralConnection:meter];}
- [meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];[self clear];
+ [self clear];
  put(&status,reason);
 }
 -(void)reconnect{
@@ -234,7 +252,7 @@ static C2Controller *controller;
 }
 -(void)centralManagerDidUpdateState:(CBCentralManager*)c{
  if((phase==C2_Radio||(remembered&&meter))&&sessionUID&&[c state]!=2&&[c state]!=3){
-  [self waiting];[meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];
+  [self waiting];detachMeter(NO);
   [devices removeAllObjects];[namesList removeAllObjects];selected=-1;phase=C2_Radio;autoScan=0;
 
   if([c state]==5){
@@ -263,7 +281,7 @@ static C2Controller *controller;
 -(void)centralManager:(CBCentralManager*)c didDiscoverPeripheral:(CBPeripheral*)p advertisementData:(NSDictionary*)ad RSSI:(NSNumber*)r{
  if(phase==C2_Radio){
   if([c state]!=5||![[[p identifier]UUIDString]isEqual:sessionUID])return;
-  [c stopScan];[devices addObject:p];meter=p;if(selected<0)selected=0;[namesList addObject:[p name]?:@"C2 Pro"];[self begin];return;
+  [c stopScan];[devices addObject:p];meter=[p retain];if(selected<0)selected=0;[namesList addObject:[p name]?:@"C2 Pro"];[self begin];return;
  }
  if(phase!=C2_Scan)return;
  NSUInteger existing=[devices indexOfObject:p];
@@ -289,14 +307,14 @@ static C2Controller *controller;
  if(autoScan&&known){selected=index;[self toggle:nil];}
 }
 -(void)begin{
- writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);[notify removeAllObjects];tx=nil;
+ writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);clearChannels();
  put(&status,remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…");[central connectPeripheral:meter options:nil];
 }
 -(void)toggle:(id)sender{
  if(meter||phase==C2_Radio){suspended=1;if(recording)[self finishRecording];[self stop:@"Disconnected."];return;}
  if(gate.failed){put(&problem,@"Retry the previous save before connecting.");return;}
  NSInteger i=selected;if(i<0)return;
- suspended=reconnectTimeout=0;autoScan=0;remembered=0;[central stopScan];meter=[devices objectAtIndex:i];retries=0;
+ suspended=reconnectTimeout=0;autoScan=0;remembered=0;[central stopScan];meter=[[devices objectAtIndex:i] retain];retries=0;
  [self begin];
 }
 -(void)centralManager:(CBCentralManager*)c didFailToConnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase==C2_Connecting)[self lost];}
@@ -321,7 +339,7 @@ static C2Controller *controller;
  NSArray *a=[s characteristics];
  for(NSUInteger i=0;i<[a count];i++){
   CBCharacteristic *ch=[a objectAtIndex:i];NSUInteger flags=[ch properties];
-  if((flags&12)&&!tx)tx=ch;
+  if((flags&12)&&!tx)tx=[ch retain];
   if((flags&48)&&[notify count]<16)[notify addObject:ch];
  }
  if(e||!tx||![notify count]){[self recover:@"No compatible write and notify channels on service FFF0."];return;}

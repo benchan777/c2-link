@@ -16,6 +16,10 @@ jobs:
           persist-credentials: false
       - name: Verify C2 recording interchange and interrupted sync
         run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Sync.swift tests/SyncChecks.swift -o /tmp/sync-test && /tmp/sync-test
+      - name: Exercise Bluetooth cancellation and late callbacks
+        run: |
+          xcrun clang -fno-objc-arc -fblocks -I mac tests/mac_disconnect.m -framework AppKit -framework CoreBluetooth -framework UniformTypeIdentifiers -framework IOKit -o /tmp/disconnect-test
+          /tmp/disconnect-test
       - name: Verify automatic recording recovery
         run: xcrun clang -fno-objc-arc -I mac tests/mac_checkpoint.m -framework Foundation -o /tmp/checkpoint-test && /tmp/checkpoint-test
       - name: Identify compiler and SDK
@@ -34,5 +38,5 @@ jobs:
         with:
           name: mac
           compression-level: 0
-          path: mac/build/C2-Link-Mac-2.8.zip
+          path: mac/build/C2-Link-Mac-2.8.1.zip
           if-no-files-found: error
