@@ -196,6 +196,9 @@ static C2Controller *controller;
 }
 -(void)lost{
  if(!meter||phase==C2_Retry||phase==C2_Radio)return;
+ if(!remembered && !retries && [[[meter identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]]){
+   reconnectTimeout=1;[self stop:@"Couldn’t reach the saved C2 Pro. Move closer or disconnect other clients."];return;
+ }
  [self waiting];[meter setDelegate:nil];tx=nil;[notify removeAllObjects];
  if(off(@"NoRetry")){[self stop:@"Disconnected. Select a meter to reconnect."];return;}
  if(!retryAllowed(remembered,++retries)){[self stop:@"Could not connect. Check the meter and scan again."];return;}
@@ -204,7 +207,7 @@ static C2Controller *controller;
  if([central state]==5&&[meter state]!=0)[central cancelPeripheralConnection:meter];
 }
 -(void)recover:(NSString*)reason{
- if(remembered&&meter)[self lost];else [self stop:reason];
+ if(remembered&&meter)[self lost];else {reconnectTimeout=1;[self stop:reason];}
 }
 -(void)stop:(NSString*)reason{
  if(meter||phase==C2_Radio)finishActivity();

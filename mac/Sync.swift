@@ -247,7 +247,8 @@ struct SyncLedger {
           progress(uuid)
           let s = try await local.load(uuid)
           let bytes = try await Task.detached(priority: .utility) { try Wire.encode(s) }.value
-          let key = base + "-" + bytes.fingerprint + ".bin"
+          let digest = await Task.detached(priority:.utility){bytes.fingerprint}.value
+          let key = base + "-" + digest + ".bin"
           if let bin {
             let copy = try await remote.verified(bin)
             if copy != bytes {

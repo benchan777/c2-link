@@ -94,6 +94,14 @@ public class Monitor extends Service {
      try(Writer w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp),"UTF-8"))){
       totals=transfer.write(w);
      }
+     if(tmp.length()<=16L*1024*1024){
+      String id=CsvWire.INSTANCE.validate(java.nio.file.Files.readAllBytes(tmp.toPath()),true);
+      String match=prefs.getString("usbMatch:"+id,"");
+      if(!match.isEmpty()&&new File(dir,match).isFile()){
+       prefs.edit().putString(key,match).putString("meter:"+match,meter).apply();
+       return "This recording is already in History.";
+      }
+     }
      String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
      File dest=new File(dir,"C2-Recording-"+stamp+".csv");
      if(dest.exists()||!tmp.renameTo(dest))throw new IOException();

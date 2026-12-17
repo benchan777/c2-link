@@ -82,6 +82,7 @@ private struct Login:Codable {
                         try await state.run(remote,local,deferCompaction:cleanup)
                         if cleanup {report=try await state.cleanup(remote).summary}
                     }
+                    if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
                     last=Date();prefs.set(last,forKey:"c2nas.last");status=report
                 }
             }catch let error as Station.LoginFailure {

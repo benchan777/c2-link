@@ -1,0 +1,55 @@
+import Foundation
+
+final class Fixture: SyncFolder {
+    var files=[String:Data]()
+    var fail=true
+    func names() async throws -> Set<String> {Set(files.keys)}
+    func put(_ name:String,_ bytes:Data)async throws {
+        precondition(files[name]==nil)
+        files[name]=bytes
+        if fail {fail=false;throw SyncFailure("Interrupted after PUT")}
+    }
+    func fetch(_ name:String)async throws -> Data {try checkedSync(files[name] != nil);return files[name]!}
+    func remove(_ name:String)async throws {files.removeValue(forKey:name)}
+}
+@MainActor final class Replica:LocalLibrary {
+    var sample:Session?
+    var label=""
+    var history:[SessionHeader]{sample.map{[SessionHeader(id:$0.id,revision:"1")]} ?? []}
+    func locked(_ id:UUID)->Bool{false}
+    func load(_ id:UUID)async throws->Session{sample!}
+    func install(_ s:Session)async throws{sample=s}
+    func erase(_ id:UUID)async throws{sample=nil}
+    func title(_ id:UUID)->String{label}
+    func setTitle(_ text:String,_ id:UUID){label=text}
+}
+@main struct Check {
+    @MainActor static func main() async throws {
+        let csv=Data((Wire.header+"\r\n5,1,5,5,0,0,0\r\n5,1,5,5,0.001389,0.000278,1000\r\n").utf8)
+        let id=try Wire.validate(csv,usb:true)!
+        let key=id.uuidString.lowercased()
+        precondition(key=="43a91c6d-912b-b247-de95-f55b9a1bcd1f")
+        let a=Replica(),b=Replica(),folder=Fixture()
+        a.sample=Session(id:id,usb:true,time:0,csv:csv)
+        let bytes=try Wire.encode(a.sample!)
+        precondition(bytes.fingerprint=="535b15b32a8fc740b01fc46b226c437ebad3e6413c9871a87df4a5ffbf6972cc")
+        let name=UUID().uuidString, prefs=UserDefaults(suiteName:name)!
+        defer{prefs.removePersistentDomain(forName:name)}
+        let first=SyncLedger("one",prefs:prefs),second=SyncLedger("two",prefs:prefs)
+        do{try await first.run(folder,a);fatalError("Should fail")}catch{}
+        precondition(first.value("key."+key).isEmpty)
+        try await first.run(folder,a)
+        try await second.run(folder,b)
+        precondition(b.sample?.csv==csv)
+        b.label="Desk";second.renamed(key)
+        try await second.run(folder,b)
+        try await first.run(folder,a)
+        precondition(a.label=="Desk")
+        first.save("delete."+key,"pending")
+        try await first.run(folder,a)
+        _=try await first.cleanup(folder)
+        try await second.run(folder,b)
+        precondition(b.sample==nil && folder.files.count==1)
+        print("Swift sync fixture passed")
+    }
+}

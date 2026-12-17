@@ -46,6 +46,7 @@ class Routes {
     val title=r.title
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
+    if(title=="Recording sync"){SyncSheet(h,::close);return}
     if(title in listOf("Settings","Connection","Background recording","Alerts")){SettingsSheet(h,::close);return}
     if(title=="USB recordings"||title=="Bluetooth experiment"){
         Transfer(h,title=="USB recordings",::close);return
@@ -77,7 +78,7 @@ class Routes {
                     if(!h.isOpen(f))TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
                 }
                 "Edit label"->OutlinedTextField(label,{label=it.take(64)},singleLine=true,placeholder={Text("Default name")})
-                "Delete"->Text("Delete "+file?.name+" from this device?")
+                "Delete"->Text("Delete "+file?.name+if(Synology.target==null)" from this device?" else " from this device and synced libraries? Meter memory is unchanged.")
             }
         }
     },dismissButton={TextButton(::close){Text(if(title=="Bluetooth")"Stop" else "Cancel")}},confirmButton={
@@ -89,9 +90,9 @@ class Routes {
                     "Quit"->{h.s?.stop("Disconnected");if(h.s?.gate?.failed!=true)h.finishAndRemoveTask()}
                     "Disconnect"->h.s?.stop("Disconnected")
                     "Reset session"->if(h.s?.testing==false){h.s.reset();h.refresh()}else h.say("Wait for the meter test to finish.")
-                    "Edit label"->h.prefs.edit().putString("label:"+file?.name,label.trim().takeIf{it.isNotEmpty()}).apply()
+                    "Edit label"->file?.let{f->h.prefs.edit().putString("label:"+f.name,label.trim().takeIf{it.isNotEmpty()}).apply();Synology.renamed(f)}
                     "Delete"->file?.let {f->
-                        if(!h.isOpen(f)&&f.delete()){
+                        if(!h.isOpen(f)&&Synology.delete(f)){
                             val edit=h.prefs.edit()
                             for(k in listOf("label:","note:","star:","meter:"))edit.remove(k+f.name)
                             edit.apply()

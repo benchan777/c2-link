@@ -290,11 +290,12 @@ struct Library:View {
               rows.removeAll{!visible.contains($0.id)}
               let active=Set(paths.filter{locked($0)})
               selection.subtract(active)
-              for path in paths where active.contains(path) || lastLocked.contains(path) || !rows.contains(where:{$0.id==path}){
+              let existing=Set(rows.map(\.id))
+              for path in paths where active.contains(path) || lastLocked.contains(path) || !existing.contains(path){
                 if Task.isCancelled{return}
                 let result=await Task.detached(priority:.utility){Recording(path)}.value
                 guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
-                if let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
+                if existing.contains(path),let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
               }
               lastLocked=active
               try? await Task.sleep(for:.seconds(4))

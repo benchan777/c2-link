@@ -40,14 +40,15 @@ public class Home extends androidx.activity.ComponentActivity {
   if(saved!=null)routes.setGraphPath(saved.getString("graph",""));
   tried=saved!=null&&saved.getBoolean("tried");if(saved!=null&&saved.containsKey("save"))saving=new File(Exports.folder(this),saved.getString("save"));
   model=new androidx.lifecycle.ViewModelProvider(this).get(MonitorModel.class);
+  Synology.INSTANCE.start(this);
   DashboardKt.mount(this);
   refresh();bindService(new Intent(this,Monitor.class),binding,BIND_AUTO_CREATE);
   if(!prefs.getBoolean("asked",false)&&(!allowed()||checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)){prefs.edit().putBoolean("asked",true).apply();permissions();}
  }
  public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
- protected void onStart(){super.onStart();visible=true;update.run();}
+ protected void onStart(){super.onStart();Synology.INSTANCE.foreground(true);visible=true;update.run();}
  protected void onResume(){super.onResume();automatic();}
- protected void onStop(){visible=false;if(s!=null)s.checkpoint();h.removeCallbacks(update);stopScan();super.onStop();}
+ protected void onStop(){Synology.INSTANCE.foreground(false);visible=false;if(s!=null)s.checkpoint();h.removeCallbacks(update);stopScan();super.onStop();}
  protected void onDestroy(){unbindService(binding);super.onDestroy();}
  Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,300);}};
  String totals(Totals t){return fmt("%.3f mAh     ·     %.6f Wh\n%s active   /   %s elapsed   ·   %d samples",t.mah,t.wh,duration(t.active),duration(t.elapsed),t.count);}
@@ -60,7 +61,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  boolean allowed(){return checkSelfPermission("android.permission.BLUETOOTH_SCAN")==0&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")==0;}
  void permissions(){requestPermissions(new String[]{"android.permission.BLUETOOTH_SCAN","android.permission.BLUETOOTH_CONNECT","android.permission.POST_NOTIFICATIONS"},10);}
- public void onRequestPermissionsResult(int n,String[] p,int[] results){super.onRequestPermissionsResult(n,p,results);boolean resume=scanAfterGrant;scanAfterGrant=false;if(allowed()){if(resume){tried=true;scan();}else automatic();}else say("Allow Nearby Devices in app settings to scan.");}
+ public void onRequestPermissionsResult(int n,String[] p,int[] results){super.onRequestPermissionsResult(n,p,results);if(n!=10)return;boolean resume=scanAfterGrant;scanAfterGrant=false;if(allowed()){if(resume){tried=true;scan();}else automatic();}else say("Allow Nearby Devices in app settings to scan.");}
  void automatic(){
   if(!visible||s==null||tried||!allowed())return;
   tried=true;String a=prefs.getString("last","");

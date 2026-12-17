@@ -82,6 +82,7 @@ fun mount(h:Home){
               }
             }
             DrawerCard("Recording activity",Icons.Default.PlayArrow,h.prefs.getString("Threshold","0.1")+" W · "+h.prefs.getInt("Timeout",120)+" s idle",{action{h.settings()}})
+            DrawerCard("Recording sync",Icons.Default.Refresh,Synology.status,{action{h.routes.show("Recording sync")}})
             Title("Preferences")
             DrawerCard("Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+if(wallpaper)" · Wallpaper colors" else ""){
               Line{
@@ -289,6 +290,7 @@ private fun entry(h:Home,f:File):Entry {
  val power=outputInk()
  val blue=inputInk()
  Column(Modifier.padding(horizontal=16.dp)){
+   if(Synology.target!=null)Line{Text(Synology.status,Modifier.weight(1f));TextButton({Synology.run()},enabled=!Synology.busy){Text("Sync now")}}
    if(selecting)Line{
       IconButton({clear()}){Icon(Icons.Default.Close,"Clear selection")}
       Text("${selected.size} selected",Modifier.weight(1f))
@@ -337,6 +339,7 @@ private fun entry(h:Home,f:File):Entry {
             Column(Modifier.weight(1f)){
               val title=when{
                 h.prefs.contains("label:"+f.name)->e.name
+                f.name.startsWith("C2-Sync-")->if(h.prefs.getBoolean("usb:sync:"+f.name,false))"Synced USB recording" else "Synced recording"
                 f.name.startsWith("C2-Import-")->"Imported CSV"
                 e.name=="Session"->"C2 Pro session"
                 e.name=="Automatic"->"Automatic recording"

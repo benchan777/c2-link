@@ -6,6 +6,11 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
     do {
         let data=Data(bytes:bytes,count:Int(length))
         let hash=SHA256.hash(data:data).prefix(12).map{String(format:"%02x",$0)}.joined()
+        if let existing=UserDefaults.standard.string(forKey:"c2sync.usb."+hash),
+           FileManager.default.fileExists(atPath:existing),
+           (try? Data(contentsOf:URL(fileURLWithPath:existing)))==data {
+            return Unmanaged.passRetained(existing as NSString).toOpaque()
+        }
         let folder=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Recordings")
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let url=folder.appendingPathComponent("USB Slot \(slot) • \(hash).csv")

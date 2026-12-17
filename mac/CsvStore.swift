@@ -3,6 +3,7 @@ import Foundation
 @MainActor final class CsvStore:LocalLibrary {
     let prefs=UserDefaults.standard
     var paths=[UUID:String]()
+    var skipped=0
     var history=[SessionHeader]()
     var recent:[String] {
         get {prefs.stringArray(forKey:"C2RecentCSV") ?? []}
@@ -20,6 +21,10 @@ import Foundation
         let stamps=await Task.detached(priority:.utility){files.map{Self.stamp($0)}}.value
         for (p,stamp) in zip(files,stamps) {
             guard let stamp,!Self.active(p) else{continue}
+            if let size=Int(stamp.prefix(while:{$0.isNumber})),size>Wire.limit {
+                skipped+=1
+                continue
+            }
             let k=Self.key(p)
             var id=Self.id(p).flatMap{UUID(uuidString:$0)}
             if id==nil || prefs.string(forKey:k+".stamp") != stamp {
@@ -74,6 +79,7 @@ import Foundation
         prefs.set(stamp,forKey:k+".stamp")
         prefs.set(s.usb,forKey:k+".usb")
         prefs.set(s.time,forKey:k+".time")
+        if s.usb {prefs.set(p,forKey:"c2sync.usb."+String(s.csv.fingerprint.prefix(24)))}
         paths[s.id]=p
         history.append(SessionHeader(id:s.id,revision:stamp))
         if !recent.contains(p){recent=[p]+recent}
