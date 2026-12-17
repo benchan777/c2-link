@@ -7,6 +7,7 @@ static off_t committed;
 static NSString *autoPath;
 static Reading origin,tail;
 static int armed(void){return off(@"ActivityEnabled");}
+#include "checkpoint.h"
 static double option(NSString *key,double fallback,double minimum,double maximum){
  id v=[[NSUserDefaults standardUserDefaults]objectForKey:key];
  double n=[v isKindOfClass:[NSNumber class]]?[v doubleValue]:fallback;
@@ -21,7 +22,7 @@ static Policy policy(void){
 static int saveActivity(const Reading *r){
  if(!r){
   if(autoFD<0)return 1;
-  if(fsync(autoFD))return 0;
+  if(fsync(autoFD)||!retireMarker())return 0;
   close(autoFD);autoFD=-1;put(&autoPath,nil);return 1;
  }
  if(autoFD<0){
@@ -30,21 +31,23 @@ static int saveActivity(const Reading *r){
   NSString *name=fmt:@"Automatic %@.csv",[[NSUUID UUID] UUIDString]];
   NSString *path=[[base stringByDeletingLastPathComponent]stringByAppendingPathComponent:name];
   [base release];
-  autoFD=open([path fileSystemRepresentation],O_CREAT|O_EXCL|O_WRONLY,0600);
+  autoFD=open([path fileSystemRepresentation],O_CREAT|O_EXCL|O_RDWR,0600);
   if(autoFD<0)return 0;
-  put(&autoPath,path);origin=*r;committed=0;
+  put(&autoPath,path);origin=*r;committed=0;digest=14695981039346656037ULL;syncTime=0;
  }
  char bytes[512];
  int n=activityRow(bytes,sizeof bytes,r,origin,committed!=0,atkHeader);
  if(n<=0||n>=sizeof bytes||pwrite(autoFD,bytes,n,committed)!=n)return 0;
  if(!committed)remember(autoPath);
+ digest=foldBytes(digest,bytes,n);
+ savedWall=[NSDate timeIntervalSinceReferenceDate]-(gate.previous-r->ms)/1000.;
  committed+=n;tail=*r;return 1;
 }
 static int finishActivity(void){
  if(!activityEnd(&gate,policy(),saveActivity)){
   put(&problem,@"Automatic save failed. Free disk space and retry before leaving.");return 0;
  }
- return 1;
+ liveBase=(ActivityBase){0};return 1;
 }
 static void setArmed(int enabled){
  if(!enabled&&!finishActivity())return;
@@ -57,6 +60,6 @@ static NSString *activityLabel(void){
  if(stats.paused)return @"Automatic · Paused";
  NSString *label=gate.active?(gate.remaining?fmt:@"Idle · %d s remaining",gate.remaining]:@"Recording automatically"):
   gate.candidate?@"Confirming activity":@"Waiting for activity";
- if(autoFD>=0&&committed)return fmt:@"%@  ·  %.6f Wh  ·  %.3f mAh",label,tail.wh-origin.wh,tail.mah-origin.mah];
+ if(autoFD>=0&&committed)return fmt:@"%@  ·  Saved %.6f Wh  ·  %.3f mAh",label,tail.wh-origin.wh,tail.mah-origin.mah];
  return label;
 }

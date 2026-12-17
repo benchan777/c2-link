@@ -22,7 +22,7 @@ static void unpack(Session *s,const uint8_t *p){
   }
   while(n&&a[n-1]==' ')n--;
   a[n]=0;
-  if(!strcmp(a,"Protocols")||!strcmp(a,"Protocol")||!strcmp(a,"--")||!strcmp(a,"-"))a[0]=0;
+  if(!strcmp(a,"---NA---")||!strcmp(a,"NA")||!strcmp(a,"Protocols")||!strcmp(a,"Protocol")||!strcmp(a,"--")||!strcmp(a,"-"))a[0]=0;
  }
 }
 static void addReading(Session *s,C2_Sample a,const uint8_t *p,double t){

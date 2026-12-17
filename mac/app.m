@@ -85,6 +85,7 @@ static void act(int a){
 static C2Controller *controller;
 @implementation C2Controller
 -(void)start{
+ prepareRecovery();
  namesList=[NSMutableArray new];
  put(&status,@"Waiting for Bluetooth…");
  put(&usbStatus,@"Connect the meter’s PC port with a USB data cable.");
@@ -96,7 +97,7 @@ static C2Controller *controller;
  [[NSRunLoop mainRunLoop]addTimer:clock forMode:@"kCFRunLoopCommonModes"];
 }
 -(void)pauseSession:(id)sender{
- setPaused(&stats,!stats.paused,now());
+ setPaused(&stats,!stats.paused,now());flushSnapshot();
 
 
  if(phase==C2_Live&&!stalled){
@@ -189,7 +190,7 @@ static C2Controller *controller;
  put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);
 }
 -(void)waiting{
- [self clear];[self noSignal];
+ flushSnapshot();[self clear];[self noSignal];
  if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
 }
 -(void)lost{
@@ -206,6 +207,7 @@ static C2Controller *controller;
 }
 -(void)stop:(NSString*)reason{
  if(meter||phase==C2_Radio)finishActivity();
+ [devices removeAllObjects];[namesList removeAllObjects];selected=-1;
  phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
  if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
  if([central state]==5){[central stopScan];if(meter)[central cancelPeripheralConnection:meter];}
@@ -273,6 +275,7 @@ static C2Controller *controller;
 }
 -(void)toggle:(id)sender{
  if(meter||phase==C2_Radio){[self stop:@"Disconnected."];return;}
+ if(gate.failed){put(&problem,@"Retry the previous save before connecting.");return;}
  NSInteger i=selected;if(i<0)return;
  autoScan=0;remembered=0;[central stopScan];meter=[devices objectAtIndex:i];retries=0;
  [self begin];
@@ -337,6 +340,7 @@ static C2Controller *controller;
   }
  }
 
+ restoreActivity();
  if(!acceptSample(&stats,s,p,last)){
   put(&status,@"Session paused   ·   Bluetooth connected");
   if(recording)put(&fileNotice,@"CSV paused   ·   File open");
@@ -348,11 +352,42 @@ static C2Controller *controller;
  double dt=stats.points[n1].time-stats.points[n0].time;
  put(&status,dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro");
  double sampleTime=stats.points[n1].time;
- plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split);
+ int rebuilt=0;
  if(armed()&&!recording&&!choosingCSV){
-  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh,stats.mah};
-  if(activityInput(&gate,policy(),reading,stats.points[n1].split))activityFlush(&gate,saveActivity);
+  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split};
+  if(activityInput(&gate,policy(),reading,reading.split)){
+   int edge=gate.seal;
+   int first=(gate.head+gate.ready)%PendingLimit,count=gate.count-gate.ready;
+   if(edge==2){first=(gate.head+gate.count-1)%PendingLimit;count=1;}
+   if(activityFlush(&gate,saveActivity)){
+    if(!checkpoint(edge||reading.split))gate.failed=1;
+    if(edge&&!gate.failed){
+     clearLiveFile();
+     rebuildLive(&stats,&liveBase,&gate,first,count,sampleTime,p);
+     for(int i=0;i<count;i++){
+      Reading r=gate.rows[(first+i)%PendingLimit];
+      double v[]={r.v,r.a,r.w},ago=(reading.ms-r.ms)/1000.;
+      plotAppend(sampleTime-ago,[NSDate timeIntervalSinceReferenceDate]-ago,v,!i||r.split);
+     }
+     rebuilt=1;
+     if(edge==1){
+      historyFile=tmpfile();
+      char buf[16384];off_t pos=0;
+      while(historyFile&&pos<committed){
+       ssize_t len=pread(autoFD,buf,sizeof buf,pos);
+       if(len<=0||fwrite(buf,1,len,historyFile)!=len){historyError=1;break;}
+       pos+=len;
+      }
+      if(!historyFile)historyError=1;
+      sessionBase=(Base){1,0,0,origin.ms,tail.ms-origin.ms};
+      return;
+     }
+     put(&fileNotice,@"Recording saved · Waiting for activity");
+    }
+   }
+  }
  }
+ if(!rebuilt)plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split);
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
@@ -410,7 +445,7 @@ static C2Controller *controller;
  }
  if(t<deadline||phase==C2_Idle||phase==C2_Radio)return;
  switch(phase){
- case C2_Scan:autoScan=0;[central stopScan];phase=C2_Idle;if(![devices count])put(&status,@"No meter found. Enable BLE on the C2 Pro, close XTool, and scan again.");break;
+ case C2_Scan:deadline=t+12;if(![devices count])put(&status,@"Still scanning. Enable Bluetooth on your C2 Pro and close other meter apps.");break;
  case C2_Retry:
    if([central state]!=5||!meter)return;
    if([meter state]!=0){[central cancelPeripheralConnection:meter];deadline=t+1;return;}
@@ -450,6 +485,8 @@ void c2action(int code){
  case 109:if(!recording)setArmed(!armed());break;
  case 115:setArmed(0);break;
  case 116:finishActivity();break;
+ case 117:if(phase==C2_Live&&!pollClock.pending)pollClock.due=0;break;
+ case 118:flushSnapshot();break;
  case 107:put(&problem,nil);break;
  default:if(code>=110&&code<115){
   rateIndex=code-110;
@@ -477,6 +514,8 @@ int c2flag(int key){
  case 14:return armed();
  case 15:return gate.active;
  case 16:return gate.failed;
+ case 17:return phase==C2_Live&&!pollClock.pending;
+ case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;
  }
 }
@@ -494,7 +533,7 @@ const char *c2info(int field){
  case 6:v=fileNotice;break;
  case 7:v=problem;break;
  case 16:v=recording?recordPath:nil;break;
- case 18:v=autoPath;break;
+ case 18:v=autoPath?:protectedPath;break;
  case 19:v=activityLabel();break;
  case 21:
   if(stats.paused)v=@"Paused";
@@ -505,7 +544,8 @@ const char *c2info(int field){
   else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:@"Recording"):gate.candidate?@"Confirming":@"Waiting for activity";
   else v=@"Live";
   break;
- case 20:v=phase==C2_Scan?@"Scanning":phase==C2_Live?@"Connected":phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
+ case 22:v=remembered?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
+ case 20:v=phase==C2_Scan?@"Scanning":phase==C2_Live?(stalled?@"Stale":!remembered?@"Waiting":@"Connected"):phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
  case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
  }

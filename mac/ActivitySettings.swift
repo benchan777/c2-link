@@ -34,7 +34,9 @@ struct ActivityField:View {
             Menu(display(value)){
                 ForEach(choices,id:\.self){n in Button(display(n)){value=n}}
                 Button("Custom…"){draft=String(format:"%.8g",value);editing=true}
-            }.frame(width:124)
+            }.frame(width:110)
+            Button("Edit "+title,systemImage:"pencil"){draft=String(format:"%.8g",value);editing=true}
+                .buttonStyle(.plain).labelStyle(.iconOnly).frame(width:22,height:22)
         }.alert(title,isPresented:$editing){
             TextField(title,text:$draft)
             Button("Cancel",role:.cancel){}
@@ -50,21 +52,34 @@ struct ActivitySettings:View {
     @AppStorage("After") var after=5.0
     var body:some View{
         VStack(alignment:.leading,spacing:12){
-            Label("Recording activity",systemImage:"waveform").font(.headline)
+            HStack{Image(systemName:"waveform").foregroundStyle(aqua);Text("Recording activity").font(.headline)}
             Divider()
-            Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).disabled(flag(1))
-            Text(flag(1) ? "Stop manual CSV to arm automatic recording." : enabled ? String(format:"%.3g W threshold · %.0f s idle timeout",threshold,timeout) : "Manual CSV and session export remain available.").foregroundStyle(aqua)
+            Text(enabled ? String(format:"%.2f W threshold · %.0fs idle timeout",threshold,timeout) : "Manual CSV and session export available").foregroundStyle(aqua)
+            HStack{
+                VStack(alignment:.leading,spacing:4){
+                    Text("Automatic recording")
+                    Text(flag(1) ? "Stop manual CSV to enable." : "Record charging activity and skip long idle periods.").foregroundStyle(TileInk.secondary)
+                }
+                Spacer()
+                Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
+            }
             if enabled{
+                Divider()
                 ActivityField("Threshold","Activity threshold","Start above this power magnitude.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
-                ActivityField("Confirm","Start confirmation","Continuous activity required to start.",[0,1,3,5,10,30],3,300)
+                ActivityField("Confirm","Start confirmation","Continuous activity required to start.",[0,1,2,3,5,10,30],3,300)
                 ActivityField("Timeout","Idle timeout","Shorter pauses stay in the recording.",[1,15,30,60,120,300,600],120,3600)
                 Divider()
                 Text("Recording buffers").font(.headline)
                 ActivityField("Before","Before activity","Include readings leading up to the first active sample.",[0,2,5,10,15],5,600)
                 ActivityField("After","After activity","Keep readings after the last active sample.",[0,2,5,10,15],5,600)
                 if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
-                Toggle("Discard idle-only recordings",isOn:Binding(get:{!keep},set:{keep = !$0}))
-                Text("New sessions use temporary storage for full-session export. Automatic CSV files appear in Recordings.").foregroundStyle(TileInk.secondary)
+                Divider()
+                HStack{
+                    Text("Discard idle-only recordings")
+                    Spacer()
+                    Toggle("Discard idle-only recordings",isOn:Binding(get:{!keep},set:{keep = !$0})).labelsHidden().controlSize(.small)
+                }
+                Text("After timeout, the saved recording stays in Recordings and live totals restart at zero.").foregroundStyle(TileInk.secondary)
             }
         }.card()
     }

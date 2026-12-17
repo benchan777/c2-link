@@ -139,7 +139,7 @@ struct SignalMeter:View{
                     RoundedRectangle(cornerRadius:1).fill(Color.primary.opacity(i<=bars ? 0.9:0.22)).frame(width:3,height:CGFloat(i*3))
                 }
             }
-            Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:66,alignment:.leading)
+            Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:db < -99 ? 66:58,alignment:.leading)
         }.foregroundStyle(TileInk.secondary).fixedSize().help(info(5))
     }
 }
@@ -157,21 +157,25 @@ struct Workspace:View{
     var connection:some View{
         TimelineView(.periodic(from:.now,by:0.5)){_ in
             let linked=flag(2),scanning=flag(12),live=flag(13)
-            HStack(spacing:9){
+            HStack(spacing:7){
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(live ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:8,height:8)
-                        Text(info(20)).lineLimit(1)
+                        Circle().fill(live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Text(info(20)).fixedSize()
                         Image(systemName:"chevron.down")
-                    }
+                    }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
                         VStack(alignment:.leading,spacing:10){
                             Label(info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
-                            if flag(13){Text(info(5))}
-                            if !flag(2){MeterCommands{showConnection=false}}
-                        }.padding().frame(width:350)
+                            if flag(13){
+                                Divider()
+                                Text(info(5))
+                                Text(info(22)).monospacedDigit()
+                                Button("Refresh power",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
+                            }
+                        }.padding(16).frame(width:267)
                     }
                 }
                 if live{SignalMeter(db:Int(c2rssi()))}
@@ -181,7 +185,7 @@ struct Workspace:View{
                     else if scanning{c2action(108)}
                     else{desk.go(0);c2action(103)}
                 }.buttonStyle(.plain).disabled(!linked && !flag(3))
-            }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).frame(height:28).glassCapsule()
+            }.font(.system(size:12,weight:.medium)).padding(.horizontal,7).frame(minHeight:28).glassCapsule().fixedSize()
         }
     }
     var body:some View{
@@ -203,7 +207,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        Text("C2 Pro · v2.4").font(.system(size:11)).foregroundStyle(TileInk.secondary)
+                        if !compact{Text("C2 Pro · v2.5").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

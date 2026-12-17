@@ -6,7 +6,7 @@
 // Serialized by the meter callback. Pending rows remain owned until the sink
 // acknowledges them. Snapshot the measured integrals, never re-integrate CSV.
 typedef struct { double threshold; int confirm,timeout,before,after,discard; } Policy;
-typedef struct { int64_t ms; double v,a,w,wh,mah; } Reading;
+typedef struct { int64_t ms; double v,a,w,wh,mah;int split; } Reading;
 enum { PendingLimit=40000 }; // 1 h at the maximum supported 10 SPS + headroom
 typedef struct {
  Reading rows[PendingLimit];

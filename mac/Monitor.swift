@@ -39,9 +39,17 @@ struct LiveTraces:View{
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:71,y:z),anchor:.trailing)
                 }
                 var path=Path()
+                var previousPoint:CGPoint?
                 for i in first..<Int32(n){
                     let x=78+width*(c2plot(i,channel,0)-start)/span
                     let pt=CGPoint(x:x,y:level(c2plot(i,channel,6)))
+                    if let prev=previousPoint,c2plot(i,channel,4)==0{
+                        var band=Path()
+                        band.move(to:prev);band.addLine(to:pt)
+                        band.addLine(to:CGPoint(x:x,y:level(0)));band.addLine(to:CGPoint(x:prev.x,y:level(0)))
+                        band.closeSubpath();context.fill(band,with:.color(inks[k].opacity(0.075)))
+                    }
+                    previousPoint=pt
                     if i==first || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
                     if c2plot(i,channel,5)<c2plot(i,channel,0){
                         path.move(to:CGPoint(x:x,y:level(c2plot(i,channel,2))))
@@ -111,8 +119,8 @@ struct Fold<Content:View>:View{
 struct MonitorPage:View{
     @AppStorage("liveChannels") var bits=4
     @State var reset=false
-    @State var details=false
-    @State var statistics=false
+    @AppStorage("showPD") var details=false
+    @AppStorage("showSampling") var statistics=false
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
     @State var hover=false
@@ -161,7 +169,11 @@ struct MonitorPage:View{
                         if bits & (1<<i) != 0{Label(units[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
                     }
                     Spacer()
-                    Text(info(21)).lineLimit(1).foregroundStyle(TileInk.secondary)
+                    HStack(spacing:5){
+                        Circle().fill(flag(18) ? Ink.efficiency:TileInk.secondary).frame(width:7,height:7)
+                        Text(info(21)).lineLimit(1).foregroundStyle(flag(18) ? Ink.efficiency:TileInk.secondary)
+                        if flag(15){Text(String(clockText(c2metric(4,3)).prefix(8))).monospacedDigit().foregroundStyle(TileInk.secondary)}
+                    }.font(.caption)
                     Picker("Range",selection:$seconds){
                         Text("1 min").tag(60.0);Text("5 min").tag(300.0);Text("15 min").tag(900.0);Text("All").tag(0.0)
                         if ![0.0,60,300,900].contains(seconds){Text(num(seconds,0)+"s").tag(seconds)}
