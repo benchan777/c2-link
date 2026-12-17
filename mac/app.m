@@ -1,3 +1,4 @@
+#include "discovery.h"
 #import <AppKit/AppKit.h>
 #import <CoreBluetooth/CoreBluetooth.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -18,6 +19,7 @@ static RecordingTotals rec;
 static int recordError,historyError,autoScan,remembered;
 static FILE *recording,*historyFile;
 static Poll pollClock;
+static int preferredRank=0,explicitSelection=0;
 static int selected=-1,rateIndex=2;
 static unsigned long long exportedCount;
 static double signalAt,nextSignal;
@@ -217,7 +219,7 @@ static C2Controller *controller;
 }
 -(void)find:(id)sender{
  [self stop:@"Scanning for C2 devices and meters advertising service FFF0…"];
- [devices removeAllObjects];[namesList removeAllObjects];selected=-1;phase=C2_Scan;deadline=now()+12;
+ [devices removeAllObjects];[namesList removeAllObjects];selected=-1;preferredRank=explicitSelection=0;phase=C2_Scan;deadline=now()+12;
  [central scanForPeripheralsWithServices:nil options:nil];
 }
 -(void)centralManager:(CBCentralManager*)c didDiscoverPeripheral:(CBPeripheral*)p advertisementData:(NSDictionary*)ad RSSI:(NSNumber*)r{
@@ -228,11 +230,17 @@ static C2Controller *controller;
  if(phase!=C2_Scan||[devices containsObject:p])return;
  NSString *name=[ad objectForKey:CBAdvertisementDataLocalNameKey]?:[p name];
  NSArray *ids=[ad objectForKey:CBAdvertisementDataServiceUUIDsKey];
- BOOL match=autoScan&&[[[p identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]];
- if(!match&&![[name uppercaseString]containsString:@"C2"]&&![ids containsObject:[CBUUID UUIDWithString:@"FFF0"]])return;
- [devices addObject:p];if(selected<0)selected=0;[namesList addObject:fmt:@"%lu    %@",(unsigned long)[devices count],name?:@"FFF0 meter"]];
- put(&status,@"Select your C2 Pro only, then click Connect.");
- if(match){selected=(int)[devices count]-1;[self toggle:nil];}
+ BOOL known=[[[p identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]];
+ NSString *normalized=[[name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]uppercaseString];
+ int rank=meterRank([normalized UTF8String],[ids containsObject:[CBUUID UUIDWithString:@"FFF0"]],known);
+ if(!rank)return;
+ int index=(int)[devices count];
+ [devices addObject:p];
+ NSString *hint=known?@" · Last used":rank==1?@" · Unverified FFF0":@"";
+ [namesList addObject:fmt:@"%@%@ · %@ dBm",name?:@"Bluetooth device",hint,r]];
+ if(!explicitSelection&&rank>preferredRank){selected=index;preferredRank=rank;}
+ put(&status,@"Select your C2 Pro, then click Connect.");
+ if(autoScan&&known){selected=index;[self toggle:nil];}
 }
 -(void)begin{
  writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);[notify removeAllObjects];tx=nil;
@@ -253,8 +261,13 @@ static C2Controller *controller;
 }
 -(void)peripheral:(CBPeripheral*)p didDiscoverServices:(NSError*)e{
  if(p!=meter||phase!=C2_Discover)return;
- if(e||![[p services]count]){[self recover:@"Expected BLE service FFF0 missing. Check the selected device and firmware."];return;}
- [p discoverCharacteristics:nil forService:[[p services]objectAtIndex:0]];
+ if(e){[self recover:[e localizedDescription]];return;}
+ for(CBService *service in [p services]){
+  if([[service UUID]isEqual:[CBUUID UUIDWithString:@"FFF0"]]){
+   [p discoverCharacteristics:nil forService:service];return;
+  }
+ }
+ [self recover:@"This device lacks FFF0. Scan again and select the Alientek C2 Pro."];
 }
 -(void)peripheral:(CBPeripheral*)p didDiscoverCharacteristicsForService:(CBService*)s error:(NSError*)e{
  if(p!=meter||phase!=C2_Discover)return;
@@ -388,7 +401,7 @@ int c2rate(void){return rateIndex;}
 int c2live(void){return phase==C2_Live&&!stalled&&stats.active&&!stats.paused;}
 double c2power(void){return c2live()?stats.current.watts:NAN;}
 void c2open(const char *path){if(!modal)openFile([NSString stringWithUTF8String:path]);}
-void c2select(int i){if(i>=0&&i<[devices count]&&!meter)selected=i;}
+void c2select(int i){if(i>=0&&i<[devices count]&&!meter){selected=i;explicitSelection=1;}}
 void c2action(int code){
  if(modal)return;
  modal=1;

@@ -8,7 +8,8 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var date=Date.distantPast
     var name:String {
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
-        if base.hasPrefix("USB Slot "),base.contains(" • "){return String(base.prefix(10))+" · "+date.formatted()}
+        if base.hasPrefix("USB Slot "),base.contains(" • "){return "Meter slot "+String(base.dropFirst(9).prefix(1))+" · USB"}
+        if base.hasPrefix("Session "),base.count==31{return "Session · "+date.formatted()}
         return base
     }
     init(_ path:String){
@@ -89,11 +90,11 @@ struct Library:View {
                     VStack(alignment:.leading){
                         TextField(r.name,text:field($labels,r.id)).font(.headline)
                         Text(r.date.formatted()).foregroundStyle(.secondary)
-                        Text(String(format:"%.6f Wh   •   %.1f s   •   %.2f W peak",r.energy,r.seconds,r.peak)).monospacedDigit()
+                        Text(num(r.energy,6)+" Wh   ·   "+String(clockText(r.seconds*1000).prefix(8))+"   ·   "+num(r.peak,2)+" W peak").monospacedDigit().font(.headline)
                         TextField("Add notes",text:field($notes,r.id))
                     }.textFieldStyle(.plain)
-                    Comparison(rows:[r]).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width:140,height:55)
-                    Button("Open"){c2open(r.id)}.buttonStyle(.glass)
+                    Comparison(rows:[r]).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width:180,height:74).padding(10).background(surface,in:RoundedRectangle(cornerRadius:12)).chartForegroundStyleScale(range: [inks[2]])
+                    Button("Open graph"){c2open(r.id)}.buttonStyle(.glass)
                     Menu("More"){
                         Button("Compare"){reference=r}
                         Button("Open power preview in new window"){
@@ -103,7 +104,7 @@ struct Library:View {
                         }
                         Button("Show in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
                     }.frame(width:85)
-                }.padding(.vertical,8)
+                }.padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:16)).listRowSeparator(.hidden)
             }.overlay{if rows.isEmpty {ContentUnavailableView("Open or export a CSV",systemImage:"chart.xyaxis.line",description:Text("Your recent recordings appear here."))}}
         }.task{
             let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []

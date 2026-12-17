@@ -53,6 +53,28 @@ private actor Projector {
         return Traces(file,config)
     }
 }
+private struct AxisLabels:View{
+    let traces:Traces
+    let stacked:Bool
+    var body:some View{
+        Canvas{c,size in
+            let keys=traces.config.visible
+            let height=Double(size.height)
+            let row=height/Double(keys.count)
+            for (i,k) in keys.enumerated(){
+                let axis=traces.axes[k]
+                guard axis.present != 0 else{continue}
+                let y=Double(i)*row
+                let top=stacked ? y+10 : 10+Double(i)*17
+                let bottom=stacked ? y+row-10 : height-10-Double(keys.count-i-1)*17
+                for (value,pos) in [(axis.max,top),(axis.min,bottom)]{
+                    let text=String(format:"%.6g",value)+" "+units[k]
+                    c.draw(Text(text).font(.callout.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:size.width-8,y:pos),anchor:.trailing)
+                }
+            }
+        }.frame(width:102).background(surface)
+    }
+}
 private struct Plot:View{
     let traces:Traces
     let stacked:Bool
@@ -89,7 +111,8 @@ private struct Plot:View{
                     if let cursor,values.indices.contains(k),values[k].isFinite {
                         let level=(axis.max-values[k])/(axis.max-axis.min)
                         let point=CGPoint(x:x(cursor),y:Double(area.minY)+Double(area.height)*min(1,max(0,level)))
-                        c.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(inks[k]))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-6,y:point.y-6,width:12,height:12)),with:.color(surface))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-4,y:point.y-4,width:8,height:8)),with:.color(inks[k]))
                     }
                     for edge in traces.edges[k]{
                         let p=edge.applying(transform),dy:Double=edge.y==0 ? 5:-5
@@ -97,16 +120,13 @@ private struct Plot:View{
                         mark.move(to:p);mark.addLine(to:CGPoint(x:p.x-3,y:p.y+dy));mark.addLine(to:CGPoint(x:p.x+3,y:p.y+dy))
                         c.fill(mark,with:.color(inks[k]))
                     }
-                    let top=stacked ? y+9:10+Double(i)*14
-                    let bottom=stacked ? y+row-10:h-10-Double(keys.count-i-1)*14
-                    for (v,pos) in [(axis.max,top),(axis.min,bottom)]{
-                        c.draw(Text(num(v,3)+" "+units[k]).font(.caption2.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:6,y:pos),anchor:.leading)
-                    }
                 }
             }
             for t in [cursor,reference].compactMap({$0}){
                 let a=x(t)
-                c.fill(Path(CGRect(x:a,y:0,width:1,height:h)),with:.color(t==reference ? .mint:.white))
+                var guide=Path()
+                guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
+                c.stroke(guide,with:.color(t==reference ? inks[0]:.white),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
             }
         }.background(surface)
     }
@@ -139,13 +159,17 @@ struct GraphViewer:View {
     @FocusState private var focused:Bool
     init(file:Snapshot){
         self.file=file
+        _cursor=State(initialValue:Int(c2peak(file.ptr)))
         _range=State(initialValue:WindowRange(left:file.start,span:file.duration))
     }
     private var mask:Int{bits & 63 == 0 ? 7:bits & 63}
     private func setRange(_ left:Double,_ span:Double){
         let n=min(file.duration,max(c2step(file.ptr),span))
         range=WindowRange(left:min(file.start+file.duration-n,max(file.start,left)),span:n)
+        let t=file.at(cursor,6)
+        if t<range.left || t>range.left+n{cursor=file.nearest(min(range.left+n,max(range.left,t)))}
     }
+    private var cursorAnchor:Double{min(1,max(0,(file.at(cursor,6)-range.left)/range.span))}
     private func zoom(_ factor:Double,_ anchor:Double,_ original:WindowRange){
         let span=min(file.duration,max(c2step(file.ptr),original.span*factor))
         setRange(original.left+anchor*(original.span-span),span)
@@ -207,13 +231,13 @@ struct GraphViewer:View {
         HStack{
             Picker("Scale",selection:$mode){Text("Adaptive").tag(0);Text("Fit Y").tag(1);Text("Zero").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:205)
             Button("Limits"){draft=limits;settings=true}.popover(isPresented:$settings){boundsEditor}
-            Toggle("Stack",isOn:$stacked)
+            Toggle("Stacked",isOn:$stacked)
             Toggle("Smooth",isOn:$smooth)
             Spacer()
             Button("Peak"){choose(Int(c2peak(file.ptr)))}
-            Button("Zoom out",systemImage:"minus.magnifyingglass"){zoom(2,0.5,range)}.labelStyle(.iconOnly)
-            Button("Zoom in",systemImage:"plus.magnifyingglass"){zoom(0.5,0.5,range)}.labelStyle(.iconOnly)
-            Button("Fit all"){fit()}
+            Button("Zoom out",systemImage:"minus.magnifyingglass"){zoom(2,cursorAnchor,range)}.labelStyle(.iconOnly)
+            Button("Zoom in",systemImage:"plus.magnifyingglass"){zoom(0.5,cursorAnchor,range)}.labelStyle(.iconOnly)
+            Button("Fit all"){fit()}.buttonStyle(.glass)
         }
     }
     private func plot(_ data:Traces)->Plot{
@@ -277,6 +301,9 @@ struct GraphViewer:View {
                 let result=await worker.render(file,config)
                 if !Task.isCancelled{chart=result}
             }
+            .overlay(alignment:.leading){
+                if let chart{AxisLabels(traces:chart,stacked:stacked).offset(x:-102).allowsHitTesting(false)}
+            }
             HStack{
                 Text(clockText(range.left))
                 Spacer()
@@ -288,7 +315,7 @@ struct GraphViewer:View {
                 }
                 Spacer()
                 Text(clockText(range.left+range.span))
-            }.font(.caption.monospacedDigit())
+            }.font(.callout.monospacedDigit())
             ZStack{
                 if let overview{Plot(traces:overview,stacked:false)}
                 let w=range.span*width/file.duration
@@ -311,8 +338,8 @@ struct GraphViewer:View {
         return VStack(alignment:.leading,spacing:7){
             HStack{
                 Text(clockText(file.at(cursor,7))).bold()
-                Text(num(wh,6)+" Wh")
-                if sum>0 && wh.isFinite{Text(share+"% of total")}
+                Text(num(wh,6)+" Wh").font(.title3.bold()).foregroundStyle(.tint)
+                if sum>0 && wh.isFinite{Text(share+"% of total").font(.headline)}
                 Spacer()
                 if let ref=reference{Text("Δ "+num(wh-file.at(ref,3),6)+" Wh")}
                 Button(reference==nil ? "Set reference":"Clear reference"){reference=reference==nil ? cursor:nil}
@@ -346,7 +373,7 @@ struct GraphViewer:View {
         VStack{
             tiles
             controls
-            GeometryReader{proxy in graph(max(1,proxy.size.width))}
+            GeometryReader{proxy in graph(max(1,proxy.size.width-102)).padding(.leading,102)}
             readout
             Text("Hover to inspect • Scroll or pinch to zoom • Drag to pan • Shift-drag to measure • Option-click to isolate").font(.caption).foregroundStyle(.secondary)
         }.padding().navigationTitle(info(1))
@@ -356,7 +383,7 @@ struct GraphViewer:View {
             Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
-                    let image=VStack{tiles;plot(chart).frame(height:680);Text(clockText(range.left)+" – "+clockText(range.left+range.span))}.padding()
+                    let image=VStack{tiles;HStack(spacing:0){AxisLabels(traces:chart,stacked:stacked);plot(chart)}.frame(height:680);Text(clockText(range.left)+" – "+clockText(range.left+range.span))}.padding()
                     exportPNG(image,size:CGSize(width:1300,height:820))
                 }
             }.disabled(chart==nil)
@@ -378,7 +405,9 @@ struct GraphViewer:View {
             focused=true
             wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){event in
                 guard let anchor=hover,event.window==NSApp.keyWindow,!settings else{return event}
-                zoom(exp(-event.scrollingDeltaY*0.015),anchor,range)
+                if abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY){
+                    setRange(range.left-event.scrollingDeltaX*range.span/800,range.span)
+                }else{zoom(exp(-event.scrollingDeltaY*0.015),anchor,range)}
                 return nil
             }
         }.onDisappear{if let wheel{NSEvent.removeMonitor(wheel);self.wheel=nil}}

@@ -4,7 +4,9 @@ import Combine
 
 func info(_ field:Int32)->String {String(cString:c2info(field))}
 func flag(_ field:Int32)->Bool {c2flag(field) != 0}
-let inks:[Color]=[Color(red:0.31,green:0.87,blue:0.72),Color(red:0.44,green:0.68,blue:1),Color(red:1,green:0.71,blue:0.36),.purple,.pink,.cyan]
+let inks:[Color]=[0x50ddb8,0x70acff,0xffb45c,0xd4adff,0xff93b1,0x56d4e8].map { rgb in
+    Color(red:Double(rgb >> 16)/255,green:Double((rgb >> 8)&255)/255,blue:Double(rgb&255)/255)
+}
 let channels=["Voltage","Current","Power","Energy","Charge","Resistance"]
 let units=["V","A","W","Wh","mAh","Ω"]
 let surface=Color(red:0.07,green:0.12,blue:0.19)
@@ -92,7 +94,7 @@ func clockText(_ milliseconds:Double)->String{
                 Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
-        Settings{Preferences()}
+        Settings{Preferences()}.defaultPosition(.center)
         MenuBarExtra{
             Button("Show C2 Link"){openWindow(id:"main");NSApp.activate()}
             Text(desk.status)
@@ -124,7 +126,7 @@ struct Workspace:View{
                     if desk.usb{Label("USB detected",systemImage:"cable.connector")}
                     Text(desk.power).font(.title3.monospacedDigit())
                     SettingsLink{Label("Settings",systemImage:"gear")}.buttonStyle(.glass)
-                }.frame(maxWidth:.infinity,alignment:.leading).padding()
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(14).glassEffect(.regular,in:RoundedRectangle(cornerRadius:20)).padding(10)
             }
         }detail:{
             Group{

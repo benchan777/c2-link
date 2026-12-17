@@ -19,7 +19,7 @@ struct LiveTraces:View{
                     let x=76+width*Double(i)/4
                     grid.move(to:CGPoint(x:x,y:y));grid.addLine(to:CGPoint(x:x,y:y+h))
                     if lane==bits.nonzeroBitCount{
-                        context.draw(Text(i==4 ? "Now":"−\((4-i)*15)s").font(.caption2).foregroundColor(.secondary),at:CGPoint(x:x,y:size.height-8),anchor:i==4 ? .trailing:.center)
+                        context.draw(Text(i==4 ? "Now":"−\((4-i)*15)s").font(.callout).foregroundColor(.secondary),at:CGPoint(x:x,y:size.height-8),anchor:i==4 ? .trailing:.center)
                     }
                 }
                 for i in 0...2{
@@ -27,7 +27,7 @@ struct LiveTraces:View{
                     grid.move(to:CGPoint(x:76,y:z));grid.addLine(to:CGPoint(x:76+width,y:z))
                 }
                 context.stroke(grid,with:.color(.white.opacity(0.14)))
-                context.draw(Text(num(peak,3)+" "+units[k]).font(.caption.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:70,y:y+6),anchor:.trailing)
+                context.draw(Text(num(peak,3)+" "+units[k]).font(.callout.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:70,y:y+6),anchor:.trailing)
                 var first=true
                 for n in 0..<count{
                     let i=Int32(n),t=c2point(i,3)
@@ -66,7 +66,7 @@ struct MonitorPage:View{
         let i=Int32(k)
         return VStack(alignment:.leading,spacing:6){
             HStack{Circle().fill(inks[k]).frame(width:8,height:8);Text(channels[k]+" / "+units[k]).font(.headline)}
-            Text(num(c2metric(0,i),k==2 ? 3:4)).font(.system(size:34,weight:.semibold)).foregroundStyle(inks[k])
+            Text(num(c2metric(0,i),k==2 ? 3:4)).font(.system(size:42,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(inks[k])
             HStack{
                 ForEach(1...3,id:\.self){n in
                     VStack(alignment:.leading){
@@ -74,7 +74,7 @@ struct MonitorPage:View{
                         Text(num(c2metric(Int32(n),i),k==2 ? 3:4))
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
-            }.font(.caption)
+            }.font(.callout)
         }.monospacedDigit().padding(14).background(surface,in:RoundedRectangle(cornerRadius:17)).environment(\.colorScheme,.dark)
     }
     func totals(_ g:Int32,_ label:String)->some View{
@@ -96,10 +96,12 @@ struct MonitorPage:View{
                 HStack{Text(info(4));Spacer();Text(info(5))}.foregroundStyle(.secondary)
                 HStack(spacing:12){ForEach(0..<3,id:\.self){tile($0)}}.id(ctx.date)
                 Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:5){
-                    GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).font(.caption).foregroundStyle(.secondary)}}
+                    GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).font(.callout).foregroundStyle(.secondary)}}
                     totals(4,"Session")
                     if recording || c2metric(5,4)>0{totals(5,recording ? "Recording":"Last CSV")}
-                }.monospacedDigit()
+                }.font(.title3).monospacedDigit().padding(12)
+                 .frame(maxWidth:.infinity,alignment:.leading)
+                 .background(.quaternary,in:RoundedRectangle(cornerRadius:14))
                 VStack{
                     HStack{
                         Text(flag(0) ? "Paused":"Live · 60 seconds").font(.headline)
@@ -126,7 +128,7 @@ struct MonitorPage:View{
                     Spacer()
                     Text(info(6)).font(.caption).lineLimit(2)
                 }
-            }.padding(20)
+            }.buttonStyle(.glass).padding(18)
         }.navigationTitle("Monitor")
         .toolbar{Button("Export live graph",systemImage:"camera"){exportPNG(LiveTraces(bits:bits).padding(),size:CGSize(width:1120,height:480))}}
         .alert("Reset session?",isPresented:$reset){

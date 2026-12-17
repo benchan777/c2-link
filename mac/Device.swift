@@ -66,14 +66,14 @@ struct Preferences:View {
     @State var rate=c2rate()
     var body:some View {
         Form{
-            Section("Bluetooth"){
+            Section("Bluetooth · Live monitoring"){
                 Toggle("Auto-connect to the last meter",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
                 Toggle("Retry after signal loss and keep recording",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
                 Picker("Sample rate",selection:$rate){
                     ForEach(Array(["1","2","3.33","5","10"].enumerated()),id:\.offset){i,item in Text(item+" SPS").tag(Int32(i))}
                 }.onChange(of:rate){_,n in c2action(n+110)}
             }
-            Section("USB"){
+            Section("USB · Offline recordings"){
                 Toggle("Detect recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
             }
             Section("Recording recovery"){
@@ -84,7 +84,7 @@ struct Preferences:View {
                 TextField("High power (W)",value:$limit,format:.number)
                 Text("Play a sound when power reaches this limit. Set to zero to turn off.").foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).frame(minWidth:490,minHeight:440)
+        }.formStyle(.grouped).frame(width:520,height:540)
     }
 }
 

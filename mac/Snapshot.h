@@ -28,7 +28,7 @@ int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left
  double *scratch=mode==AUTO_RANGE?malloc(sizeof(double)*(r-l)):NULL;
  unsigned char *seen=mode==AUTO_RANGE?calloc(r-l,1):NULL;
  for(int k=0;k<6;k++)if(bits&(1<<k)){
-  Band b=boundsFor(s,k,l,r,mode,pins[k*2],pins[k*2+1],scratch,5);
+  Band b=boundsFor(s,k,l,r,mode,pins[k*2],pins[k*2+1],scratch,4);
   axes[k]=(C2Axis){b.low,b.high,b.present,b.active};
   if(seen)for(int i=l;i<r;i++)if(!seen[i-l]&&side(b,value(s,i,k))){seen[i-l]=1;count++;}
   Destination d={callback,ctx,k};
