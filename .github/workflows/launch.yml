@@ -27,6 +27,8 @@ jobs:
           echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
           echo "image=$ANDROID_HOME/system-images/android-37.0/google_apis/x86_64" >> "$GITHUB_OUTPUT"
           echo "epoch=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Build standalone instrumentation runner
+        run: bash android/ci/runner.sh
       - uses: actions/cache/restore@v5
         id: os
         with:
@@ -60,8 +62,6 @@ jobs:
       - name: Resume clean device
         if: steps.pixel.outputs.saved == 'true'
         run: bash android/ci/pixel.sh resume
-      - name: Build standalone instrumentation runner
-        run: bash android/ci/runner.sh
       - name: Verify release APK on Pixel
         env:
           GH_TOKEN: ${{ github.token }}

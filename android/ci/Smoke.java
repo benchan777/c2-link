@@ -105,7 +105,29 @@ public final class Smoke extends Instrumentation {
             } finally { e.recycle(); }
         }
     }
-    private void tap(String label) throws IOException { click(expect(label)); }
+    private void tap(String label) throws IOException {
+        AccessibilityNodeInfo node=expect(label);
+        if (!node.isClickable() || !node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) click(node);
+    }
+
+    private void rotate(boolean landscape) throws IOException {
+        shell("wm user-rotation lock "+(landscape ? 1 : 0));
+        long limit=SystemClock.uptimeMillis()+20000;
+        Rect bounds=new Rect();
+        do {
+            settle();
+            ui.clearCache();
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if (root==null || !APP.contentEquals(String.valueOf(root.getPackageName()))) continue;
+            root.getBoundsInScreen(bounds);
+            if (!bounds.isEmpty() && (bounds.width()>bounds.height())==landscape
+                    && match(root,"Clear")!=null && match(root,"Back")!=null) {
+                settle();
+                return;
+            }
+        } while(SystemClock.uptimeMillis()<limit);
+        throw new AssertionError("Viewer did not finish rotating: "+bounds);
+    }
 
     private void capture(String name,String label) throws Exception {
         expect(label);
@@ -134,8 +156,8 @@ public final class Smoke extends Instrumentation {
         tap("Clear selection"); tap("Recording"); expect("Export CSV"); capture("expanded","Rename");
         tap("Open graph"); tap("›"); tap("Ref"); capture("viewer","Clear");
         tap("Chart"); tap("Raw"); expect("Smooth"); tap("Apply");
-        shell("wm user-rotation lock 1"); capture("landscape","Clear");
-        shell("wm user-rotation lock 0");
+        rotate(true); capture("landscape","Clear");
+        rotate(false);
         tap("Back"); tap("Recordings"); tap("USB recordings & diagnostics");
         capture("usb","Check slots");
         shell("input keyevent 4"); tap("Monitor");
