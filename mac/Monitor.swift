@@ -5,7 +5,8 @@ private let liveDigits=[4,4,3,6,3,0]
 private let liveNames=["Voltage","Current","Power","Energy","Charge","Signal"]
 
 struct LiveTraces:View{
-    var pointer:CGFloat? = nil
+    var pointer:Double? = nil
+    var refresh:Date? = nil
     private func inspection(_ x:Double?,_ start:Double,_ span:Double,_ width:Double,_ first:Int32,_ last:Int32)->Int32?{
         guard let x, x>=58, x<=58+width, first<=last else{return nil}
         let time=start+(x-58)*span/width
@@ -27,7 +28,7 @@ struct LiveTraces:View{
         let box=Path(roundedRect:CGRect(x:left,y:top,width:w,height:h),cornerRadius:10)
         context.fill(box,with:.color(surface.opacity(0.96)))
         context.stroke(box,with:.color(.secondary.opacity(0.3)))
-        let stamp=clock(c2plot(index,0,1))
+        let stamp=Date(timeIntervalSinceReferenceDate:c2plot(index,0,1)).formatted(.dateTime.hour().minute().second().secondFraction(.fractional(3)))
         context.draw(Text(stamp).font(.caption.bold()),at:CGPoint(x:left+10,y:top+15),anchor:.leading)
         for (row,k) in rows.enumerated(){
             let v=c2plot(index,Int32(k),6)
@@ -44,13 +45,14 @@ struct LiveTraces:View{
     }
     var body:some View {
         Canvas{context,size in
+            _ = refresh
             let n=c2plotCount(),last=Int32(n-1)
             let end=n>0 ? c2plot(last,0,0):0
             let span=seconds>0 ? seconds:max(1,n>0 ? end-c2plot(0,0,5):1)
             let start=end-span
             var first=Int32(0)
             while first<last && c2plot(first,0,0)<start{first+=1}
-            let width=max(1,size.width-72)
+            let width=max(1,Double(size.width)-72)
             let selected=inspection(pointer,start,span,width,first,last)
             let cross=selected.map{58+width*(c2plot($0,0,0)-start)/span} ?? 0
             if selected != nil{
@@ -60,7 +62,7 @@ struct LiveTraces:View{
                 context.stroke(rule,with:.color(.primary.opacity(0.6)),lineWidth:1)
             }
             let lanes=max(1,bits.nonzeroBitCount)
-            let height=(size.height-22)/Double(lanes)
+            let height=(Double(size.height)-22)/Double(lanes)
             var lane=0
             for k in 0..<6 where bits & (1<<k) != 0 {
                 let channel=Int32(k)
@@ -193,7 +195,7 @@ struct MonitorPage:View{
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
     @State var hover=false
-    @State private var pointer:CGFloat?
+    @State private var pointer:Double?
     @State var wheel:Any?
     func summary(_ title:String,_ value:String,_ ink:Color)->some View{
         VStack(alignment:.leading,spacing:5){
@@ -300,11 +302,11 @@ struct MonitorPage:View{
                 }
             }
             if curve{
-                LiveTraces(pointer:pointer,bits:bits,seconds:seconds).id(date).frame(height:158)
+                LiveTraces(pointer:pointer,refresh:date,bits:bits,seconds:seconds).frame(height:158)
                     .onTapGesture(count:2){seconds=60}
                     .onContinuousHover{phase in
                         switch phase{
-                        case .active(let location):hover=true;pointer=location.x
+                        case .active(let location):hover=true;pointer=Double(location.x)
                         case .ended:hover=false;pointer=nil
                         }
                     }
