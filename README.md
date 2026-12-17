@@ -42,4 +42,4 @@ On macOS the app scene owns the compact toolbar, graph and comparison windows, s
 - **Mac** — Hover to inspect. Scroll or pinch to zoom. Drag to pan or Shift-drag to measure a time interval. Press 1–6 to toggle traces or 0 to reset the viewport. Use Limits for manual axis bounds and Inspector for raw readings and differences.
 - Axis limits and smoothing affect presentation only. The graph reads energy from the selected CSV row and compares it with the final recorded energy. The interval summary subtracts the starting reading. A meter total can differ from the integrated CSV total.
 
-The Android launch workflow uses an ephemeral test signature on a disposable emulator. It seeds only synthetic samples. Distribution uses the existing C2 Link signing identities.
+Android runs [Robolectric Compose checks](android/ci/README.md) with synthetic samples. Verify final installed APK behavior on the Pixel. Distribution uses the existing C2 Link signing identities.

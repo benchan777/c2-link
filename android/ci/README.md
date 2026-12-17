@@ -1,9 +1,20 @@
-# Android release smoke tests
+# Android checks
 
-The Android job in Release builds prepares a disposable API 37 Google APIs Pixel in parallel with Gradle. To repeat just these tests against an existing unsigned Android artifact, run `gh workflow run launch.yml -f build=RUN_ID`. This does not stage or publish a release.
+Use JDK 21, Gradle 9.4.1 and Android SDK 37. Run from the repository root with a persistent Gradle user home. This project uses the installed Gradle distribution.
 
-The self-targeted instrumentation APK uses Android UiAutomation against Compose's accessibility tree. It has its own process and no dependency on the app's obfuscated internals. The workflow signs the production APK temporarily for the emulator. It seeds a synthetic ten-minute CSV and checks the monitor, drawer, theme control, compact dark display, selection, history actions, viewer inspection, reference, smoothing, rotation, USB dialog, large fonts and tablet layout. The runner acquires each screenshot before proceeding, encodes it on a worker and joins all writes before passing. The host checks the ten files, instrumentation result and app process. Screens are for visual review, not pixel comparisons.
+```sh
+gradle -p android testDebugUnitTest
+gradle -p android testDebugUnitTest --offline --tests '*HomeTest.historySelectionRenameAndViewer'
+gradle -p android assembleDebug --profile
+bash tests/run.sh
+```
 
-The SDK image cache rotates monthly. SDK Manager still checks revisions. The AVD key includes the emulator and image revisions and the Pixel setup script hash. The snapshot cache is saved before installing either APK or adding any CSV. Cold creation and cache uploads cost extra on a miss. Delete the corresponding pixel-clean cache if a runner update makes it unusable. No signing keys or runner credentials belong in either cache.
+Resolve dependencies online once per task and SDK revision before using offline mode. Gradle supplies the pinned Android 37 runtime for Robolectric. Reuse the checkout and daemon. Avoid clean, global task reruns and concurrent Gradle processes in one checkout.
 
-Recovery is limited to infrastructure failures, including SDK download, boot and transport errors. Missing controls, failed assertions, app crashes and incomplete screenshots block staging. Shared regression tests and signature checks remain separate. BLE radio behavior, real USB transfers and overnight recording still require hardware.
+Dispatch Android JVM checks for UI iteration. Release builds run the same Compose suite in parallel with the optimized APK and portable regressions. CI forces only the test task to run. Inspect the ten synthetic PNGs in compose-screens for visual regressions. Assertions cover interactions and state. Screenshots are review artifacts without a pixel comparison.
+
+The optimized APK gets static package, launcher, ZIP integrity and DEX checks. Use signing/README.md for signing and verification. No emulator is required or run. Robolectric runs debug code and cannot validate startup of the installed R8 build.
+
+## Pixel acceptance
+
+Install the final signed APK over the existing version on the Pixel. Cold launch and check retained history, permissions and widget startup. Connect the C2 Pro, record with the screen locked, interrupt and restore Bluetooth, then check recovery and exported totals. Import a USB slot twice and verify deduplication and graph navigation. Record the APK hash and device result separately from CI.
