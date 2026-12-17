@@ -1,20 +1,24 @@
-name: Mac
+name: Layout checks
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  build:
+  layout:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 6
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: bash mac/build.sh
+      - run: |
+          cd mac
+          sed -i '' 's/@main struct C2App/struct C2App/' Workspace.swift
+          clang -O1 -fno-objc-arc -fblocks -c app.m -o Core.o
+          swiftc -parse-as-library -import-objc-header Bridge.h *.swift Core.o -framework UniformTypeIdentifiers -framework IOKit -framework CoreBluetooth -framework AppKit -o check
+          ./check
       - uses: actions/upload-artifact@v4
         with:
-          name: mac
-          path: mac/build/C2-Link-Mac-2.3.1.zip
-          if-no-files-found: error
+          name: screens
+          path: mac/check*.png

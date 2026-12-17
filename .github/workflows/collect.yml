@@ -1,4 +1,4 @@
-name: Collect builds for local signing
+name: Review synthetic layouts
 on:
   workflow_dispatch:
     inputs:
@@ -20,20 +20,19 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ inputs.android }}
-          name: android
+          name: screens
           path: incoming/android
       - uses: actions/download-artifact@v6
+        if: inputs.android != inputs.mac
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ inputs.mac }}
           name: mac
           path: incoming/mac
-      - name: Stage only binaries for signing
-        run: |
+      - run: |
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git config user.name github-actions
-          git switch --orphan staging-$GITHUB_RUN_ID
-          git add -f incoming/android/*unsigned.apk incoming/mac/*.zip
-          sha256sum incoming/*/*
-          git commit -m "Stage binaries for local verification and signing"
+          git switch --orphan screens-$GITHUB_RUN_ID
+          git add -f incoming/android/*.png incoming/mac/*.zip
+          git commit -m "Synthetic layout checks"
           git push origin HEAD

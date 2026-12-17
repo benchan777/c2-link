@@ -483,3 +483,10 @@ double c2point(int i,int k){
  Point p=stats.points[i];return k==3?p.time:k==4?p.split:p.v[k];
 }
 #include "Snapshot.h"
+
+void seedPlot(void){
+ for(int i=0;i<4000;i++){
+  double x[]={5,2,10+4*sin(i/200.)};
+  if(i<2800||i>3100)plotAppend(i*.1,780000000+i*.1,x,i==0||i==3101);
+ }
+}
