@@ -5,7 +5,9 @@ signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 [[ "$BUILD_ID" =~ ^[0-9]+$ ]]
 trap 'adb logcat -b crash -d | tail -60' EXIT
 adb shell "svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
-timeout 45 adb shell am wait-for-broadcast-idle || true
+# System broadcasts can remain pending indefinitely. Wait for the foreground
+# launcher instead. The app's own controls are checked by instrumentation.
+timeout 45 adb shell 'until dumpsys window | grep -Ei "mCurrentFocus=.*launcher" >/dev/null; do sleep 1; done' || echo "::warning::Launcher focus timeout, continuing to explicit app checks"
 adb root
 timeout 40 adb wait-for-device
 adb shell 'for key in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global "$key" 0; done'

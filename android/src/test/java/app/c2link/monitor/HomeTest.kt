@@ -1,7 +1,7 @@
 package app.c2link.monitor
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
@@ -51,12 +51,13 @@ class HomeTest {
         val file = File(Exports.folder(ui.activity),"C2-Recording-20261216-230326-029.csv")
         file.writeText(Engine.HEADER + "5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n5,1,5,5,0.002778,0.000556,2000\n")
         tap("Recordings")
-        await("Recording")
+        val row = hasText("Recording") and hasClickAction()
+        ui.waitUntil(10000) { ui.onAllNodes(row).fetchSemanticsNodes().size == 1 }
         tap("Select")
         tap("Select all")
         ui.onNodeWithText("1 selected").assertExists()
         ui.onNodeWithContentDescription("Clear selection").performClick()
-        tap("Recording")
+        ui.onNode(row).performClick()
         ui.onNodeWithText("Export CSV").assertExists()
         tap("Rename")
         ui.onNode(hasSetTextAction()).performTextReplacement("Desk charger")
@@ -67,11 +68,11 @@ class HomeTest {
         tap("›")
         tap("Ref")
         ui.onNodeWithText("Clear").assertExists()
-        ui.onNodeWithText("0.001389 Wh", substring = true).assertExists()
+        ui.onNodeWithText("0.001389 Wh · 50.00%").assertExists()
         tap("Chart")
         tap("Raw")
         ui.onNodeWithText("Smooth").assertExists()
-        ui.onNodeWithText("Apply").performScrollTo().performClick()
+        tap("Apply")
         tap("Back")
         ui.onNodeWithContentDescription("USB recordings & diagnostics").performClick()
         await("Check slots")

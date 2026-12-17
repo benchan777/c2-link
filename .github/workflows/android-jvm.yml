@@ -21,7 +21,7 @@ jobs:
           gradle-version: '9.4.1'
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Run Compose against Android 37 on the JVM
-        run: gradle -p android testDebugUnitTest --configuration-cache --console=plain
+        run: gradle -p android testDebugUnitTest --rerun --configuration-cache --console=plain
       - name: Verify test execution
         run: |
           python3 - <<'PY'

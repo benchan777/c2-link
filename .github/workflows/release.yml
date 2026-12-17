@@ -35,7 +35,7 @@ jobs:
                 if [[ $app == mac ]]; then
                   paths+=(tests/mac_checkpoint.m signing/verify.py)
                 else
-                  paths+=(.github/workflows/launch.yml)
+                  paths+=(.github/workflows/launch.yml .github/workflows/android-jvm.yml)
                 fi
                 if git diff --quiet "$sha" HEAD -- "${paths[@]}"; then changed=false; fi
                 break
@@ -62,8 +62,12 @@ jobs:
     needs: select
     if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/launch.yml
+  jvm:
+    needs: select
+    if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
+    uses: ./.github/workflows/android-jvm.yml
   stage:
-    needs: [checks, mac, android, emulator]
+    needs: [checks, mac, android, emulator, jvm]
     if: "!failure() && !cancelled() && (needs.mac.result == 'success' || needs.android.result == 'success')"
     runs-on: ubuntu-latest
     permissions:
