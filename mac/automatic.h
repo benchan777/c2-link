@@ -41,6 +41,15 @@ static int saveActivity(const Reading *r){
  if(!committed)remember(autoPath);
  digest=foldBytes(digest,bytes,n);
  savedWall=[NSDate timeIntervalSinceReferenceDate]-(gate.previous-r->ms)/1000.;
+ if(!committed)savedCoverage=(SavedCoverage){0};
+ else{
+  long long dt=r->ms-tail.ms;
+  if(!r->split)savedCoverage.activeMs+=dt;
+  else if(!r->resumed){
+   savedCoverage.gaps++;savedCoverage.gapMs+=dt;
+   if(r->loss){savedCoverage.losses++;savedCoverage.linkMs+=dt;}
+  }
+ }
  committed+=n;tail=*r;return 1;
 }
 static int finishActivity(void){

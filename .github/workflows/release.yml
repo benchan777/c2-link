@@ -66,9 +66,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v6
+        if: "!failure() && !cancelled() && needs.mac.result == 'success'"
         with:
-          pattern: '{mac,android}'
-          path: incoming
+          name: mac
+          path: incoming/mac
+      - uses: actions/download-artifact@v6
+        if: "!failure() && !cancelled() && needs.android.result == 'success'"
+        with:
+          name: android
+          path: incoming/android
       - name: Stage verified builds for local signing
         run: |
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

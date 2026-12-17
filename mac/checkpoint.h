@@ -3,6 +3,9 @@
 // The archive owns a compact versioned resume marker. Hash the exact CSV
 // incrementally. Never truncate a file that changed after the last checkpoint.
 static ActivityBase liveBase;
+// Statistics follow the committed CSV tail, which can lag behind live readings.
+typedef struct {long long activeMs,gapMs,linkMs,gaps,losses;} SavedCoverage;
+static SavedCoverage savedCoverage;
 static uint64_t digest;
 static double syncTime,savedWall;
 static NSString *resumePath,*protectedPath;
@@ -34,6 +37,8 @@ static int checkpoint(int force){
  if(!resumePath||!sessionUID)return 0;
  NSDictionary *d=@{@"name":autoPath.lastPathComponent,@"meter":sessionUID,@"bytes":@(committed),
   @"digest":@(digest),@"wall":@(savedWall),@"elapsed":@(tail.ms-origin.ms),
+  @"activeMs":@(savedCoverage.activeMs),@"gapMs":@(savedCoverage.gapMs),
+  @"linkMs":@(savedCoverage.linkMs),@"gaps":@(savedCoverage.gaps),@"losses":@(savedCoverage.losses),
   @"wh":@(tail.wh-origin.wh),@"mah":@(tail.mah-origin.mah),@"paused":@(stats.paused)};
  return [d writeToFile:resumePath atomically:YES];
 }
@@ -87,6 +92,17 @@ static void restoreActivity(void){
   prev=ms;
  }
  if(prev!=elapsed||ferror(copy)||fseek(copy,0,SEEK_END))goto invalid;
+ savedCoverage=(SavedCoverage){llround(restored.seconds*1000),llround(restored.excluded*1000),0,restored.gaps,0};
+ if(d[@"activeMs"]){
+  SavedCoverage c={[d[@"activeMs"] longLongValue],[d[@"gapMs"] longLongValue],[d[@"linkMs"] longLongValue],
+                   [d[@"gaps"] longLongValue],[d[@"losses"] longLongValue]};
+  if(c.activeMs>=0&&c.activeMs<=elapsed&&c.gapMs>=0&&c.gapMs<=elapsed-c.activeMs&&
+     c.linkMs>=0&&c.linkMs<=c.gapMs&&c.gaps>=0&&c.gaps<restored.count&&c.losses>=0&&c.losses<=c.gaps){
+   savedCoverage=c;
+   restored.seconds=c.activeMs/1000.;restored.excluded=c.gapMs/1000.;restored.linkSeconds=c.linkMs/1000.;
+   restored.gaps=c.gaps;restored.losses=c.losses;
+  }
+ }
  stats=restored;stats.wh=wh;stats.mah=mah;stats.active=0;
  if([d[@"paused"] boolValue])setPaused(&stats,1,now());
  sessionBase=(Base){1,0,0,llround(end*1000)-elapsed,elapsed};

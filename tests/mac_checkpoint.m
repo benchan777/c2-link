@@ -33,12 +33,14 @@ int main(void){
   gate.active=1;
   for(int i=0;i<100;i++){
    Reading r={100000+i*1000,5,2,10,10*i/3600.,2*i/3.6};
+   if(i==50)r.split=r.loss=1;
    gate.previous=r.ms;
    assert(saveActivity(&r));
   }
   assert(checkpoint(1));abandon();clockValue+=2;
   assert(protectedPath);restoreActivity();
   assert(gate.active&&autoFD>=0&&stats.count==100&&!stats.active&&stats.n==100);
+  assert(stats.seconds==98&&stats.excluded==1&&stats.gaps==1&&stats.linkSeconds==1&&stats.losses==1);
   double wh=stats.wh,mah=stats.mah;
   assert(fabs(wh-.275)<1e-12&&fabs(mah-55)<1e-12);
   uint8_t payload[199]={0};

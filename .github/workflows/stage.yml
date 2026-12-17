@@ -1,0 +1,40 @@
+name: Verify and stage signed assets
+on:
+  push:
+    branches: ['signed-v*-upload']
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify signatures, upload to draft and check downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages
+          tag=$(cat TAG)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          assets=(C2-Link-Mac-*.zip C2-Link-Android-*.apk)
+          test "${#assets[@]}" -gt 0
+          for asset in "${assets[@]}"; do
+            sha256sum "$asset" | grep -Fx -f - SHA256SUMS
+            if [[ "$asset" == *.zip ]]; then
+              python3 ../signing/verify.py "$asset"
+            else
+              signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+              "$signer" verify --print-certs "$asset" | tee /tmp/signature
+              grep -q '31a1c10453aeed8534e7d8e6ba673b387eef75b6a1a92c98ed04555a7f5d1b80' /tmp/signature
+            fi
+          done
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" "${assets[@]}" SHA256SUMS
+          gh release download "$tag" --dir check
+          cmp SHA256SUMS check/SHA256SUMS
+          cd check && sha256sum -c ../SHA256SUMS

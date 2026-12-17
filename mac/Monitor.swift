@@ -165,7 +165,7 @@ struct MonitorPage:View{
                 ForEach(1...7,id:\.self){i in Text(titles[i]).tag(i)}
             }.pickerStyle(.inline)
         }label:{
-            HStack{Text(titles[bits]).bold();Image(systemName:"chevron.down").font(.caption)}
+            HStack{Text(titles.indices.contains(bits) ? titles[bits]:"Measurement").bold();Image(systemName:"chevron.down").font(.caption)}
                 .foregroundStyle(aqua).padding(.horizontal,12).frame(height:24)
                 .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Choose measurements")
@@ -307,7 +307,7 @@ struct MonitorPage:View{
                     curvePanel(ctx.date)
                     if flag(14){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                     if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
-                    if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3)*1000)).foregroundStyle(Ink.efficiency)}
+                    if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3))).foregroundStyle(Ink.efficiency)}
                     Fold(label:"USB Power Delivery",open:$details){
                         HStack{
                             ForEach(0..<6,id:\.self){i in
