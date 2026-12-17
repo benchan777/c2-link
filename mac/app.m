@@ -567,6 +567,8 @@ const char *c2info(int field){
  switch(field){
  case 0:v=stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline";break;
  case 1:v=chartTitle;break;
+ case 23:v=chartPath;break;
+ case 24:v=chartDate;break;
  case 2:v=chartMeter;break;
  case 3:v=usbStatus;break;
  case 4:v=status;break;

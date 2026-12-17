@@ -5,8 +5,14 @@ final class Snapshot:@unchecked Sendable {
     let count:Int
     let start:Double
     let duration:Double
+    let title:String
+    let date:String
     let total:C2Totals
     init(_ handle:UnsafeMutableRawPointer){
+        let path=info(23)
+        let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
+        title=names?[path].flatMap{$0.isEmpty ? nil:$0} ?? info(1)
+        date=info(24)
         ptr=handle
         count=Int(c2count(handle))
         start=c2at(handle,0,6)
@@ -287,8 +293,9 @@ struct GraphViewer:View {
         range=WindowRange(left:start,span:n)
         cursor=snapped(file.at(cursor,6))
     }
-    private var cursorAnchor:Double{min(1,max(0,(file.at(cursor,6)-range.left)/range.span))}
+    private var cursorAnchor:Double{file.count==1 ? 0.5:min(1,max(0,(file.at(cursor,6)-range.left)/range.span))}
     private func zoom(_ factor:Double,_ anchor:Double,_ original:WindowRange){
+        guard factor>0 && factor.isFinite else{return}
         let span=min(file.duration,max(c2step(file.ptr),original.span*factor))
         setRange(original.left+anchor*(original.span-span),span)
     }
@@ -597,9 +604,9 @@ struct GraphViewer:View {
         let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
         let m=totals ?? file.total
         let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"   ")
-        return VStack(alignment:.leading,spacing:7){
+        return VStack(alignment:.leading,spacing:3){
             HStack{
-                Text(clockText(file.at(cursor,7))).bold()
+                Text("Energy").foregroundStyle(pale)
                 Text(num(wh,6)+" Wh").font(.title3.bold()).foregroundStyle(.tint)
                 if sum>0 && wh.isFinite{Text(share+"% of total").font(.headline)}
                 Spacer()
@@ -616,7 +623,7 @@ struct GraphViewer:View {
                 if interval==nil || totals != nil{
                     Text(summary)
                 }
-            }.font(.callout)
+            }.font(.callout).lineLimit(1).minimumScaleFactor(0.75)
             if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
             if !info(2).isEmpty{Text(info(2)).font(.caption)}
         }.monospacedDigit()
@@ -633,22 +640,26 @@ struct GraphViewer:View {
         }.formStyle(.grouped).inspectorColumnWidth(285)
     }
     var body:some View{
-        VStack{
+        VStack(spacing:5){
             HStack{
                 Image(systemName:"chart.xyaxis.line").foregroundStyle(aqua)
-                Text(info(1)).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(info(1))
+                VStack(alignment:.leading,spacing:1){
+                    Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
+                    if !file.date.isEmpty{Text(file.date).font(.system(size:12)).foregroundStyle(pale).help("File modification date")}
+                }
                 Spacer()
                 Button("Peak"){choose(Int(c2peak(file.ptr)))}
                 Toggle("Stacked",isOn:$stacked)
                 Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
                     .labelsHidden().pickerStyle(.segmented).frame(width:140)
                     .help("Smooth nearby samples on the plot. Inspection and cumulative measurements stay raw.")
-            }.frame(height:32)
-            tiles
+            }.frame(height:36)
+            tiles.padding(.horizontal,3)
             controls
             GeometryReader{proxy in graph(proxy.size)}
             readout
-            Text("Hover to inspect • Scroll or pinch to zoom • Drag to pan • Shift-drag to measure • Option-click to isolate").font(.caption).foregroundStyle(.secondary)
+            Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
+                .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
         }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
         .navigationTitle("Recording")
         .toolbar{
@@ -675,7 +686,9 @@ struct GraphViewer:View {
             }
         }.inspector(isPresented:$detail){inspection}
         .focusable().focusEffectDisabled().focused($focused)
+        .onChange(of:smooth){_,_ in focused=true}
         .onKeyPress{press in
+            if settings{return .ignored}
             switch press.key{
             case .leftArrow:choose(cursor-1)
             case .rightArrow:choose(cursor+1)
@@ -691,7 +704,7 @@ struct GraphViewer:View {
         }.onAppear{
             focused=true
             wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){event in
-                guard let anchor=hover,event.window==NSApp.keyWindow,!settings else{return event}
+                guard active == .active,let anchor=hover,event.window==NSApp.keyWindow,!settings else{return event}
                 if abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY){
                     setRange(range.left-event.scrollingDeltaX*(event.hasPreciseScrollingDeltas ? 1:18)*range.span/plotWidth,range.span)
                 }else{

@@ -11,7 +11,7 @@ static int page,viewUSB,modal;
 static Series series;
 static NSString *chartTitle,*recordPath,*destPath;
 static NSData *graphBytes;
-static NSString *chartMeter;
+static NSString *chartMeter,*chartPath,*chartDate;
 static void setMeter(NSString *m){[m retain];[chartMeter release];chartMeter=m;}
 // Bind local metadata to both the saved path and exact CSV bytes. Never change CSV columns.
 static NSString *meterKey(NSString *path){
@@ -78,6 +78,9 @@ static void pollGraph(void){
    if(!j->result.n){modal=1;warnCSV();modal=0;}
    else{
     free(series.v);series=j->result;j->result.v=NULL;setMeter(j->meter);
+    put(&chartPath,j->path);
+    NSDate *date=j->path?[[[NSFileManager defaultManager] attributesOfItemAtPath:j->path error:NULL] fileModificationDate]:nil;
+    put(&chartDate,date?[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]:nil);
     if(j->path)remember(j->path);displayGraph(j->title,j->bytes);
    }
   }

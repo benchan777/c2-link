@@ -1,0 +1,83 @@
+#include <assert.h>
+#include "Bridge.h"
+#include "series.h"
+#include "focus.h"
+static Series series;
+#include "Snapshot.h"
+
+typedef struct { int count,starts,edges; } Check;
+static void sample(void *context,int channel,int code,double x,double y){
+    Check *c=context;
+    assert(channel>=0 && channel<6);
+    assert(x>=0 && x<=1 && y>=0 && y<=1);
+    c->count++;
+    c->starts+=code>=9;
+    c->edges+=code!=10 && code!=0;
+}
+// Expected tick endpoints from the single-meter handoff. C2 stores Ah and displays mAh.
+static const double expected[4][6][4]={
+ {
+  {11.99, 12.01, 11.7, 12.3},
+  {1.68, 1.72, 1.5, 1.95},
+  {19.9, 20.1, 17.6, 22.4},
+  {0, 3, 0, 3.6},
+  {0, 240, 0, 360},
+  {7.1, 7.1, 6.6, 7.5},
+ },
+ {
+  {11.99, 12.01, 11.988, 12.012},
+  {1.68, 1.72, 1.67, 1.73},
+  {19.9, 60, 10, 70},
+  {0, 3, 0, 3.6},
+  {0, 240, 0, 360},
+  {7.1, 7.1, 6.6, 7.5},
+ },
+ {
+  {11.99, 12.01, 0, 15},
+  {1.68, 1.72, 0, 2.4},
+  {19.9, 60, 0, 90},
+  {0, 3, 0, 4.5},
+  {0, 240, 0, 450},
+  {7.1, 7.1, 0, 9},
+ },
+ {
+  {11.99, 12.01, 11.7, 12.3},
+  {1.68, 1.72, 1.5, 1.95},
+  {19.9, 60, 10, 70},
+  {0, 3, 0, 3.6},
+  {0, 240, 0, 360},
+  {7.1, 7.1, 6.6, 7.5},
+ },
+};
+int main(void){
+ Sample v[601]={0};
+ Series file={v,601,140,1000,0};
+ for(int i=0;i<601;i++){
+  double t=i*1000+(i>=300?10000:0);
+  v[i]=(Sample){{12+(i%3-1)*.01,1.7+(i%5-2)*.01,i==140?60:20+(i%5-2)*.05},i*.005,i*.0004,t,t,i==200?NAN:7.1};
+ }
+ assert(c2nearest(&file,304500)==299);
+ assert(fabs(filtered(file,300,2)-19.95)<1e-9);
+ assert(isnan(filtered(file,200,5)));
+ assert(c2at(&file,250,4)==100);
+ Sample copy[601];memcpy(copy,v,sizeof v);
+ double limits[12];for(int i=0;i<12;i++)limits[i]=NAN;
+ for(int mode=0;mode<4;mode++)for(int mask=1;mask<=63;mask++){
+  C2Axis axes[6]={0};Check out={0};
+  int clipped=c2render(&file,mask,mode,limits,mode==0,0,610000,800,6,axes,sample,&out);
+  assert(clipped==(mode==0&&(mask&4)!=0));
+  for(int k=0;k<6;k++){
+   assert(axes[k].present==((mask>>k)&1));
+   if(mask!=63)continue;
+   double actual[]={axes[k].low,axes[k].high,axes[k].min,axes[k].max};
+   for(int j=0;j<4;j++)assert(fabs(actual[j]-expected[mode][k][j])<1e-8);
+  }
+ }
+ assert(!memcmp(v,copy,sizeof v));
+ limits[1]=11;limits[3]=1;
+ C2Axis axes[6]={0};Check out={0};
+ assert(c2render(&file,3,0,limits,0,0,610000,800,6,axes,sample,&out)==601);
+ assert(axes[0].above==601&&axes[1].above==601);
+ assert(c2totals(&file,0,600).wh==3);
+ puts("24 golden scales, 63 masks in four modes, raw data and unique clipped counts passed");
+}
