@@ -132,6 +132,50 @@ public class Monitor extends Service {
  Map<Integer,Parser> streams=new HashMap<>();
  final ActivityGate gate=new ActivityGate();
  AutomaticCsv archive;
+ boolean restorePending;
+ long lastReading;
+ boolean refreshable(){return running&&!testing&&phase==6&&!busy&&!waiting&&g!=null;}
+ void refreshPower(){if(refreshable())next=0;}
+ void checkpoint(){
+  if(!gate.active||gate.failed)return;
+  try{archive.checkpoint(true);}catch(IOException ex){gate.failed=true;}
+ }
+ public void onTaskRemoved(Intent root){checkpoint();super.onTaskRemoved(root);}
+ private void recoverAutomatic(){
+  restorePending=false;
+  try{
+   File cache=new File(getCacheDir(),"latest-session.tmp");
+   Engine previous=archive.restore(now(),cache);
+   if(previous==null){archive.forget();return;}
+   session.file=cache;session.temporary=true;session.out=new FileOutputStream(cache,true);
+   boolean paused=e.paused;
+   e=previous;if(paused)e.pause(now());
+   gate.active=true;gate.previous=gate.power=e.previous;
+   error="Recovered automatic recording · interruption excluded";
+  }catch(IOException ex){gate.failed=true;error="Automatic recovery failed. Check storage.";}
+ }
+ private void acceptLive(Sample a)throws IOException{
+  e.accept(a,last);
+  if(armed()&&!e.recording&&!gate.failed){
+   Engine before=e;
+   try{
+    e=gate.update(e,last-e.removed,activityPolicy(),archive);
+    if(gate.active){archive.clockOffset=e.removed;archive.checkpoint(before!=e||a.split);}
+   }catch(IOException ex){gate.failed=true;}
+   if(before!=e){
+    session.close();session=new Log();notifyDue=widgetDue=0;
+    if(gate.active){
+     File cache=new File(getCacheDir(),"latest-session.tmp");
+     java.nio.file.Files.copy(archive.file.toPath(),cache.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+     session.file=cache;session.temporary=true;session.out=new FileOutputStream(cache,true);
+     return;
+    }
+   }
+  }
+  if(e.recording)record.append("Recording",e.rec.row(a));
+  session.append("Session",e.all.row(a));
+ }
+
  boolean armed(){return prefs.getBoolean("ActivityEnabled",false);}
  ActivityGate.Policy activityPolicy(){
   ActivityGate.Policy p=new ActivityGate.Policy();
@@ -156,9 +200,9 @@ public class Monitor extends Service {
   if(e.paused)return "Automatic · Paused";
   if(!running)return "Automatic · Armed";
   if(phase!=6||!fresh())return "Automatic · "+status();
-  String label=gate.active?(gate.remaining>0?"Idle · "+gate.remaining+" s remaining":"Recording automatically"):
+  String label=gate.active?(gate.remaining>0?fmt("Idle · %02d:%02d",gate.remaining/60,gate.remaining%60):"Recording · "+duration(e.all.elapsed)):
     gate.candidate>0?"Confirming activity":"Waiting for activity";
-  return archive.file==null?label:label+fmt(" · %.6f Wh · %.3f mAh",archive.totals.wh,archive.totals.mah);
+  return archive.file==null?label:label+fmt(" · Saved %.6f Wh · %.3f mAh",archive.totals.wh,archive.totals.mah);
  }
  File exportSession()throws IOException{
   if(!session.temporary)return session.file;
@@ -200,12 +244,15 @@ public class Monitor extends Service {
    .setContentText((e.paused?"Paused · ":"")+(armed()&&!e.recording?activityStatus():(e.recording?"Manual":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed))))
    .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,e.paused?"Resume":"Pause",PendingIntent.getService(this,5,
     new Intent(this,Monitor.class).setAction(e.paused?"resume":"pause"),PendingIntent.FLAG_IMMUTABLE)).build())
+   .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Disconnect",PendingIntent.getService(this,6,
+    new Intent(this,Monitor.class).setAction("disconnect"),PendingIntent.FLAG_IMMUTABLE)).build())
    .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(MeterWidget.launch(this)).build();
  }
  void remember(){prefs.edit().putBoolean("rec",e.recording).putBoolean("pause",e.paused).putBoolean("started",running).putString("target",address).apply();}
  public int onStartCommand(Intent intent,int flags,int id){
   if(intent!=null&&intent.getAction()!=null){
    if(!running){stopSelf();return START_NOT_STICKY;}
+   if("disconnect".equals(intent.getAction())){stop("Disconnected");return running?START_STICKY:START_NOT_STICKY;}
    if((e.paused?"resume":"pause").equals(intent.getAction()))pause();
    return START_STICKY;
   }
@@ -215,6 +262,9 @@ public class Monitor extends Service {
   if((recover&&!prefs.getBoolean("started",false))||!BluetoothAdapter.checkBluetoothAddress(a)||checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0){stopSelf();return START_NOT_STICKY;}
   if(!recover&&!a.equals(address))clearSession(prefs.getBoolean("hold",false));
   address=a;known=a.equals(prefs.getString("last",""));state="Connecting";retry=0;next=0;
+  archive.owner=a;archive.boot=android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);
+  restorePending=recover&&armed()&&known&&!prefs.getBoolean("rec",false);
+  if(!restorePending)try{archive.forget();}catch(IOException ex){error="Could not clear recovery marker";stopSelf();return START_NOT_STICKY;}
   if(recover){
    if(prefs.getBoolean("rec",false))e.start();
    if(prefs.getBoolean("pause",false))e.pause(now());
@@ -237,8 +287,8 @@ public class Monitor extends Service {
   }
   remember();notifyDue=widgetDue=0;
  }
- void pause(){if(testing)return;e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
- void reset(){if(testing||!finishActivity())return;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
+ void pause(){if(testing)return;checkpoint();e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
+ void reset(){if(testing||!finishActivity())return;restorePending=false;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
  void clearSession(boolean hold){session.close();record.close();session=new Log();record=new Log();e=Engine.empty(hold,now());error="";remember();notifyDue=widgetDue=0;}
  void closeGatt(){
   if(testing){trial.abort(now(),"Link closed. Transfer interrupted.");endProbe();}
@@ -250,13 +300,15 @@ public class Monitor extends Service {
  void release(){h.removeCallbacksAndMessages(null);closeGatt();if(lock.isHeld())lock.release();renew=0;}
  void stop(String reason){
   if(!finishActivity()){error="Free storage and retry the automatic save before disconnecting.";return;}
+  restorePending=false;lastReading=0;
+  try{archive.forget();}catch(IOException ex){error="Failed to retire recovery marker";return;}
   running=false;release();state=reason;
   record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
   stopForeground(STOP_FOREGROUND_REMOVE);MeterWidget.refresh(this,null);stopSelf();
  }
- public void onDestroy(){finishActivity();live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
+ public void onDestroy(){checkpoint();try{archive.detach();}catch(IOException ignored){}live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
  void lost(){
-  closeGatt();
+  checkpoint();closeGatt();
   if(!known&&!e.recording&&retry>=2){stop("No response. Disconnect other clients and scan again.");return;}
   next=now()+Math.min(8000,500L<<Math.min(4,retry++));state="Reconnecting · attempt "+retry;widgetDue=0;
  }
@@ -293,7 +345,7 @@ public class Monitor extends Service {
    if(b!=g)return;busy=false;if(testing)trial.write(now(),status);if(status!=0)lost();
   }
   public void onReadRemoteRssi(BluetoothGatt b,int value,int status){
-   if(b==g){busy=false;rssi=status==0?value:0;}
+   if(b==g){busy=false;rssi=status==0&&value>=-127&&value<=0?value:0;}
   }
   public void onCharacteristicChanged(BluetoothGatt b,BluetoothGattCharacteristic c,byte[] data){
    if(b!=g)return;
@@ -306,22 +358,15 @@ public class Monitor extends Service {
     if(b!=g)return;
     if(phase==4&&cmd==0){
      if(p.length<2||read(p,0)!=778){stop("Incompatible device · expected C2");return;}
+     if(restorePending&&armed())recoverAutomatic();
      phase=5;state="C2 identified";next=0;
     }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
-     last=now();verifiedLive=true;waiting=false;state="Live";retry=0;
+     lastReading=last=now();verifiedLive=true;waiting=false;state="Live";retry=0;
      if(!known){known=true;prefs.edit().putString("last",address).apply();}
      if(e.paused)return;
      if(e.latest!=null&&last-e.removed<=e.previous)return;
-     e.accept(a,last);
-     if(armed()&&!e.recording){
-      try{gate.accept(new ActivityGate.Row(last-e.removed,a,e.all),a.split,activityPolicy(),archive);}
-      catch(IOException ex){gate.failed=true;}
-     }
-     try{
-      if(e.recording)record.append("Recording",e.rec.row(a));
-      session.append("Session",e.all.row(a));
-     }catch(IOException ex){error="CSV write failed. Check storage and reset the session.";stop("Storage error");}
+     try{acceptLive(a);}catch(IOException ex){error="CSV write failed. Check storage and reset the session.";stop("Storage error");}
     }
    });
    if(captured&&trial.tx>=0){

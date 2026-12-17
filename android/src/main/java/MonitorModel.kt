@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 data class MonitorState(
+    val chip:String="",val lastOutput:String="",val fresh:Boolean=false,val receiving:Boolean=false,
     val activity:String="",val failed:Boolean=false,
     val readings:List<String> = List(3){"—"},val stats:List<String> = List(3){""},
     val status:String="Preparing Bluetooth…",val signal:String="C2 Pro",val warning:String="",
@@ -33,6 +34,9 @@ class MonitorModel:ViewModel(){
         }
         fun number(i:Int,n:Double)=Engine.fmt(if(i==2)"%.3f" else "%.4f",n)
         state.value=MonitorState(
+            chip=when{!s.running||s.phase!=6->"";e.paused->"Paused";fresh->"Connected";s.lastReading==0L||e.cut->"Waiting";else->"Stale"},
+            fresh=fresh,receiving=s.gate.active&&s.gate.remaining==0L&&fresh&&!s.gate.failed,
+            lastOutput=if(s.lastReading==0L)"No reading yet" else "Last response · "+((Monitor.now()-s.lastReading)/1000)+" s ago",
             activity=s.activityStatus(),failed=s.gate.failed,
             readings=List(3){i->if(fresh && a!=null)number(i,a.v[i]) else "—"},
             stats=List(3){i->if(a==null)"—" else "Min "+number(i,e.low[i])+"\nAvg "+number(i,e.mean[i])+"\nMax "+number(i,e.high[i])},

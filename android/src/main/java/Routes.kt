@@ -1,6 +1,8 @@
 package app.c2link.monitor
 
 import android.content.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import android.os.PowerManager
 import android.net.Uri
 import android.provider.Settings
@@ -57,8 +59,11 @@ class Routes {
                 "Disconnect"->Text("Disconnect and finish recording?")
                 "Reset session"->Text("Close the current CSV and start a paused session? Saved recordings stay available.")
                 "Bluetooth"->{
-                    Text(r.scan)
-                    r.devices.entries.sortedByDescending{r.ranks[it.key]?:0}.forEach{(id,name)->TextButton({close();h.start(id)}){Text(name+"\n"+id)}}
+                    LinearProgressIndicator(Modifier.fillMaxWidth());Text(r.scan);Small("Enable Bluetooth on the meter and close other meter apps.")
+                    r.devices.entries.sortedByDescending{r.ranks[it.key]?:0}.forEach{(id,name)->Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.heightIn(min=52.dp)){
+                        Column(Modifier.weight(1f)){Text(name);Small("ID · "+id.takeLast(5))}
+                        TextButton({close();h.start(id)}){Text("Connect")}
+                    }}
                 }
                 "Sample rate"->Engine.rates.forEachIndexed{i,v->
                     TextButton({h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh();close()}){Text(v+" SPS"+if(h.s?.rate==i)" ✓" else "")}
@@ -75,7 +80,7 @@ class Routes {
                 "Delete"->Text("Delete "+file?.name+" from this device?")
             }
         }
-    },dismissButton={TextButton(::close){Text("Cancel")}},confirmButton={
+    },dismissButton={TextButton(::close){Text(if(title=="Bluetooth")"Stop" else "Cancel")}},confirmButton={
         Row{
             if(title=="Quit")TextButton({close();h.moveTaskToBack(true)}){Text("Background")}
             if(title !in listOf("Bluetooth","Sample rate","Recording"))Button({
@@ -98,6 +103,12 @@ class Routes {
     })
 }
 
+@Composable private fun SettingSwitch(label:String,checked:Boolean,enabled:Boolean=true,change:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(checked,enabled,Role.Switch,change),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Text(label,Modifier.weight(1f));Switch(checked,null,enabled=enabled)
+    }
+}
 private val activityKeys=listOf("Threshold","Confirm","Timeout","Before","After")
 private val activityDefaults=listOf("0.1","3","120","5","5")
 private val activityLabels=listOf("Activity threshold (W)","Start confirmation","Idle timeout","Before activity","After activity")
@@ -147,21 +158,17 @@ private fun parseSetting(i:Int,raw:String):Double?{
         Column(Modifier.widthIn(max=640.dp).padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Settings",style=MaterialTheme.typography.headlineSmall)
             Text("Recording activity",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text("Automatic recording",Modifier.weight(1f));Switch(armed,{armed=it},enabled=!manual)
-            }
+            SettingSwitch("Automatic recording",armed,!manual){armed=it}
             if(manual)Text("Stop manual CSV before arming automatic recording.")
             if(armed){
                 Text("Shorter pauses stay in the recording. New sessions keep the full export in temporary storage and save automatic recordings in History.")
                 ActivityOptions(fields){i,v->fields[i]=v}
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("Discard idle-only recordings",Modifier.weight(1f));Switch(discard,{discard=it})
-                }
+                SettingSwitch("Discard idle-only recordings",discard){discard=it}
             }
             Text("Live monitoring",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
             ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-connect",Modifier.weight(1f));Switch(auto,{auto=it})}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Keep screen on",Modifier.weight(1f));Switch(awake,{awake=it})}
+            SettingSwitch("Auto-connect",auto){auto=it}
+            SettingSwitch("Keep screen on",awake){awake=it}
             }}
             Text("Background recording",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
             if(!pm.isIgnoringBatteryOptimizations(h.packageName)){

@@ -16,6 +16,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
 
 import kotlinx.coroutines.*
 import java.io.File
@@ -89,7 +93,7 @@ fun mount(h:Home){
           Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
             TopAppBar(expandedHeight=56.dp,navigationIcon={IconButton({scope.launch{drawer.open()}}){Icon(Icons.Default.Menu,"Settings")}},
               title={Column{Text("C2 Link",fontWeight=FontWeight.Bold);Text(ui.status,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)}},
-              actions={FilledTonalButton({h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(ui.connect)}})
+              actions={ConnectionActions(h,ui)})
             Row(Modifier.widthIn(max=840.dp).fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
               listOf("Monitor","Recordings").forEachIndexed{i,label->
                 val selected=i==page
@@ -113,12 +117,43 @@ fun mount(h:Home){
  }
 }
 
+@Composable private fun ConnectionActions(h:Home,ui:MonitorState){
+ var expanded by remember{mutableStateOf(false)}
+ if(ui.chip.isEmpty()){
+   TextButton({page=0;h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(ui.connect)}
+   return
+ }
+ val wide=LocalConfiguration.current.screenWidthDp>=390 && LocalDensity.current.fontScale<=1.2f
+ Box{
+   OutlinedButton({expanded=true},contentPadding=PaddingValues(horizontal=12.dp)){
+     Box(Modifier.size(9.dp).background(if(ui.fresh)voltageInk() else currentInk(),androidx.compose.foundation.shape.CircleShape))
+     Spacer(Modifier.width(8.dp))
+     Box{
+       Text("Connected",Modifier.alpha(0f).clearAndSetSemantics{})
+       Text(ui.chip)
+     }
+     if(wide&&ui.signal.contains("dBm"))Reading(ui.signal.substringBefore(" ·"),Modifier.width(scaled(56)))
+     Text(" ⌄")
+   }
+   DropdownMenu(expanded,onDismissRequest={expanded=false}){
+     Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
+       Text("Alientek C2 Pro",style=MaterialTheme.typography.titleMedium)
+       Small(ui.signal);Small(ui.lastOutput)
+       if(ui.fresh)Text(ui.readings[2]+" W")
+     }
+     HorizontalDivider()
+     DropdownMenuItem(text={Text("Refresh power")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
+     DropdownMenuItem(text={Text("Disconnect")},onClick={expanded=false;h.disconnect()})
+   }
+ }
+}
+
 @Composable private fun MonitorPage(h:Home,ui:MonitorState){
  val ink=listOf(voltageInk(),currentInk(),outputInk())
  var main by rememberSaveable{mutableIntStateOf(2)}
- var details by rememberSaveable{mutableStateOf(false)}
+ var details by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
  var graph by rememberSaveable{mutableStateOf(h.prefs.getBoolean("liveChart",true))}
- var stats by rememberSaveable{mutableStateOf(false)}
+ var stats by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showStats",false))}
  val live=ui.readings[2]!="—"
  Column(Modifier.verticalScroll(rememberScrollState()).padding(start=14.dp,end=14.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
    if(ui.warning.isNotBlank())Text(ui.warning,color=MaterialTheme.colorScheme.error)
@@ -142,7 +177,8 @@ fun mount(h:Home){
        }
      }
      if(ui.activity.isNotEmpty())Line{
-         Text(ui.activity,Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
+         Text("●  "+ui.activity,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium.copy(fontFeatureSettings="tnum"),
+             color=if(ui.failed)MaterialTheme.colorScheme.error else if(ui.receiving)voltageInk() else MaterialTheme.colorScheme.onSurfaceVariant)
          TextButton({h.s?.arm(false);h.refresh()}){Text(if(ui.failed)"Retry and stop" else "Stop automatic")}
      }
      if(ui.recording)Text(ui.recTitle+"\n"+ui.rec,color=if(LocalDark.current)Color(0xff51e6ad) else Color(0xff197344))
@@ -160,11 +196,11 @@ fun mount(h:Home){
      TextButton({if(h.s!=null)h.chooseRate()},Modifier.weight(1f),contentPadding=PaddingValues(0.dp)){Text(ui.rate)}
    }
    Panel{
-     TextButton({details=!details},full){Text("USB Power Delivery",Modifier.weight(1f));Text(if(details)"⌃" else "⌄")}
+     TextButton({details=!details;h.prefs.edit().putBoolean("showDetails",details).apply()},full){Text("USB Power Delivery",Modifier.weight(1f));Text(if(details)"⌃" else "⌄")}
      if(details)Text(ui.details)
    }
    Panel{
-     TextButton({stats=!stats},full){Text("Session statistics",Modifier.weight(1f));Text(if(stats)"⌃" else "⌄")}
+     TextButton({stats=!stats;h.prefs.edit().putBoolean("showStats",stats).apply()},full){Text("Session statistics",Modifier.weight(1f));Text(if(stats)"⌃" else "⌄")}
      if(ui.count>0)Text(ui.session,style=MaterialTheme.typography.bodyMedium)
      if(stats){
        for(i in 0..2)Text(h.names[i]+" · "+ui.stats[i].replace("\n","   "),color=ink[i],style=MaterialTheme.typography.bodySmall)
@@ -204,6 +240,7 @@ private fun entry(h:Home,f:File):Entry {
  var marked by remember{mutableStateOf<Entry?>(null)}
  var note by remember{mutableStateOf<Entry?>(null)}
  var version by remember{mutableIntStateOf(0)}
+ LaunchedEffect(Unit){h.s?.checkpoint()}
  LaunchedEffect(version,h.routes.title){
     while(true){
       entries=withContext(Dispatchers.IO){Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.map{entry(h,it)}.orEmpty()}
@@ -255,14 +292,17 @@ private fun entry(h:Home,f:File):Entry {
        val chosen=f.name in selected
        fun toggle(){if(!active)selected=if(chosen)selected-f.name else selected+f.name}
        val a=marked
-       Surface(onClick={if(selecting)toggle() else expanded=if(open)"" else f.name},
-        modifier=full.padding(bottom=if(open)12.dp else 0.dp),
+       Surface(
+        modifier=full.padding(bottom=if(open)12.dp else 0.dp).combinedClickable(
+          onClick={if(selecting)toggle() else expanded=if(open)"" else f.name},
+          onLongClick={if(active){if(!selecting){h.routes.current=f;h.routes.show("Edit label")}}
+             else{selecting=true;toggle()}}),
         shape=androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         color=when{chosen->c.secondaryContainer;open->power.copy(alpha=.07f).compositeOver(c.surfaceContainer);else->c.surfaceContainer},
         border=if(open)BorderStroke(1.5.dp,power.copy(alpha=.55f)) else null){
         Column(Modifier.padding(horizontal=12.dp,vertical=10.dp)){
           Row(verticalAlignment=Alignment.CenterVertically){
-            if(selecting)Checkbox(chosen,{toggle()},enabled=!active)
+            if(selecting)Checkbox(chosen,null,enabled=!active)
             Column(Modifier.weight(1f)){
               Text(e.name,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
               Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))

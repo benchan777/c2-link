@@ -13,10 +13,38 @@ final class ActivityGate {
  static final class Row {
   final long ms;
   final double v,a,w,wh,mah;
+  final boolean split;
   Row(long t,Engine.Sample s,Engine.Totals totals){
-   ms=t;v=s.v[0];a=s.v[1];w=s.v[2];wh=totals.wh;mah=totals.mah;
+   ms=t;split=s.split;v=s.v[0];a=s.v[1];w=s.v[2];wh=totals.wh;mah=totals.mah;
   }
  }
+ // Keep the archive on one continuous integral even when the live view rebases.
+ double baseWh,baseMah;
+ Engine update(Engine live,long tick,Policy policy,Sink sink)throws IOException{
+  Engine.Totals absolute=live.all.copy();
+  absolute.wh+=baseWh;absolute.mah+=baseMah;
+  Row input=new Row(tick,live.latest,absolute);
+  boolean wasActive=active;
+  accept(input,input.split,policy,sink);
+  if(active==wasActive)return live;
+  Engine next=new Engine();
+  next.removed=live.removed;
+  if(active){
+   Row first=started.getFirst();
+   baseWh=first.wh;baseMah=first.mah;
+   for(Row r:started){
+    next.cut=r.split;
+    next.accept(r==input?live.latest:new Engine.Sample(r.v,r.a),r.ms+next.removed);
+   }
+   started.clear();
+   next.all.wh=input.wh-baseWh;next.all.mah=input.mah-baseMah;
+  }else{
+   baseWh=input.wh;baseMah=input.mah;
+   next.accept(live.latest,tick+next.removed);
+  }
+  return next;
+ }
+ final ArrayDeque<Row> started=new ArrayDeque<>();
  interface Sink { void write(Row row)throws IOException; } // null seals the file
  final ArrayDeque<Row> pending=new ArrayDeque<>();
  long previous,candidate,idle,power,remaining;
@@ -63,7 +91,7 @@ final class ActivityGate {
    while(ready>0){sink.write(pending.peek());pending.remove();ready--;}
    if(seal==0)break;
    sink.write(null);
-   if(seal==1)ready=pending.size();
+   if(seal==1){started.clear();started.addAll(pending);ready=pending.size();}
    seal=0;
   }while(true);
   failed=false;
@@ -72,6 +100,6 @@ final class ActivityGate {
   flush(sink);
   if(!active&&!p.discard)ready=pending.size();
   seal=2;flush(sink);
-  pending.clear();active=overflow=false;idle=candidate=remaining=power=previous=0;
+  pending.clear();started.clear();baseWh=baseMah=0;active=overflow=false;idle=candidate=remaining=power=previous=0;
  }
 }

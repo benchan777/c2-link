@@ -47,7 +47,7 @@ public class Home extends androidx.activity.ComponentActivity {
  public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
  protected void onStart(){super.onStart();visible=true;update.run();}
  protected void onResume(){super.onResume();automatic();}
- protected void onStop(){visible=false;h.removeCallbacks(update);stopScan();super.onStop();}
+ protected void onStop(){visible=false;if(s!=null)s.checkpoint();h.removeCallbacks(update);stopScan();super.onStop();}
  protected void onDestroy(){unbindService(binding);super.onDestroy();}
  Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,300);}};
  String totals(Totals t){return fmt("%.3f mAh     ·     %.6f Wh\n%s active   /   %s elapsed   ·   %d samples",t.mah,t.wh,duration(t.active),duration(t.elapsed),t.count);}
@@ -60,7 +60,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  boolean allowed(){return checkSelfPermission("android.permission.BLUETOOTH_SCAN")==0&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")==0;}
  void permissions(){requestPermissions(new String[]{"android.permission.BLUETOOTH_SCAN","android.permission.BLUETOOTH_CONNECT","android.permission.POST_NOTIFICATIONS"},10);}
- public void onRequestPermissionsResult(int n,String[] p,int[] results){super.onRequestPermissionsResult(n,p,results);if(allowed())automatic();else say("Allow Nearby Devices in app settings to scan.");}
+ public void onRequestPermissionsResult(int n,String[] p,int[] results){super.onRequestPermissionsResult(n,p,results);boolean resume=scanAfterGrant;scanAfterGrant=false;if(allowed()){if(resume){tried=true;scan();}else automatic();}else say("Allow Nearby Devices in app settings to scan.");}
  void automatic(){
   if(!visible||s==null||tried||!allowed())return;
   tried=true;String a=prefs.getString("last","");
@@ -74,10 +74,12 @@ public class Home extends androidx.activity.ComponentActivity {
  BluetoothLeScanner scanner;ScanCallback callback;
  void stopScan(){
   if(scanner!=null)try{scanner.stopScan(callback);}catch(RuntimeException ignore){}
-  scanner=null;
+  scanner=null;callback=null;if("Bluetooth".equals(routes.getTitle()))routes.show("");
  }
+ boolean scanAfterGrant;
  void scan(){
-  if(!allowed()){permissions();return;}
+  if(scanner!=null||s!=null&&s.running)return;
+  if(!allowed()){scanAfterGrant=true;permissions();return;}
   BluetoothAdapter a=getSystemService(BluetoothManager.class).getAdapter();
   if(a==null){say("Bluetooth LE unavailable");return;}
   if(!a.isEnabled()){startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE));return;}
@@ -95,12 +97,11 @@ public class Home extends androidx.activity.ComponentActivity {
     String hint=rank==3?" · Last used":rank==1?" · Unverified FFF0":"";
     routes.found(id,(name==null?"Bluetooth device":name)+hint+" · "+r.getRssi()+" dBm",rank);
    }
-   public void onScanFailed(int reason){if(callback==this)routes.scanStatus("Scan failed. Retry in 30 seconds.");}
+   public void onScanFailed(int reason){if(callback==this){stopScan();say("Scan failed ("+reason+"). Check Bluetooth and try again.");}}
   };
   try{scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),callback);}
   catch(RuntimeException ex){stopScan();routes.scanStatus("Check Bluetooth permissions");return;}
-  ScanCallback current=callback;
-  h.postDelayed(()->{if(current==callback){stopScan();routes.endScan();}},12000);
+
  }
  String stamp(File f){
   Date date=Review.start(f);
@@ -108,7 +109,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  String title(File f){return prefs.getString("label:"+f.getName(),Review.name(f));}
  boolean isOpen(File f){
-  return s!=null&&((f.equals(s.archive.file))||(s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
+  return s!=null&&((f.equals(s.archive.file)||f.getName().equals(s.archive.protectedName()))||(s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
  }
  void history(){ DashboardKt.recordings(); }
  String pendingReport;
