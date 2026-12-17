@@ -434,6 +434,14 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  public void onActivityResult(int request,int code,Intent data){
   super.onActivityResult(request,code,data);
+  if(request==17&&code==RESULT_OK&&data!=null){
+   new Thread(()->{
+    try(InputStream in=new FileInputStream(new File(getCacheDir(),"chart.png"));OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+     in.transferTo(out);
+    }catch(Exception ex){runOnUiThread(()->say("Could not save image"));return;}
+    runOnUiThread(()->say("Graph saved"));
+   }).start();return;
+  }
   if(request==16){
    final String text=pendingReport;pendingReport=null;
    if(code!=RESULT_OK)return;

@@ -60,7 +60,7 @@ final class UsbRecords {
    final int id=k;LinearLayout card=h.box(page,false,P,14);
    h.label(card,"Slot "+(k+1),17,k==0?M:B);
    labels[k]=h.label(card,"",14,F);
-   get[k]=h.button(card,"Import to History",false,()->request(id));
+   get[k]=h.button(card,"Import and open",false,()->request(id));
   }
   history=h.button(page,"Open History",false,()->{panel.dismiss();h.history();});
   h.label(page,"Open the imported graph in History to compare meter totals with the saved samples.",13,S);
@@ -94,7 +94,7 @@ final class UsbRecords {
   else panel.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   for(int i=0;i<2;i++){
    Offline.Slot slot=list==null?null:list.slots[i];
-   h.enabled(get[i],slot!=null&&!busy);
+   get[i].setVisibility(slot==null?View.GONE:View.VISIBLE);h.enabled(get[i],slot!=null&&!busy);
    labels[i].setText(slot!=null?slot.description():list==null?"Unchecked":"Empty");
   }
  }
@@ -140,6 +140,9 @@ final class UsbRecords {
      h.h.post(()->{if(!closed){status.setText("Saving to History…");cancel.setVisibility(View.GONE);bar.setIndeterminate(true);}});
      message=Monitor.storeImport(h.getApplicationContext(),t,"USB");
      if(message.startsWith("Import failed"))throw new IOException(message);
+     String saved=h.prefs.getString("import:"+t.fingerprint(),"");
+     File imported=new File(Exports.folder(h),saved);
+     if(imported.isFile())h.h.post(()->{if(!closed&&!h.isDestroyed()){panel.dismiss();h.history();new HistoryView(h,imported).show();}});
     }
     ok=true;
    }catch(IOException ex){message=ex.getMessage();}

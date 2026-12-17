@@ -16,16 +16,24 @@ final class HistoryView{
  boolean moving;
  HistoryView(Home home,File f){h=home;file=f;dialog=new Dialog(h,android.R.style.Theme_Material_NoActionBar);}
  int dp(float n){return h.dp(n);}
+ LinearLayout fixed,host;
+ ProgressBar progress;
+ TextView delta;
+ int reference=-1;
+ long tap;
  void show(){
   if(h.viewer!=null)h.viewer.dialog.dismiss();h.viewer=this;
   ScrollView scroll=new ScrollView(h);scroll.setBackgroundColor(D);scroll.setFillViewport(true);
-  scroll.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});
+  host=h.box(null,false,D,0);
+  host.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  fixed=h.box(host,false,P,8);
+  host.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});
   body=h.box(null,false,D,14);scroll.addView(body);
   LinearLayout head=h.box(body,true,0,0);h.label(head,h.title(file),21,F);
   h.fixed(h.button(head,"History",false,()->{dialog.dismiss();h.history();}),78);
   h.label(body,h.stamp(file)+(h.isOpen(file)?"   ·   Snapshot":""),13,S);
   message=h.label(body,"Reading saved samples…",14,M);
-  dialog.setContentView(scroll);
+  dialog.setContentView(host);
   dialog.setOnDismissListener(d->{if(loader!=null)loader.interrupt();if(h.viewer==this)h.viewer=null;pool.shutdownNow();});
   dialog.show();
   length=restore==null?file.length():Math.min(file.length(),restore.getLong("graphLength",file.length()));
@@ -48,8 +56,11 @@ final class HistoryView{
   panel.addView(plot,-1,dp(Math.max(225,Math.min(470,height-545))));
   timeline=new Plot(true);panel.addView(timeline,-1,dp(68));
   feedback=h.label(panel,"",12,O);feedback.setVisibility(View.GONE);
-  readout=h.label(panel,"",15,F);
-  LinearLayout strip=h.box(panel,true,D,10);
+  readout=h.label(fixed,"",13,F);
+  delta=h.label(fixed,"",13,B);
+  progress=new ProgressBar(h,null,android.R.attr.progressBarStyleHorizontal);
+  progress.setMax(10000);fixed.addView(progress,-1,dp(5));
+  LinearLayout strip=h.box(fixed,true,D,6);
   LinearLayout amount=h.box(strip,false,0,0);
   h.label(amount,"Energy so far",12,S);
   energy=h.label(amount,"",17,M);
@@ -79,7 +90,27 @@ final class HistoryView{
   LinearLayout step=h.box(body,true,0,0);
   h.button(step,"‹  Previous",false,()->step(-1));h.button(step,"Next  ›",false,()->step(1));
   h.label(body,"Overlay uses the first selected scale at left. See all ranges below the totals. Drag to inspect. Pinch or slide two fingers to navigate. Drag the overview to select or move a window. Hold a tile to isolate or restore it.",13,S);
+  LinearLayout extra=h.box(body,true,0,0);
+  Button ref=h.button(extra,"Set reference",false,()->{});
+  ref.setOnClickListener(v->{reference=reference<0?data.at:-1;ref.setText(reference<0?"Set reference":"Clear reference");update();});
+  h.button(extra,"Export PNG",false,this::export);
+  Button expand=h.button(head,"Expand",false,()->{});h.fixed(expand,76);
+  expand.setOnClickListener(v->{
+    boolean full=message.getVisibility()==View.VISIBLE;
+    for(int i=1;i<body.getChildCount();i++)if(body.getChildAt(i)!=panel)body.getChildAt(i).setVisibility(full?View.GONE:View.VISIBLE);
+    plot.getLayoutParams().height=dp(full?Math.max(150,height-330):Math.max(225,Math.min(470,height-545)));
+    expand.setText(full?"Restore":"Expand");plot.requestLayout();
+  });
   update();
+ }
+ void export(){
+  try{
+   Bitmap image=Bitmap.createBitmap(plot.getWidth(),plot.getHeight()+fixed.getHeight(),Bitmap.Config.ARGB_8888);
+   Canvas c=new Canvas(image);c.drawColor(P);plot.draw(c);c.translate(0,plot.getHeight());fixed.draw(c);
+   File target=new File(h.getCacheDir(),"chart.png");
+   try(FileOutputStream out=new FileOutputStream(target)){image.compress(Bitmap.CompressFormat.PNG,100,out);}
+   h.startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("image/png").putExtra(android.content.Intent.EXTRA_TITLE,"C2-Link.png"),17);
+  }catch(Exception ex){h.say("Unable to export image");}
  }
  void step(int dir){
   data.at=Math.max(0,Math.min(data.size-1,data.at+dir));long t=data.time(data.at);
@@ -97,6 +128,10 @@ final class HistoryView{
   range.setText(clock(l)+" – "+clock(r)+"  ·  "+clock(r-l)+"  ·  "+modes[mode]);
   if(!moving)bar.setProgress((int)Math.round((t-data.first)*100000./data.durationMs()));
   readout.setText(clock(data.raw(a))+fmt("   ·   Sample %,d",a+1));
+  double total=data.value(data.size-1,3);
+  progress.setProgress(total>0?(int)Math.round(10000*data.value(a,3)/total):0);
+  delta.setVisibility(reference<0?View.GONE:View.VISIBLE);
+  if(reference>=0)delta.setText(fmt("Δ %+.3f s   %+.6f Wh   %+.3f W",(data.raw(a)-data.raw(reference))/1000.,data.value(a,3)-data.value(reference,3),data.value(a,2)-data.value(reference,2)));
   energy.setText(data.wh(a));percent.setText(data.share(a));
   for(int k=0;k<6;k++){
    boolean on=(mask&(1<<k))!=0;
@@ -105,7 +140,7 @@ final class HistoryView{
   }
   plot.invalidate();timeline.invalidate();
  }
- final int[] inks={M,B,O,0xffd4adff,0xffff93b1,0xffebdb85};
+ final int[] inks={M,B,O,0xffd4adff,0xffff93b1,0xff56d4e8};
  final Button[] tiles=new Button[6];
  final java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newSingleThreadExecutor();
  int mask,solo,mode,generation;boolean smooth,stack;Plot timeline;TextView feedback,axisRanges;
@@ -277,6 +312,8 @@ final class HistoryView{
   public boolean onTouchEvent(MotionEvent e){
    float x=e.getX();int t=e.getActionMasked();
    if(t==0){
+    if(!nav && tap!=0 && e.getEventTime()-tap<280 && Math.abs(x-downX)<dp(28)){data.full();update();multi=true;tap=0;return true;}
+    tap=0;
     downX=x;downY=e.getY();base=data.left;span0=data.span;multi=false;drag=0;
     if(nav){
      getParent().requestDisallowInterceptTouchEvent(true);
@@ -300,6 +337,7 @@ final class HistoryView{
      update();
     }else{
      if(Math.abs(x-downX)>dp(3)&&Math.abs(x-downX)>Math.abs(e.getY()-downY)){drag=1;getParent().requestDisallowInterceptTouchEvent(true);}
+     if(t==1&&drag==0){tap=e.getEventTime();performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
      if(t==1||drag!=0){data.pick(data.left+pos(x)*data.span);update();}
     }
    }

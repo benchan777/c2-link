@@ -1,0 +1,39 @@
+name: Collect builds for local signing
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        required: true
+        type: string
+      mac:
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.android }}
+          name: android
+          path: incoming/android
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.mac }}
+          name: mac
+          path: incoming/mac
+      - name: Stage only binaries for signing
+        run: |
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name github-actions
+          git switch --orphan staging-$GITHUB_RUN_ID
+          git add -f incoming/android/*unsigned.apk incoming/mac/*.zip
+          sha256sum incoming/*/*
+          git commit -m "Stage binaries for local verification and signing"
+          git push origin HEAD
