@@ -209,10 +209,11 @@ fun mount(h:Home){
    }
  }
 }
-private data class Entry(val file:File,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long)
+private data class Entry(val file:File,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long,val mah:Double)
 private fun entry(h:Home,f:File):Entry {
  val samples=mutableListOf<Float>()
  var wh=0.0
+ var mah=0.0
  var duration=0L
  runCatching {
    java.io.RandomAccessFile(f,"r").use { r->
@@ -226,10 +227,10 @@ private fun entry(h:Home,f:File):Entry {
      var last=""
      while(true){val line=r.readLine()?:break;if(line.isNotBlank())last=line}
      val c=last.split(',')
-     wh=c[4].toDouble();duration=c[6].toLong()
+     wh=c[4].toDouble();mah=c[5].toDouble()*1000;duration=c[6].toLong()
    }
  }
- return Entry(f,h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration)
+ return Entry(f,h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration,mah)
 }
 
 @Composable private fun Library(h:Home){
@@ -315,6 +316,8 @@ private fun entry(h:Home,f:File):Entry {
             }
           }
           if(open){
+            Text("Session summary",style=MaterialTheme.typography.titleSmall)
+            Reading(Engine.fmt("%.6f Wh   ·   %.3f mAh   ·   %s",e.wh,e.mah,Engine.duration(e.duration)),full,MaterialTheme.typography.bodyMedium)
             Spark(e,a,power,blue,full.height(154.dp).padding(vertical=12.dp))
             Small(h.stamp(f))
             if(a!=null&&a!=e)Small(Engine.fmt("Δ %+.6f Wh · blue reference · relative time",e.wh-a.wh))

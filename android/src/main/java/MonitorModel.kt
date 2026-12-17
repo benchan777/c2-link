@@ -46,7 +46,7 @@ class MonitorModel:ViewModel(){
             energy=if(e.all.count>0)Engine.fmt("%.6f Wh",e.all.wh) else "—",count=e.all.count.toInt(),session=h.totals(e.all),rec=h.totals(e.rec),recTitle=when{!e.recording->"Last recording";e.paused->"Recording paused";else->"● Manual CSV"},
             details=if(!fresh||a==null)"Waiting for live data" else Engine.fmt("Protocol   %s      PD power   %s\nSource   %s      Position   %s\nPD voltage   %s      PD current   %s\nD+  %.3f V     D−  %.3f V\nCC1  %.3f V     CC2  %.3f V",*a.pd.take(6).toTypedArray(),a.line[0],a.line[1],a.line[2],a.line[3]),
             recording=e.recording,
-            connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.gate.active && !s.gate.failed && (!e.paused||e.recording)
+            connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.restorePending && !s.gate.active && !s.gate.failed && (!e.paused||e.recording)
         )
     }
 }

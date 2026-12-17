@@ -142,18 +142,48 @@ public class Monitor extends Service {
   try{archive.checkpoint(true);}catch(IOException ex){gate.failed=true;}
  }
  public void onTaskRemoved(Intent root){checkpoint();super.onTaskRemoved(root);}
- private void recoverAutomatic(){
-  restorePending=false;protectedRecording="";
+ // Check long CSVs away from the main/Bluetooth callback thread. The worker
+ // owns a separate writer until the meter, gate and service are rechecked.
+ private void recoverAutomatic(BluetoothGatt link){
+  phase=7;state="Checking interrupted recording";
+  AutomaticCsv candidate=new AutomaticCsv(Exports.folder(this));
+  candidate.owner=address;candidate.boot=archive.boot;
+  File temp=new File(getCacheDir(),"recovery-"+UUID.randomUUID()+".tmp");
+  Handler completion=new Handler(Looper.getMainLooper());
+  new Thread(()->{
+   try{
+    Engine loaded=candidate.restore(now(),temp);
+    completion.post(()->finishRecovery(link,candidate,loaded,temp,false));
+   }catch(IOException|RuntimeException ex){
+    completion.post(()->finishRecovery(link,candidate,null,temp,true));
+   }
+  },"C2 recovery").start();
+ }
+ private void finishRecovery(BluetoothGatt link,AutomaticCsv candidate,Engine previous,File temp,boolean failed){
   try{
+   if(link!=g||phase!=7||!running||!address.equals(candidate.owner))return;
+   phase=5;state="C2 identified";next=0;
+   if(!restorePending||!armed()||e.recording)return;
+   restorePending=false;
+   if(failed)throw new IOException();
+   if(previous==null||!candidate.file.getName().equals(archive.protectedName())){
+    archive.forget();protectedRecording="";
+    error="Could not verify the interrupted recording. Original file kept.";
+    return;
+   }
    File cache=new File(getCacheDir(),"latest-session.tmp");
-   Engine previous=archive.restore(now(),cache);
-   if(previous==null){archive.forget();return;}
-   session.file=cache;session.temporary=true;session.out=new FileOutputStream(cache,true);
+   java.nio.file.Files.move(temp.toPath(),cache.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+   session.out=new FileOutputStream(cache,true);session.file=cache;session.temporary=true;
+   archive=candidate;protectedRecording="";
    boolean paused=e.paused;
    e=previous;if(paused)e.pause(now());
    gate.active=true;gate.previous=gate.power=e.previous;
    error="Recovered automatic recording · interruption excluded";
   }catch(IOException ex){gate.failed=true;error="Automatic recovery failed. Check storage.";}
+  finally{
+   if(archive!=candidate)try{candidate.detach();}catch(IOException ignored){}
+   if(temp.exists())temp.delete();
+  }
  }
  private void acceptLive(Sample a)throws IOException{
   e.accept(a,last);
@@ -192,6 +222,10 @@ public class Monitor extends Service {
  }
  boolean arm(boolean enabled){
   if(e.recording||(!enabled&&!finishActivity()))return false;
+  if(!enabled&&restorePending){
+   try{archive.forget();}catch(IOException ex){return false;}
+   restorePending=false;protectedRecording="";
+  }
   prefs.edit().putBoolean("ActivityEnabled",enabled).apply();notifyDue=0;
   if(error.startsWith("Free storage"))error="";return true;
  }
@@ -280,7 +314,7 @@ public class Monitor extends Service {
   if(testing)return;
   if(e.recording){record.close();e.recording=false;}
   else{
-   if(gate.active||gate.failed||e.paused)return;
+   if(gate.active||gate.failed||e.paused||restorePending)return;
    // Manual ownership starts on the next sample, never on a pending candidate.
    try{gate.end(new ActivityGate.Policy(),archive);}catch(IOException ex){return;}
    prefs.edit().putBoolean("ActivityEnabled",false).apply();
@@ -289,7 +323,9 @@ public class Monitor extends Service {
   remember();notifyDue=widgetDue=0;
  }
  void pause(){if(testing)return;checkpoint();e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
- void reset(){if(testing||!finishActivity())return;restorePending=false;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
+ void reset(){if(testing||!finishActivity())return;
+  if(restorePending)try{archive.forget();protectedRecording="";}catch(IOException ex){error="Could not reset recovery";return;}
+  restorePending=false;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
  void clearSession(boolean hold){session.close();record.close();session=new Log();record=new Log();e=Engine.empty(hold,now());error="";remember();notifyDue=widgetDue=0;}
  void closeGatt(){
   if(testing){trial.abort(now(),"Link closed. Transfer interrupted.");endProbe();}
@@ -301,7 +337,7 @@ public class Monitor extends Service {
  void release(){h.removeCallbacksAndMessages(null);closeGatt();if(lock.isHeld())lock.release();renew=0;}
  void stop(String reason){
   if(!finishActivity()){error="Free storage and retry the automatic save before disconnecting.";return;}
-  restorePending=false;lastReading=0;
+  restorePending=false;protectedRecording="";lastReading=0;
   try{archive.forget();}catch(IOException ex){error="Failed to retire recovery marker";return;}
   running=false;release();state=reason;
   record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
@@ -359,7 +395,8 @@ public class Monitor extends Service {
     if(b!=g)return;
     if(phase==4&&cmd==0){
      if(p.length<2||read(p,0)!=778){stop("Incompatible device · expected C2");return;}
-     if(restorePending&&armed())recoverAutomatic();
+     if(restorePending&&armed()&&!protectedRecording.isEmpty()){recoverAutomatic(b);return;}
+     restorePending=false;
      phase=5;state="C2 identified";next=0;
     }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
