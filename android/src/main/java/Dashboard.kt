@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.*
 import java.io.File
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 
 private var page by mutableIntStateOf(0)
 fun recordings(){page=1}
@@ -86,18 +88,17 @@ fun mount(h:Home){
 }
 
 @Composable private fun MonitorPage(h:Home,dark:Boolean){
- var tick by remember { mutableIntStateOf(0) }
- LaunchedEffect(h){while(true){delay(300);tick++}}
- val readings=remember(tick){h.values.map{it.text.toString()}}
+ val ui by h.model.state.collectAsStateWithLifecycle()
+ val readings=ui.readings
  val ink=if(dark)h.colors.map{Color(it)} else listOf(Color(0xff006854),Color(0xff17559b),Color(0xff8e4800))
  var main by rememberSaveable{mutableIntStateOf(2)}
  var details by rememberSaveable{mutableStateOf(false)}
  Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
    Row(verticalAlignment=Alignment.CenterVertically){
-     Column(Modifier.weight(1f)){Text(h.status.text.toString());Text(h.signal.text.toString(),style=MaterialTheme.typography.bodySmall)}
-     Button({h.connect.performClick()},enabled=h.connect.isEnabled){Text(h.connect.text.toString())}
+     Column(Modifier.weight(1f)){Text(ui.status);Text(ui.signal,style=MaterialTheme.typography.bodySmall)}
+     Button({h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(ui.connect)}
    }
-   if(h.warning.text.isNotBlank())Text(h.warning.text.toString(),color=MaterialTheme.colorScheme.error)
+   if(ui.warning.isNotBlank())Text(ui.warning,color=MaterialTheme.colorScheme.error)
    Card(Modifier.fillMaxWidth()){
      Column(Modifier.fillMaxWidth().padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
        Text(h.names[main])
@@ -106,27 +107,27 @@ fun mount(h:Home){
      }
    }
    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-     Button({h.record.performClick()},Modifier.weight(1f),enabled=h.record.isEnabled,contentPadding=PaddingValues(4.dp)){Text(h.record.text.toString())}
-     FilledTonalButton({h.pause.performClick()},Modifier.weight(1f),enabled=h.pause.isEnabled,contentPadding=PaddingValues(4.dp)){Text(h.pause.text.toString())}
-     TextButton({h.rate.performClick()},Modifier.weight(1f),contentPadding=PaddingValues(0.dp)){Text(h.rate.text.toString())}
+     Button({h.s?.toggleRecord();h.refresh()},Modifier.weight(1f),enabled=ui.recordEnabled,contentPadding=PaddingValues(4.dp)){Text(ui.record)}
+     FilledTonalButton({h.s?.pause();h.refresh()},Modifier.weight(1f),enabled=ui.pauseEnabled,contentPadding=PaddingValues(4.dp)){Text(ui.pause)}
+     TextButton({if(h.s!=null)h.chooseRate()},Modifier.weight(1f),contentPadding=PaddingValues(0.dp)){Text(ui.rate)}
    }
-   Text(h.session.text.toString(),style=MaterialTheme.typography.bodyMedium)
-   if(h.s?.e?.recording==true)Text(h.recTitle.text.toString()+"\n"+h.rec.text,color=MaterialTheme.colorScheme.primary)
+   Text(ui.session,style=MaterialTheme.typography.bodyMedium)
+   if(ui.recording)Text(ui.recTitle+"\n"+ui.rec,color=MaterialTheme.colorScheme.primary)
    Card(colors=CardDefaults.cardColors(containerColor=Color(Home.P),contentColor=Color.White)){
      Column(Modifier.padding(12.dp)){
        Row(verticalAlignment=Alignment.CenterVertically){
-         Text(h.meter.text.toString(),Modifier.weight(1f))
-         if(h.followBtn.visibility==0)TextButton({h.chart.follow()}){Text("Go live",color=Color(Home.M))}
+         Text(ui.meter,Modifier.weight(1f))
+         if(ui.inspecting)TextButton({h.chart.follow();h.refresh()}){Text("Go live",color=Color(Home.M))}
        }
-       AndroidView({h.chart},Modifier.fillMaxWidth().height(190.dp))
-       Text(h.readout.text.toString(),style=MaterialTheme.typography.labelSmall)
+       AndroidView({(h.chart.parent as? android.view.ViewGroup)?.removeView(h.chart);h.chart},Modifier.fillMaxWidth().height(190.dp))
+       Text(ui.readout,style=MaterialTheme.typography.labelSmall)
      }
    }
    OutlinedButton({details=!details}){Text(if(details)"Hide details" else "Statistics & USB Power Delivery")}
    if(details){
-     Row{ for(i in 0..2)Text(h.names[i]+"\n"+h.stats[i].text,Modifier.weight(1f),color=ink[i],fontSize=12.sp) }
-     Text(h.details.text.toString())
-     Text(h.recTitle.text.toString()+"\n"+h.rec.text)
+     Row{ for(i in 0..2)Text(h.names[i]+"\n"+ui.stats[i],Modifier.weight(1f),color=ink[i],fontSize=12.sp) }
+     Text(ui.details)
+     Text(ui.recTitle+"\n"+ui.rec)
    }
    Spacer(Modifier.height(8.dp))
  }

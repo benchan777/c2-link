@@ -21,10 +21,8 @@ public class Home extends androidx.activity.ComponentActivity {
  Handler h=new Handler(Looper.getMainLooper());
  Monitor s;SharedPreferences prefs;
  boolean visible,tried;
- Button connect,rate,record,pause;
- TextView status,signal,details,session,rec,warning,meter,recTitle;
- TextView[] values=new TextView[3],stats=new TextView[3];
- Traces chart; TextView readout; Button followBtn;
+ Traces chart;String meter="",readout="";
+ MonitorModel model;
  float scale;
  int dp(float x){return Math.round(x*scale);}
  GradientDrawable bg(int color,int radius){GradientDrawable b=new GradientDrawable();b.setColor(color);b.setCornerRadius(dp(radius));return b;}
@@ -60,46 +58,8 @@ public class Home extends androidx.activity.ComponentActivity {
   super.onCreate(saved);scale=getResources().getDisplayMetrics().density;prefs=getSharedPreferences("c2",0);
   if(saved!=null)pendingReport=saved.getString("report");
   tried=saved!=null&&saved.getBoolean("tried");if(saved!=null&&saved.containsKey("save"))saving=new File(Exports.folder(this),saved.getString("save"));
-  LinearLayout root=box(null,false,D,0);
-  root.setOnApplyWindowInsetsListener((v,in)->{Insets i=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(i.left,i.top,i.right,i.bottom);return in;});
-  
-  boolean wide=getResources().getConfiguration().screenWidthDp>=680;
-  LinearLayout main=box(null,wide,0,12);
-  if(wide)root.addView(main,-1,-1);else{ScrollView sc=new ScrollView(this);sc.addView(main);root.addView(sc,-1,-1);}
-  LinearLayout left=wide?column(main):main,right=wide?column(main):main;
-  LinearLayout top=box(left,true,0,0);
-  Button menu=button(top,"☰",false,this::drawer);fixed(menu,48);menu.setTextSize(22);menu.setContentDescription("Open menu");
-  label(top,"C2 Link",24,F);
-  TextView model=label(top,"C2 PRO   /   BLE",12,S);model.setGravity(Gravity.END);
-  LinearLayout bar=box(left,true,0,0);
-  LinearLayout info=box(bar,false,0,0);
-  status=label(info,"C2 Pro",14,M);signal=label(info,"Bluetooth LE",12,S);
-  connect=button(bar,"Scan",true,()->{if(s==null)return;if(s.running)disconnect();else scan();});
-  rate=button(bar,"1 SPS",false,()->chooseRate());
-  warning=label(left,"",13,O);warning.setVisibility(View.GONE);
-  LinearLayout cards=box(left,true,0,0);
-  for(int i=0;i<3;i++){
-   LinearLayout c=box(cards,false,P,9);
-   label(c,names[i]+"  /  "+units[i],12,colors[i]);
-   values[i]=label(c,"—",23,colors[i]);values[i].setSingleLine();values[i].setAutoSizeTextTypeUniformWithConfiguration(11,23,1,2);
-   values[i].setHeight(dp(32));stats[i]=label(c,"Min    —\nAvg    —\nMax   —",12,S);
-  }
-  LinearLayout controls=box(wide?right:left,true,0,0);
-  record=button(controls,"Record CSV",true,()->{s.toggleRecord();refresh();});
-  pause=button(controls,"Pause",false,()->{s.pause();refresh();});
-  LinearLayout traces=box(left,false,0xff122135,12);
-  LinearLayout strip=box(traces,true,0,0);
-  meter=label(strip,"LIVE TRACES",12,S);
-  followBtn=button(strip,"Go live",true,()->chart.follow());fixed(followBtn,82);followBtn.setVisibility(View.INVISIBLE);
-  chart=new Traces();traces.addView(chart,-1,dp(wide?240:198));
-  readout=label(traces,"",12,S);
-  LinearLayout total=box(right,false,P,13);
-  label(total,"SESSION",12,M);session=label(total,"—",14,F);
-  recTitle=label(total,"RECORDING",12,O);rec=label(total,"—",14,F);
-  LinearLayout pd=box(right,false,P,13);label(pd,"USB POWER DELIVERY",12,B);
-  details=label(pd,"Waiting for a sample",14,F);
-  label(right,"Alientek C2 Pro   /   C2 Link 2.0   •   Energy and charge estimated",11,S);
-  traces.removeView(chart); DashboardKt.mount(this);
+  model=new androidx.lifecycle.ViewModelProvider(this).get(MonitorModel.class);
+  chart=new Traces(); DashboardKt.mount(this);
   refresh();bindService(new Intent(this,Monitor.class),binding,BIND_AUTO_CREATE);
   if(saved!=null&&saved.containsKey("graphPath")){
    File f=new File(Exports.folder(this),new File(saved.getString("graphPath")).getName());
@@ -107,7 +67,6 @@ public class Home extends androidx.activity.ComponentActivity {
   }
   if(!prefs.getBoolean("asked",false)&&(!allowed()||checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)){prefs.edit().putBoolean("asked",true).apply();permissions();}
  }
- LinearLayout column(LinearLayout parent){ScrollView sc=new ScrollView(this);add(parent,sc);sc.getLayoutParams().height=-1;LinearLayout col=box(null,false,0,0);sc.addView(col);return col;}
  HistoryView viewer;
  public void onSaveInstanceState(Bundle out){if(viewer!=null)viewer.save(out);super.onSaveInstanceState(out);out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
  protected void onStart(){super.onStart();visible=true;update.run();}
@@ -123,58 +82,13 @@ public class Home extends androidx.activity.ComponentActivity {
  Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,300);}};
  String totals(Totals t){return fmt("%.3f mAh     ·     %.6f Wh\n%s active   /   %s elapsed   ·   %d samples",t.mah,t.wh,duration(t.active),duration(t.elapsed),t.count);}
  void refresh(){
-  boolean on=s!=null&&s.running;
-  enabled(connect,s!=null);enabled(record,on&&!s.testing&&(!s.e.paused||s.e.recording));enabled(pause,on&&!s.testing);enabled(rate,s!=null);
-  if(s==null)return;
-  Engine e=s.e;Sample a=e.latest;
-  connect.setText(on?"Disconnect":"Scan");rate.setText(rates[s.rate]+" SPS  ▾");
-  status.setText(!on&&s.state.startsWith("Scan for")?"Ready to scan":e.paused?"Paused · "+s.status():s.status());status.setTextColor(s.fresh()?M:O);
-  int r=s.rssi;signal.setText(r==0?"C2 Pro  ·  BLE":r+" dBm · "+(r>=-60?"Strong":r>=-70?"Good":r>=-80?"Fair":"Weak"));
-  String note=s.error;
-  if(!allowed())note="Allow Nearby Devices to connect.";
-  else if(!getSystemService(NotificationManager.class).areNotificationsEnabled())note="Notifications off. Enable them in Settings for live readings and alerts.";
-  warning.setText(note);warning.setVisibility(note.isEmpty()?View.GONE:View.VISIBLE);
-  record.setText(e.recording?"Stop CSV":"Record CSV");pause.setText(e.paused?"Resume":"Pause");
-  for(int i=0;i<3;i++){
-   String f=i==2?"%.3f":"%.4f";
-   values[i].setText(s.fresh()?fmt(f,a.v[i]):"—");
-   stats[i].setText(a==null?"Min    —\nAvg    —\nMax   —":fmt("Min   "+f+"\nAvg   "+f+"\nMax  "+f,e.low[i],e.mean[i],e.high[i]));
-  }
   chart.describe();
-  session.setText(totals(e.all));rec.setText(totals(e.rec));recTitle.setText(e.recording?(e.paused?"RECORDING   /   PAUSED":"●   RECORDING"):"LAST RECORDING");
-  details.setText(!s.fresh()?"Waiting for live data":fmt("Protocol   %s      PD power   %s\nSource   %s      Position   %s\nPD voltage   %s      PD current   %s\nD+  %.3f V     D−  %.3f V\nCC1  %.3f V     CC2  %.3f V",a.pd[0],a.pd[1],a.pd[2],a.pd[3],a.pd[4],a.pd[5],a.line[0],a.line[1],a.line[2],a.line[3]));
-  chart.invalidate();
+  model.refresh(this);
+  if(s==null)return;
+  boolean on=s.running;Engine e=s.e;
   if(on&&!e.paused&&prefs.getBoolean("awake",true))getWindow().addFlags(128);else getWindow().clearFlags(128);
  }
  void fixed(View v,int w){LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)v.getLayoutParams();p.weight=0;p.width=dp(w);}
- void item(LinearLayout l,Dialog d,String text,Runnable action){
-  Button b=button(l,text,false,()->{d.dismiss();action.run();});
-  b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setPadding(dp(16),0,dp(10),0);b.setMinHeight(dp(50));b.setTextSize(16);
- }
- void drawer(){
-  Dialog d=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);
-  ScrollView sc=new ScrollView(this);sc.setBackgroundColor(D);
-  LinearLayout l=box(null,false,D,18);sc.addView(l);
-  LinearLayout head=box(l,true,0,0);label(head,"C2 Link",24,F);
-  Button close=button(head,"×",false,d::dismiss);fixed(close,48);close.setTextSize(23);close.setContentDescription("Close menu");
-  label(l,"ALIENTEK   /   C2 PRO",12,M);
-  label(l,"",6,S);
-  item(l,d,"History",this::history);
-  item(l,d,"USB recordings",()->{usbPanel=new UsbRecords(this);usbPanel.show();});
-  item(l,d,"Bluetooth experiment",()->{if(s!=null)new DeviceRecords(this,s).show();else say("Waiting for Bluetooth service");});
-  item(l,d,"Export session",()->{if(s!=null&&s.session.file!=null)fileMenu(s.session.file);else say("No session samples yet");});
-  item(l,d,"Settings",this::settings);
-  label(l,"",6,S);
-  item(l,d,"Reset session",()->{if(s!=null&&s.testing)say("Finish the device test first.");else if(s!=null)dialog("Reset session?").setMessage("This closes the current CSV. The new session stays paused until you tap Resume. Saved files stay in History.").setPositiveButton("Reset",(a,w)->{s.reset();refresh();}).show();});
-  item(l,d,"Quit",this::quit);
-  label(l,"C2 Link 2.0   ·   Android",12,S);
-  d.setContentView(sc);d.setCanceledOnTouchOutside(true);
-  Window w=d.getWindow();w.setGravity(Gravity.LEFT|Gravity.TOP);w.setWindowAnimations(R.style.DrawerMotion);
-  w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(D));
-  w.setDimAmount(.58f);
-  w.setLayout(Math.min(dp(320),(int)(getWindowManager().getCurrentWindowMetrics().getBounds().width()*.82)),-1);
-  d.show();
- }
  class Traces extends View{
   Paint p=new Paint(1); Review review;
   float downX,downY,previousFocus;boolean dragging,pinching;
@@ -202,23 +116,23 @@ public class Home extends androidx.activity.ComponentActivity {
   void describe(){
    if(review!=null&&(s==null||s.e!=review.owner))review=null;
    boolean inspecting=review!=null;
-   followBtn.setVisibility(inspecting?VISIBLE:INVISIBLE);
+
    if(inspecting){
     Sample a=review.selected;
-    meter.setText(fmt("INSPECT    /    %.1f s",review.span/1000));
-    readout.setTextColor(F);
-    if(a==null)readout.setText("No readings in this interval");
+    meter=fmt("INSPECT    /    %.1f s",review.span/1000);
+
+    if(a==null)readout="No readings in this interval";
     else{
      android.text.SpannableStringBuilder parts=new android.text.SpannableStringBuilder(duration(a.time)+fmt(".%03d",a.time%1000));
      for(int k=0;k<3;k++){
       parts.append("    ");
       parts.append(fmt(k==2?"%.3f W":"%.4f "+units[k],a.v[k]),new android.text.style.ForegroundColorSpan(colors[k]),33);
      }
-     readout.setText(parts);
+     readout=parts.toString();
     }
    }else{
-    meter.setText("LIVE TRACES   /   60 s"+(s!=null&&s.fresh()?fmt("   ·   %.2f SPS",s.e.sps()):""));
-    readout.setTextColor(S);readout.setText("Tap or drag to inspect   ·   Pinch to zoom");
+    meter="LIVE TRACES   /   60 s"+(s!=null&&s.fresh()?fmt("   ·   %.2f SPS",s.e.sps()):"");
+    readout="Tap or drag to inspect   ·   Pinch to zoom";
    }
    invalidate();
   }
@@ -370,32 +284,6 @@ public class Home extends androidx.activity.ComponentActivity {
   return s!=null&&((s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
  }
  void history(){ DashboardKt.recordings(); }
- void legacyHistory(){
-  File[] fs=Exports.folder(this).listFiles((f,n)->n.endsWith(".csv"));
-  if(fs==null||fs.length==0){say("Sessions and recordings appear here after the first sample.");return;}
-  Arrays.sort(fs,(a,b)->Long.compare(Review.start(b).getTime(),Review.start(a).getTime()));
-  String[] summaries=new String[fs.length];
-  BaseAdapter list=new BaseAdapter(){
-   public int getCount(){return fs.length;}
-   public Object getItem(int pos){return fs[pos];}
-   public long getItemId(int pos){return pos;}
-   public View getView(int i,View old,ViewGroup parent){
-    File f=fs[i];LinearLayout entry=box(null,false,0,16);
-    String type=Review.name(f),name=title(f);
-    label(entry,name+(isOpen(f)?"   •   Open":""),17,type.equals("Recording")?M:B);
-    label(entry,(name.equals(type)?"":type+"   ·   ")+stamp(f),14,F);
-    String size=android.text.format.Formatter.formatFileSize(Home.this,f.length());
-    label(entry,(summaries[i]==null||summaries[i].isEmpty()?"":summaries[i]+"   ·   ")+size,13,S);
-    return entry;
-   }
-  };
-  AlertDialog d=dialog("History").setAdapter(list,(dlg,k)->fileMenu(fs[k])).show();
-  new Thread(()->{
-   String[] temp=new String[fs.length];
-   for(int i=0;i<fs.length;i++)temp[i]=Review.summary(fs[i]);
-   h.post(()->{if(d.isShowing()){System.arraycopy(temp,0,summaries,0,fs.length);list.notifyDataSetChanged();}});
-  }).start();
- }
  void rename(File f){
   EditText field=new EditText(this);field.setHint("Example: Overnight charge");field.setSingleLine();
   field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
