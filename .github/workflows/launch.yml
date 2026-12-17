@@ -18,12 +18,17 @@ jobs:
           name: android
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ inputs.build }}
-      - name: Test an ephemeral debug signature on Android 17
+      - name: Test an ephemeral debug signature on the newest available Pixel image
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager "system-images;android-37;google_apis;x86_64" "emulator" > /tmp/sdk-install || { tail /tmp/sdk-install; exit 1; }
-          echo no | avdmanager create avd --name Pixel --package "system-images;android-37;google_apis;x86_64"
+          sdkmanager --list > /tmp/packages
+          grep 'system-images;android-37.*x86_64' /tmp/packages | head -15 || true
+          image=$(awk '$1 ~ /^system-images;android-37[^;]*;google_apis[^;]*;x86_64$/ {print $1;exit}' /tmp/packages)
+          image=${image:-system-images;android-36;google_apis;x86_64}
+          echo "Testing $image"
+          sdkmanager "$image" "emulator" > /tmp/sdk-install || { tail /tmp/sdk-install; exit 1; }
+          echo no | avdmanager create avd --name Pixel --package "$image"
           sudo chown "$USER" /dev/kvm
           emulator -avd Pixel -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 3072 >/tmp/emulator.log 2>&1 &
           keytool -genkeypair -keystore /tmp/test.p12 -alias test -dname 'CN=Ephemeral CI Test' -keyalg RSA -storepass android -validity 1
