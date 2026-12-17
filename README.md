@@ -1,8 +1,11 @@
-# C2 Link 2.3
+# C2 Link 2.4
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
 ## Use
+
+See [Automatic recording](docs/automatic-recording.md) for setup, recording ownership, measurement rules and hardware checks.
+
 
 - **Monitor** connects to the meter, records CSV and tracks the current session. A deliberate pause closes the time gap. A connection interruption leaves the gap in the recording. Reset leaves a fresh session paused until Resume.
 - **Recordings** opens a full graph. Select traces, zoom the plot or drag the overview. The selected sample shows accumulated energy and its percentage of calculated energy. The meter's independent total can differ. Set a reference to measure change between samples. Smoothing affects display only.
@@ -16,7 +19,7 @@ On Android, open the settings drawer from the top left. Select Appearance to cyc
 
 Power is cyan, energy purple, voltage green and current orange. Unavailable live values use a dash. The Alientek C2 Pro measures one electrical path. Its two USB slots hold offline recordings, not simultaneous outputs. C2 Link keeps its own sampling rates, outage timing, pause semantics and independent meter and CSV energy totals. It does not estimate battery level or input losses from USB power.
 
-On Android choose 15, 30 or 60 seconds for live traces. Mac 2.3.1 defaults to power and offers 1, 5 and 15 minutes or All. The graph menu also offers 15 and 30 seconds. All uses a display-only overview that retains peaks and gaps from older readings. Removing a row from Mac Recordings leaves its CSV on disk. Use the recording viewer for longer intervals. Auto uses adaptive axes, Fit all includes extreme values, Zero-based includes zero, and Reset restores the time window. Open a recording in its own Mac window or a full-screen Android viewer. Expanding a recording in the list shows a sampled preview. Use the full viewer for raw data.
+On Android choose 15, 30 or 60 seconds for live traces. Mac defaults to power and offers 1, 5 and 15 minutes or All. The graph menu also offers 15 and 30 seconds. All uses a display-only overview that retains peaks and gaps from older readings. Removing a row from Mac Recordings leaves its CSV on disk. Use the recording viewer for longer intervals. Auto uses adaptive axes, Fit all includes extreme values, Zero-based includes zero, and Reset restores the time window. Open a recording in its own Mac window or a full-screen Android viewer. Expanding a recording in the list shows a sampled preview. Use the full viewer for raw data.
 
 ## Build and checks
 

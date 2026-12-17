@@ -54,5 +54,28 @@ int main(void){
  p.after=0;p.timeout=3600000;
  feed(100,10,0);for(int i=2;i<=36001;i++)feed(i*100,0,0);
  assert(rows==1);feed(3600200,10,0);assert(rows==36002);end();
+ // Pre-roll starts inside a session which has already delivered charge.
+ p=(Policy){.1,3000,120000,5000,5000,1};
+ int rates[]={1000,500,300,200,100};
+ for(int i=0;i<5;i++){
+  int dt=rates[i];
+  for(int t=100;t<=15100;t+=dt)feed(t,t<9100?.05:10,0);
+  assert(g.active&&first.ms>=4100&&first.ms<4100+dt);
+  assert(first.mah>0&&first.wh>0);
+  double seconds=(last.ms-first.ms)/1000.;
+  double high=(last.ms-9100+dt/2.)/1000.;
+  double ws=10*high+.05*(seconds-high);
+  assert(fabs(last.wh-first.wh-ws/3600)<1e-9);
+  assert(fabs(last.mah-first.mah-ws/18)<1e-9);
+  end();
+ }
+ // A disconnected low report restarts idle and releases the preceding held rows.
+ p=(Policy){.1,0,3000,0,0,1};
+ feed(1000,10,0);feed(2000,0,0);assert(rows==1);
+ feed(9000,0,1);assert(rows==3&&g.remaining==3);
+ feed(10000,0,0);assert(rows==3);end();
+ // Manual ownership cancels an unconfirmed burst.
+ p.confirm=3000;feed(1000,10,0);assert(g.candidate&&!rows);
+ assert(activityEnd(&g,p,collect)&&!rows&&!g.candidate);
  puts("Mac activity replay passed");
 }

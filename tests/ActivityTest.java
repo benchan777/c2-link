@@ -54,6 +54,27 @@ class ActivityTest {
   p.after=0;p.timeout=3600000;
   feed(100,10,false);for(int i=2;i<=36001;i++)feed(i*100,0,false);
   assert rows==1;feed(3600200,10,false);assert rows==36002;end();
+  p=new ActivityGate.Policy();
+  for(int dt:periods){
+   for(int t=100;t<=15100;t+=dt)feed(t,t<9100?.05:10,false);
+   assert g.active&&first.ms>=4100&&first.ms<4100+dt;
+   assert first.mah>0&&first.wh>0;
+   double seconds=(last.ms-first.ms)/1000.;
+   double high=(last.ms-9100+dt/2.)/1000.;
+   double ws=10*high+.05*(seconds-high);
+   assert Math.abs(last.wh-first.wh-ws/3600)<1e-9;
+   assert Math.abs(last.mah-first.mah-ws/18)<1e-9;
+   end();
+  }
+  p.confirm=p.before=p.after=0;p.timeout=3000;
+  feed(1000,10,false);feed(2000,0,false);assert rows==1;
+  feed(9000,0,true);assert rows==3&&g.remaining==3;
+  feed(10000,0,false);assert rows==3;end();
+  p.confirm=3000;feed(1000,10,false);assert g.candidate!=0&&rows==0;
+  g.end(p,ActivityTest::collect);assert rows==0&&g.candidate==0;
+  live.start();
+  for(int i=2;i<=180;i++)live.accept(new Sample(5,0),1000*i);
+  assert live.recording&&live.rec.count==179&&live.rec.wh==0;
   System.out.println("Android activity replay and cross-platform CSV comparison passed");
  }
 }
