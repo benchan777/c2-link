@@ -1,0 +1,54 @@
+name: C2 Link macOS toolchain probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+    steps:
+      - name: Verify SDK and compile SwiftUI with a native bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          xcodebuild -version
+          xcrun swiftc --version
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 26.1
+          target=arm64-apple-macos27.0
+          printf '%s\n' 'double C2Watts(double volts, double amps);' > Bridge.h
+          cat > Bridge.m <<'OBJC'
+          #import "Bridge.h"
+          double C2Watts(double volts, double amps) { return volts * amps; }
+          OBJC
+          cat > Probe.swift <<'SWIFT'
+          import SwiftUI
+          import CoreBluetooth
+          import IOKit
+          @main struct Probe: App {
+              var body: some Scene {
+                  WindowGroup {
+                      NavigationSplitView {
+                          Text("Monitor")
+                      } detail: {
+                          Text("\(C2Watts(9, 2)) W")
+                              .padding()
+                              .glassEffect()
+                      }
+                  }
+              }
+          }
+          SWIFT
+          xcrun clang -isysroot "$sdk" -target "$target" -fobjc-arc -c Bridge.m -o Bridge.o
+          xcrun swiftc -sdk "$sdk" -target "$target" -parse-as-library -import-objc-header Bridge.h \
+            Probe.swift Bridge.o -framework CoreBluetooth -framework IOKit -o C2Probe
+          codesign --force --sign - C2Probe
+          codesign --verify --strict C2Probe
+          xcrun lipo -verify_arch arm64 C2Probe
+          xcrun vtool -show-build C2Probe | tee versions.txt
+          grep -Eq 'minos 27\.0(\.0)?$' versions.txt
+          grep -Eq 'sdk 26\.1(\.0)?$' versions.txt
+          xcrun otool -L C2Probe
