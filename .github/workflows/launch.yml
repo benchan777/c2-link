@@ -92,11 +92,20 @@ jobs:
           capture("monitor")
           find("Settings")
           capture("drawer")
-          find("Wallpaper colors")
+          # Hit the switch itself, keeping the label independent of screen width.
+          find("Wallpaper colors",False)
+          root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
+          for node in root.iter('node'):
+              if node.get('checkable')=='true' and node.get('class')=='android.widget.Switch':
+                  x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                  shell('input','tap',str((x+r)//2),str((y+b)//2))
+                  break
           find("Close settings")
           shell("cmd","uimode","night","yes")
+          shell("wm","size","1080x2340")
           shell("wm","density","480")
           find("Scan",False)
+          find("30s")
           capture("compact")
           find("Recordings")
           find("Select")
@@ -126,6 +135,7 @@ jobs:
           shell("input","keyevent","4")
           find("Monitor")
           shell("wm","density","420")
+          shell("cmd","uimode","night","no")
           shell("settings","put","system","font_scale","1.4")
           find("Scan",False)
           capture("larger")
