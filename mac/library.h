@@ -53,6 +53,17 @@ static void *readSnapshot(void *arg){
   if(j->path){
    j->bytes=[[NSData alloc]initWithContentsOfFile:j->path]; FILE *fp=j->bytes?fmemopen((void *)[j->bytes bytes],[j->bytes length],"r"):NULL;
    if(fp){if(parseCSV(fp,NULL,&j->result)){
+    if([j->path.lastPathComponent isEqual:@"Merged.csv"]){
+     NSString *dir=j->path.stringByDeletingLastPathComponent;
+     NSData *meta=[NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"map.json"]];
+     id map=meta?[NSJSONSerialization JSONObjectWithData:meta options:0 error:NULL]:nil;
+     if([map isKindOfClass:[NSDictionary class]]&&[dir.lastPathComponent isEqual:map[@"id"]]&&
+        [map[@"rows"] isEqual:@(j->result.n)]&&[map[@"breaks"] isKindOfClass:[NSArray class]]){
+      for(id value in map[@"breaks"])if([value isKindOfClass:[NSNumber class]]){
+       NSInteger i=[value integerValue];if(i>0&&i<j->result.n)j->result.v[i].boundary=1;
+      }
+     }
+    }
     NSString *key=meterKey(j->path);if(key)j->meter=[[[NSUserDefaults standardUserDefaults]stringForKey:key]retain];
    }fclose(fp);}
   }else{

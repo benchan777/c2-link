@@ -36,7 +36,7 @@ typedef struct {double low,high,lo,hi;int present,active;} Band;
 static double value(Series s,int i,int k){
  const Sample *a=s.v+i;return k<3?a->val[k]:k==3?a->wh:k==4?a->ah*1000:a->ohms;
 }
-static int splitBefore(Series s,int i){return !s.regular&&i>0&&s.v[i].raw-s.v[i-1].raw>1500;}
+static int splitBefore(Series s,int i){return i>0&&(s.v[i].boundary||s.v[i].raw==s.v[i-1].raw||(!s.regular&&s.v[i].raw-s.v[i-1].raw>1500));}
 static double filtered(Series s,int i,int k){
  double sum=value(s,i,k);if(k==3||k==4||!isfinite(sum))return sum;
  int n=1;

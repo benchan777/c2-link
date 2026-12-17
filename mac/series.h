@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
-typedef struct {double val[3],wh,ah,t,raw,ohms;} Sample;
+typedef struct {double val[3],wh,ah,t,raw,ohms;int boundary;} Sample;
 typedef struct {Sample *v;int n,peak;double step;int regular;} Series;
 static int parseCSV(FILE *fp,const char *text,Series *out){
  char line[1024];int cap=0,n=0,header=0;

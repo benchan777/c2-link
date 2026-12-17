@@ -26,6 +26,9 @@ private struct Login:Codable {
     static let shared=Synology()
     private let prefs=UserDefaults.standard
     @Published var target:Destination? = (UserDefaults.standard.data(forKey:"c2nas.target")).flatMap{try? JSONDecoder().decode(Destination.self,from:$0)}
+    @Published var editingLibrary=false
+    @Published var transferring:UUID?
+    @Published var failedID:UUID?
     @Published var busy=false
     @Published var status="Ready"
     @Published var automatic=UserDefaults.standard.bool(forKey:"c2nas.auto") {didSet{prefs.set(automatic,forKey:"c2nas.auto")}}
@@ -62,7 +65,7 @@ private struct Login:Codable {
         next=Date.distantPast
     }
     func disconnect(){
-        guard let d=target,!busy else{return}
+        guard let d=target,!busy,!editingLibrary else{return}
         automatic=false
         current=false
         busy=true
@@ -75,11 +78,11 @@ private struct Login:Codable {
         }
     }
     func run(setup:Destination?=nil,password:String="",otp:String="",cleanup:Bool=false){
-        guard !busy,let d=setup?.cleaned() ?? target else{return}
-        busy=true;current=false;status="Connecting…"
+        guard !editingLibrary,!busy,let d=setup?.cleaned() ?? target else{return}
+        busy=true;failedID=nil;current=false;status="Connecting…"
         Task{
             var client:Station?
-            defer{busy=false;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
+            defer{busy=false;transferring=nil;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
             do{
                 try d.validate()
                 if setup != nil {try checkedSync(!password.isEmpty && (otp.isEmpty || otp.range(of:"^[0-9]{6}$",options:.regularExpression) != nil),"Enter password and optional six-digit code.")}
@@ -102,6 +105,7 @@ private struct Login:Codable {
                     var transfers=Set<UUID>()
                     try await RevisionFolder(station).exchange{remote in
                         try await state.run(remote,local,deferCompaction:cleanup){id in
+                            self.transferring=id
                             if let id{
                                 transfers.insert(id)
                                 self.status="Syncing recording "+String(transfers.count)+"…"
@@ -120,7 +124,7 @@ private struct Login:Codable {
                 }
             }catch let error as Station.LoginFailure {
                 automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
-            }catch{status=error.localizedDescription}
+            }catch{failedID=transferring;status=error.localizedDescription}
             await client?.close()
             if followUp && status=="Up to date"{status="Changes pending"}
             current=status=="Up to date" && !followUp
@@ -175,7 +179,7 @@ struct NasPanel:View {
                     Divider()
                     Button("Turn off sync",role:.destructive){sync.disconnect()}
                 }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:38).accessibilityLabel("More sync options")
-            }.disabled(sync.busy)
+            }.disabled(sync.busy || sync.editingLibrary)
             .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
             .sheet(isPresented:$credentials,onDismiss:{password="";otp=""}){
                 VStack(alignment:.leading,spacing:14){
@@ -221,7 +225,7 @@ struct NasPanel:View {
                             Button("Inspect"){let snapshot=d;Task{do{preview=try await Station(snapshot,preview:true).certificate()}catch{preview=error.localizedDescription}}}}
                     }
                     if !preview.isEmpty{Text("Verify independently before copying into SHA-256\n"+preview).textSelection(.enabled)}
-                    Button("Test and save account"){sync.run(setup:d,password:password,otp:otp);password="";otp=""}.disabled(sync.busy)
+                    Button("Test and save account"){sync.run(setup:d,password:password,otp:otp);password="";otp=""}.disabled(sync.busy || sync.editingLibrary)
                 }
             }
             if sync.busy || (!sync.current && sync.status != "Ready"){

@@ -14,41 +14,88 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var name:String {
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "Meter slot "+String(base.dropFirst(9).prefix(1))+" · USB"}
+        if base=="Merged"{return "Merged · C2 Pro"}
         if base.hasPrefix("Automatic "){return "Automatic · C2 Pro"}
         if base.hasPrefix("Session "),base.count==31{return "C2 Pro session"}
         if id.contains("/C2 Link/Synced/"){return "Synced recording"}
         return base
     }
+    var segments:[Int]=[]
+    var revision:String?
+    var source:MergeSource{
+        let prior=MergeMap.read(id)
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"
+        let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
+        let native=base.hasPrefix("Session ") ? formatter.date(from:String(base.dropFirst(8))):nil
+        let wall=prior?.spans.first?.start
+        let time=wall ?? Int64(((native ?? date.addingTimeInterval(-seconds)).timeIntervalSince1970*1000).rounded())
+        let span=prior.flatMap{m in m.spans.last.map{$0.end-time}}
+        return MergeSource(id:id,revision:revision ?? "",name:name,samples:samples,start:time,uncertain:wall==nil && native==nil,wallSpan:span,identity:Data(id.utf8).fingerprint)
+    }
     init(_ path:String){
         id=path
+        revision=MeterMerge.stamp(path)
         let url=URL(fileURLWithPath:path)
         date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        guard let data=try? Data(contentsOf:url,options:.mappedIfSafe) else{return}
-        var stride=1
-        var index=0
-        data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
-            let bytes=raw.bindMemory(to:UInt8.self)
+        guard let data=try? Data(contentsOf:url) else{return}
+        let breaks=Set(MergeMap.read(path)?.breaks ?? [])
+        // Retain first, extrema and last per elapsed-time bucket, including narrow spikes.
+        typealias Point=(i:Int,t:Double,w:Double,v:Double,a:Double,segment:Int)
+        var first:Point?,last:Point?,lo:Point?,hi:Point?
+        var column = -1,segment=0,previous = -1.0
+        func flush(){
+            guard let first,let last,let lo,let hi else{return}
+            var before = -1
+            for p in [first,lo.i<hi.i ? lo:hi,lo.i<hi.i ? hi:lo,last] where p.i != before{
+                ticks.append(p.t);watts.append(p.w);voltage.append(p.v);current.append(p.a)
+                segments.append(p.segment);before=p.i
+            }
+        }
+        data.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
+            let b=raw.bindMemory(to:UInt8.self)
+            var end=b.count
+            while end>0 && (b[end-1]==10 || b[end-1]==13){end-=1}
+            var offset=end
+            while offset>0 && b[offset-1] != 44 && b[offset-1] != 10{offset-=1}
+            let span=Double(String(decoding:b[offset..<end],as:UTF8.self)) ?? 0
             var start=0
-            for i in bytes.indices where bytes[i]==10 {
+            for i in 0...b.count where i==b.count || b[i]==10{
                 defer{start=i+1}
                 if Task.isCancelled{return}
                 if i-start>512 || i<=start{continue}
-                let c=String(decoding:bytes[start..<i],as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines).split(separator:",",omittingEmptySubsequences:false)
-                guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite else{continue}
-                peak=max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
+                let c=String(decoding:b[start..<i],as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines).split(separator:",",omittingEmptySubsequences:false)
+                guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite,t>=0,t<=1e14 else{continue}
+                if previous>=0 && (t-previous>1500 || t<=previous || breaks.contains(samples)){segment+=1}
+                previous=t
+                peak=samples==0 ? w:max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
                 charge=(Double(c[5]) ?? 0)*1000
-                if index%stride==0{
-                    ticks.append(seconds);watts.append(w)
-                    voltage.append(Double(c[0]) ?? 0);current.append(Double(c[1]) ?? 0)
-                }
-                if watts.count>=1024 {
-                    ticks=ticks.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
-                    current=current.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
-                    voltage=voltage.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil}
-                    watts=watts.enumerated().compactMap{$0.offset%2==0 ? $0.element:nil};stride*=2}
-                index+=1;samples=index
+                let point:Point=(samples,seconds,w,Double(c[0]) ?? 0,Double(c[1]) ?? 0,segment)
+                let bin=span>0 ? Int(min(255,256*t/span)):0
+                if bin != column{flush();first=point;lo=point;hi=point;column=bin}
+                if w<(lo?.w ?? w){lo=point}
+                if w>(hi?.w ?? w){hi=point}
+                last=point;samples+=1
             }
+            flush()
         }
+    }
+}
+private struct Sparkline:View{
+    let r:Recording
+    var body:some View{
+        Canvas{context,size in
+            let low=min(0,r.watts.min() ?? 0),high=max(0.01,r.peak)
+            var path=Path()
+            for i in r.ticks.indices{
+                let x=size.width*r.ticks[i]/max(0.001,r.seconds)
+                let y=1+(size.height-2)*(high-r.watts[i])/(high-low)
+                let point=CGPoint(x:x,y:y)
+                if i==0 || r.segments[i] != r.segments[i-1]{path.move(to:point)}else{path.addLine(to:point)}
+            }
+            context.stroke(path,with:.color(aqua),lineWidth:1.5)
+        }.accessibilityLabel("Power preview")
     }
 }
 struct Comparison:View {
@@ -135,7 +182,7 @@ struct Library:View {
     }
     func ordered()->[Recording]{
         rows.filter{r in (!favorites || dictionary(stars)[r.id]=="1") && (query.isEmpty || [r.name,dictionary(labels)[r.id] ?? "",dictionary(notes)[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
-        .sorted{a,b in switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
+        .sorted{a,b in if locked(a.id) != locked(b.id){return locked(a.id)};switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
     }
     @State private var expanded:String?
     @State private var selection=Set<String>()
@@ -149,39 +196,119 @@ struct Library:View {
             selection.formUnion(ids[min(a,b)...max(a,b)].filter{!locked($0)})
         }else{
             if selection.contains(id){selection.remove(id)}else{selection.insert(id)}
-            anchor=id
+            anchor=selection.contains(id) ? id:nil
         }
     }
+    @State private var draft=""
+    @FocusState private var focus:String?
+    @State private var mergeInputs:[MergeSource]=[]
+    @State private var merging=false
+    @State private var targets:[Recording]=[]
+    @State private var deleting=false
+    @State private var notice=""
+    @State private var scrollTo:String?
+    private var disabled:Bool{nas.busy || nas.editingLibrary || flag(9)}
+    private func protected(_ id:String)->Bool{locked(id) || reference?.id==id}
+    private func title(_ r:Recording)->String{dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name}
+    private func rename(_ r:Recording){
+        commit()
+        draft=title(r);editing=r.id;scrollTo=r.id
+        DispatchQueue.main.async{focus=r.id}
+    }
+    private func commit(){
+        defer{editing=nil}
+        guard let id=editing,let r=rows.first(where:{$0.id==id}) else{return}
+        let new=draft.trimmingCharacters(in:.whitespacesAndNewlines)
+        if new==title(r){return}
+        field($labels,id).wrappedValue=new==r.name ? "":new
+        nas.renamed(id)
+    }
+    private func merge(){
+        guard !disabled else{return}
+        commit()
+        let chosen=ordered().filter{selection.contains($0.id)}
+        guard chosen.count>=2,chosen.allSatisfy({!protected($0.id) && $0.samples>0}) else{
+            notice="Choose complete recordings and clear any comparison reference first.";return
+        }
+        mergeInputs=chosen.map{r in
+            let s=r.source
+            return MergeSource(id:s.id,revision:s.revision,name:title(r),samples:s.samples,start:s.start,uncertain:s.uncertain,wallSpan:s.wallSpan,identity:CsvStore.id(s.id) ?? s.identity)
+        }.sorted{$0.start<$1.start}
+        merging=true
+    }
+    private func requestDelete(_ ids:Set<String>){
+        guard !disabled else{return}
+        commit()
+        targets=rows.filter{ids.contains($0.id)}
+        guard !targets.isEmpty,targets.allSatisfy({!protected($0.id)}) else{notice="Clear the comparison reference or deselect protected recordings.";return}
+        deleting=true
+    }
+    private var warning:String{
+        let marked=targets.filter{dictionary(stars)[$0.id]=="1" || !(dictionary(notes)[$0.id] ?? "").isEmpty}.count
+        let scope=nas.target==nil ? "Remove from this Mac’s history.":"Remove from this Mac and synced libraries on the next sync."
+        return scope+" \(marked) with favorites or notes. Original CSV files remain on disk. Meter memory will not change."+(nas.target==nil ? "":" Verify that any merged copy has synced first.")
+    }
+    private func remove(){
+        guard !disabled else{notice="Wait for sync or USB to finish.";return}
+        var recent=CsvStore().recent
+        var removed=Set<String>()
+        for r in targets{
+            guard recent.contains(r.id),!protected(r.id),r.revision==MeterMerge.stamp(r.id) else{selection.insert(r.id);continue}
+            if nas.target != nil{nas.remove(r.id)}
+            removed.insert(r.id)
+        }
+        recent.removeAll{removed.contains($0)}
+        CsvStore().recent=recent
+        selection.subtract(removed);rows.removeAll{removed.contains($0.id)}
+        anchor=nil
+        notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."+(removed.count<targets.count ? " Changed or protected recordings were skipped.":"")
+    }
+    @ViewBuilder private var common:some View{
+        if nas.target != nil{
+            Button{nas.run()}label:{
+                HStack(spacing:5){
+                    if nas.busy{ProgressView().controlSize(.mini)}else{Image(systemName:"arrow.triangle.2.circlepath")}
+                    Text(nas.busy ? "Syncing…":"Sync now")
+                }
+            }.buttonStyle(.borderedProminent).disabled(nas.busy || nas.editingLibrary).help(nas.status)
+        }
+        Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
+        let eligible=Set(ordered().map(\.id).filter{!locked($0)})
+        if !eligible.isSubset(of:selection){Button("Select All"){selection=eligible;anchor=nil}}
+    }
     private var actions:some View{
-        HStack{
+        HStack(spacing:10){
             if selection.isEmpty{
                 Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold()
                 Spacer()
-                if nas.target != nil {Button(nas.busy ? "Syncing…" : "Sync now"){nas.run()}.disabled(nas.busy).help(nas.status)}
-                TextField("Search",text:$query).frame(width:132)
+                TextField("Search",text:$query).frame(width:122)
                 Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
                 Picker("Sort",selection:$sort){
                     Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
                 }.labelsHidden().frame(width:105)
                 Button("USB slots"){c2action(1)}
-                Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
+                common
             }else{
-                Button("Clear selection",systemImage:"xmark"){selection=[];anchor=nil}.labelStyle(.iconOnly)
-                Text("\(selection.count) selected").bold()
+                Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
+                Text("\(selection.count) of \(ordered().count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
-                Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}.disabled(selection.count<2)
-                Button("Favorite"){
-                    for id in selection{field($stars,id).wrappedValue="1"}
-                    selection=[]
+                common
+                if selection.count==1,let r=rows.first(where:{selection.contains($0.id)}){
+                    Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
+                }else{
+                    Button("Merge",systemImage:"arrow.triangle.merge"){merge()}.keyboardShortcut("m",modifiers:[.command,.shift]).disabled(disabled)
+                    Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}
                 }
+                Button("Delete Selected",systemImage:"trash",role:.destructive){requestDelete(selection)}.keyboardShortcut(.delete,modifiers:.command).disabled(disabled)
+                Menu{
+                    Button("Favorite"){for id in selection{field($stars,id).wrappedValue="1"};selection=[]}
+                }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:35)
             }
-            Button("Select all"){selection=Set(ordered().map(\.id).filter{!locked($0)})}.buttonStyle(.plain).foregroundStyle(aqua)
-        }.card(verticalPadding:10)
+        }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
     }
-    @State private var removal:Recording?
     func duration(_ t:Double)->String{
         let s=Int(max(0,t))
-        return (s>=3600 ? "\(s/3600)h":"")+(s>=60 ? "\(s/60%60)m":"")+"\(s%60)s"
+        return s>=3600 ? String(format:"%dh%02dm%02ds",s/3600,s/60%60,s%60):s>=60 ? String(format:"%dm%02ds",s/60,s%60):"\(s)s"
     }
     func copyCSV(_ r:Recording){
         let panel=NSSavePanel()
@@ -192,17 +319,29 @@ struct Library:View {
         do{try Data(contentsOf:source).write(to:url,options:.atomic)}
         catch{NSApp.presentError(error)}
     }
+    private func badge(_ r:Recording)->some View{
+        let id=CsvStore.id(r.id).flatMap{UUID(uuidString:$0)}
+        let sent=nas.synced(r.id)
+        let sending=id != nil && nas.transferring==id
+        let failure=id != nil && nas.failedID==id
+        let symbol=locked(r.id) ? "clock":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"icloud.and.arrow.up"
+        let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Synced":"Pending sync"
+        return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
+    }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:6){
                 HStack(spacing:7){
-                    if nas.target != nil && !locked(r.id) {
-                        let sent=nas.synced(r.id)
-                        Image(systemName:sent ? "checkmark.icloud":"icloud.and.arrow.up").foregroundStyle(TileInk.secondary)
-                            .accessibilityLabel(sent ? "Synced":"Pending sync").help(sent ? "Synced":"Pending sync")
+                    if nas.target != nil{badge(r)}
+                    if editing==r.id{
+                        TextField("Recording name",text:$draft).textFieldStyle(.roundedBorder).frame(minWidth:140,maxWidth:305).focused($focus,equals:r.id).onSubmit{commit()}.onExitCommand{editing=nil}
+                        Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
+                        Button("Cancel",systemImage:"xmark"){editing=nil}.labelStyle(.iconOnly)
+                    }else{
+                        Text(title(r)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
+                        Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
                     }
-                    Text(dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name).font(.headline).lineLimit(1)
-                    Button("Rename",systemImage:"pencil"){editing=editing==r.id ? nil:r.id}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
+                    if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
                     if locked(r.id){
                         Spacer()
                         Text(r.id==info(16)||r.id==info(18) && flag(15) ? "● Recording":"● Session").foregroundStyle(Ink.efficiency).font(.caption)
@@ -215,23 +354,31 @@ struct Library:View {
                         Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
                     }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
                     Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
+                    Text(num(r.charge,3)+" mAh").foregroundStyle(Ink.current)
                     Spacer()
                     Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
                 }
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
-            Comparison(rows:[r]).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).chartForegroundStyleScale(range:[aqua]).frame(width:preview,height:36)
+            Sparkline(r:r).frame(width:preview,height:34)
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
                 Text(num(r.energy,6)+" Wh").bold().foregroundStyle(aqua).readingColumn(104)
             }
         }.contentShape(Rectangle())
-        .onTapGesture(count:2){c2open(r.id)}
+        .onTapGesture(count:2){if editing==nil{expanded=expanded==r.id ? nil:r.id}}
         .onTapGesture{
+            guard editing==nil else{return}
             if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
             else{expanded=expanded==r.id ? nil:r.id}
         }
     }
     @ViewBuilder func secondaryActions(_ r:Recording)->some View{
+        Button("Rename"){rename(r)}
+        if !locked(r.id){
+            Button("Merge Selected…"){merge()}.disabled(disabled || !selection.contains(r.id) || selection.count<2)
+            Button(selection.contains(r.id) ? "Delete Selected…":"Delete Recording…",role:.destructive){requestDelete(selection.contains(r.id) ? selection:[r.id])}.disabled(disabled)
+        }
+        Divider()
         let star=field($stars,r.id)
         Button(star.wrappedValue=="1" ? "Remove favorite":"Favorite"){star.wrappedValue=star.wrappedValue=="1" ? "":"1"}
         Button("Compare"){reference=r}
@@ -250,18 +397,17 @@ struct Library:View {
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
-                Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).help("Open graph")
+                Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
                 Button("CSV"){copyCSV(r)}.help("Save CSV copy")
-                Button("Remove",systemImage:"trash"){removal=r}.labelStyle(.iconOnly).disabled(locked(r.id) || nas.busy).help("Remove from Recordings")
+                Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")
                 Menu{secondaryActions(r)}label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:34)
             }.buttonStyle(.bordered)
-            if editing==r.id{TextField(r.name,text:Binding(get:{dictionary(labels)[r.id] ?? ""},set:{field($labels,r.id).wrappedValue=$0;nas.renamed(r.id)})).onSubmit{editing=nil}}
             if open{
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
         }.card(tint:open ? aqua:.clear,verticalPadding:12)
-        .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:open ? 0.55:0),lineWidth:selected ? 2:1.5))
+        .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:editing==r.id ? 0.8:open ? 0.55:0),lineWidth:selected ? 2:1.5))
         .contextMenu{secondaryActions(r)}
         .padding(.bottom,open ? 12:0)
     }
@@ -269,23 +415,34 @@ struct Library:View {
         VStack(spacing:8){
             actions
             if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
-            ScrollView{
-                LazyVStack(spacing:8){ForEach(ordered()){r in row(r)}}
-            }.overlay{if rows.isEmpty{ContentUnavailableView("Open or export a CSV",systemImage:"chart.xyaxis.line",description:Text("Your recent recordings appear here."))}}
-        }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
-        .alert("Remove from Recordings?",isPresented:Binding(get:{removal != nil},set:{if !$0{removal=nil}}),presenting:removal){r in
-            Button("Cancel",role:.cancel){}
-            Button("Remove",role:.destructive){
-                guard !locked(r.id),!nas.busy else{return}
-                nas.remove(r.id)
-                let key="C2RecentCSV"
-                let paths=UserDefaults.standard.stringArray(forKey:key) ?? []
-                UserDefaults.standard.set(paths.filter{$0 != r.id},forKey:key)
-                rows.removeAll{$0.id==r.id}
-                selection.remove(r.id)
-                if reference?.id==r.id{reference=nil}
+            if !notice.isEmpty{
+                HStack{Text(notice);Spacer();Button("Dismiss",systemImage:"xmark"){notice=""}.labelStyle(.iconOnly)}
             }
-        }message:{r in Text(r.name+(nas.target == nil ? " will leave the list." : " will be removed from synced libraries on the next sync.")+" The original CSV stays on disk.")}
+            ScrollViewReader{proxy in
+                ScrollView{
+                    LazyVStack(spacing:12){ForEach(ordered()){r in row(r).id(r.id)}}.padding(.vertical,8)
+                }.onChange(of:scrollTo){_,path in if let path{proxy.scrollTo(path);scrollTo=nil}}
+                .overlay{if rows.isEmpty{ContentUnavailableView("No saved sessions",systemImage:"chart.xyaxis.line",description:Text("Open a CSV or import a USB recording."))}}
+            }
+        }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+        .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
+        .onDisappear{commit()}
+        .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
+        .sheet(isPresented:$merging){
+            MergeSheet(sources:mergeInputs){path in
+                selection=[];anchor=nil;query="";favorites=false
+                notice="Merged \(mergeInputs.count) recordings. Originals kept."
+                Task{
+                    let r=await Task.detached{Recording(path)}.value
+                    if !rows.contains(where:{$0.id==path}){rows.append(r)}
+                    scrollTo=path
+                }
+            }
+        }
+        .confirmationDialog("Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
+            Button("Delete",role:.destructive){remove()}
+            Button("Cancel",role:.cancel){}
+        }message:{Text(warning)}
         .task{
             c2action(118)
             var lastLocked=Set<String>()
@@ -294,13 +451,17 @@ struct Library:View {
               let visible=Set(paths)
               rows.removeAll{!visible.contains($0.id)}
               let active=Set(paths.filter{locked($0)})
-              selection.subtract(active)
+              selection.formIntersection(visible.subtracting(active))
+              if let editing,!visible.contains(editing){self.editing=nil}
+              if let reference,!visible.contains(reference.id){self.reference=nil}
               let existing=Set(rows.map(\.id))
-              for path in paths where active.contains(path) || lastLocked.contains(path) || !existing.contains(path){
+              let revisions=await Task.detached(priority:.utility){paths.map{MeterMerge.stamp($0)}}.value
+              let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
+              for (i,path) in paths.enumerated() where active.contains(path) || lastLocked.contains(path) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
                 let result=await Task.detached(priority:.utility){Recording(path)}.value
                 guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
-                if existing.contains(path),let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
+                if let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
               }
               lastLocked=active
               try? await Task.sleep(for:.seconds(4))
