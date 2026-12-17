@@ -15,7 +15,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.viewinterop.AndroidView
+
 import kotlinx.coroutines.*
 import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +40,8 @@ fun mount(h:Home){
     MaterialTheme(colorScheme=colors){
       var more by remember { mutableStateOf(false) }
       BackHandler { if(page!=0)page=0 else h.quit() }
+      RoutesContent(h)
+      if(h.routes.graphPath.isNotEmpty()) return@MaterialTheme
       BoxWithConstraints(Modifier.fillMaxSize()){
         val rail=maxWidth>=600.dp
         val names=listOf("Monitor","Recordings","Device")
@@ -63,7 +65,7 @@ fun mount(h:Home){
                   DropdownMenuItem({Text("Theme · "+listOf("System","Light","Dark")[theme])},{action{theme=(theme+1)%3;h.prefs.edit().putInt("theme",theme).apply()}})
                   DropdownMenuItem({Text("Export session")},{action{h.s?.session?.file?.let{h.fileMenu(it)}?:h.say("No samples yet")}})
                   DropdownMenuItem({Text("Reset session")},{action{
-                    h.dialog("Reset session?").setMessage("This closes the current recording. The next session stays paused until you resume.").setPositiveButton("Reset"){_,_->if(h.s?.testing==false){h.s.reset();h.refresh()}}.show()
+                    h.routes.show("Reset session")
                   }})
                   DropdownMenuItem({Text("Quit")},{action{h.quit()}})
                 }
@@ -74,8 +76,8 @@ fun mount(h:Home){
                 else->Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                   Text("Alientek C2 Pro",style=MaterialTheme.typography.titleLarge)
                   Text("Connect the PC port with a USB data cable to read both offline slots. Importing keeps the original on your meter.")
-                  Button({h.usbPanel=UsbRecords(h);h.usbPanel.show()}){Text("USB recordings & diagnostics")}
-                  OutlinedButton({h.s?.let{DeviceRecords(h,it).show()}}){Text("Bluetooth experiment")}
+                  Button({h.routes.show("USB recordings")}){Text("USB recordings & diagnostics")}
+                  OutlinedButton({h.s?.let{h.routes.show("Bluetooth experiment")}}){Text("Bluetooth experiment")}
                   Text("For live measurements, scan from Monitor.")
                 }
               }
@@ -114,14 +116,7 @@ fun mount(h:Home){
    Text(ui.session,style=MaterialTheme.typography.bodyMedium)
    if(ui.recording)Text(ui.recTitle+"\n"+ui.rec,color=MaterialTheme.colorScheme.primary)
    Card(colors=CardDefaults.cardColors(containerColor=Color(Home.P),contentColor=Color.White)){
-     Column(Modifier.padding(12.dp)){
-       Row(verticalAlignment=Alignment.CenterVertically){
-         Text(ui.meter,Modifier.weight(1f))
-         if(ui.inspecting)TextButton({h.chart.follow();h.refresh()}){Text("Go live",color=Color(Home.M))}
-       }
-       AndroidView({(h.chart.parent as? android.view.ViewGroup)?.removeView(h.chart);h.chart},Modifier.fillMaxWidth().height(190.dp))
-       Text(ui.readout,style=MaterialTheme.typography.labelSmall)
-     }
+     LiveGraph(h)
    }
    OutlinedButton({details=!details}){Text(if(details)"Hide details" else "Statistics & USB Power Delivery")}
    if(details){
@@ -182,7 +177,7 @@ private fun entry(h:Home,f:File):Entry {
  LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
    items(rows,key={it.file.name}){e->
      val f=e.file
-     Card(onClick={HistoryView(h,f).show()},modifier=Modifier.fillMaxWidth()){
+     Card(onClick={h.routes.graph(f)},modifier=Modifier.fillMaxWidth()){
        Column(Modifier.padding(horizontal=14.dp,vertical=8.dp)){
          Row(verticalAlignment=Alignment.CenterVertically){
            Text(e.name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
@@ -217,30 +212,3 @@ private fun entry(h:Home,f:File):Entry {
  }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-fun chartOptions(target:Any){
-    val viewer=target as HistoryView
-    val host=viewer.host
-    val child=androidx.compose.ui.platform.ComposeView(viewer.h)
-    host.addView(child,0,0)
-    child.setContent {
-        MaterialTheme(colorScheme=dynamicDarkColorScheme(viewer.h)){
-            var selection by remember{mutableIntStateOf(viewer.mode)}
-            fun close(){host.post{host.removeView(child)}}
-            ModalBottomSheet(onDismissRequest={close()}){
-                Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    Text("Chart settings",style=MaterialTheme.typography.headlineSmall)
-                    Text("Vertical scale")
-                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        Focus.modes.forEachIndexed{i,title->
-                            FilterChip(selection==i,{selection=i;viewer.mode=i;viewer.generation++;viewer.update()},{Text(title)})
-                        }
-                    }
-                    Text("Auto keeps typical readings in view. Fit all includes outliers. Limits apply to Auto.")
-                    OutlinedButton({close();viewer.edit()}){Text("Set individual limits")}
-                    Button({close()}){Text("Done")}
-                }
-            }
-        }
-    }
-}

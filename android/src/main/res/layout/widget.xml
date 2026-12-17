@@ -1,5 +1,0 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget" android:orientation="vertical" android:gravity="center_vertical" android:padding="14dp" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/panel">
-<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/head" android:textSize="12sp" android:textColor="#72E5C9" android:text="C2 LINK   /   C2 PRO" android:maxLines="1"/>
-<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/power" android:textSize="24sp" android:textStyle="bold" android:textColor="#FFBE76" android:text="— W" android:maxLines="1"/>
-<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:id="@+id/detail" android:textSize="13sp" android:textColor="#DAE8FF" android:text="Tap to open" android:maxLines="2"/>
-</LinearLayout>

@@ -14,7 +14,7 @@ final class UsbProtocol {
   long time();
   void status(String message,int done,int total)throws IOException;
  }
- final StringBuilder report=new StringBuilder("C2 Link 2.0 · USB offline recordings\n");
+ final StringBuilder report=new StringBuilder("C2 Link 2.1 · USB offline recordings\n");
  final Offline.Slot[] slots=new Offline.Slot[2];
  final byte[][] metadata=new byte[2][];
  final byte[] frame=new byte[256];

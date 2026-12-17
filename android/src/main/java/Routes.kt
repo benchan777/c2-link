@@ -1,0 +1,176 @@
+package app.c2link.monitor
+
+import android.content.*
+import android.os.PowerManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import java.io.File
+
+class Routes {
+    var title by mutableStateOf("")
+    var message by mutableStateOf("")
+    var graphPath by mutableStateOf("")
+    var transferring=false
+    var current:File?=null
+    val devices=mutableStateMapOf<String,String>()
+    var scan by mutableStateOf("")
+    fun notice(s:String){message=s}
+    fun show(s:String){title=s}
+    fun graph(f:File){title="";graphPath=f.name}
+    fun file(f:File){current=f;show("Recording")}
+    fun scanStatus(s:String){scan=s}
+    fun beginScan(){devices.clear();scan="Scanning for C2 Pro…";show("Bluetooth")}
+    fun found(id:String,label:String){devices[id]=label}
+    fun endScan(){scan=if(devices.isEmpty())"No meter found. Close other Bluetooth clients and retry." else "Select your C2 Pro"}
+}
+
+@Composable fun RoutesContent(h:Home){
+    val r=h.routes
+    if(r.graphPath.isNotEmpty()){
+        BackHandler {r.graphPath=""}
+        Viewer(h,File(Exports.folder(h),r.graphPath)){r.graphPath=""}
+    }
+    if(r.message.isNotEmpty())AlertDialog(onDismissRequest={r.message=""},text={Text(r.message)},confirmButton={TextButton({r.message=""}){Text("OK")}})
+    val title=r.title
+    if(title.isEmpty())return
+    fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
+    if(title=="Settings"){SettingsSheet(h,::close);return}
+    if(title=="USB recordings"||title=="Bluetooth experiment"){
+        Transfer(h,title=="USB recordings",::close);return
+    }
+    val file=r.current
+    var label by remember(title){mutableStateOf(h.prefs.getString("label:"+file?.name,"").orEmpty())}
+    AlertDialog(onDismissRequest=::close,title={Text(title)},text={
+        Column(Modifier.verticalScroll(rememberScrollState())){
+            when(title){
+                "Quit"->Text("Quitting ends monitoring and closes the CSV. Choose Background to keep monitoring.")
+                "Disconnect"->Text("Disconnect and finish recording?")
+                "Reset session"->Text("Close the current CSV and start a paused session? Saved recordings stay available.")
+                "Bluetooth"->{
+                    Text(r.scan)
+                    r.devices.forEach{(id,name)->TextButton({close();h.start(id)}){Text(name+"\n"+id)}}
+                }
+                "Sample rate"->Engine.rates.forEachIndexed{i,v->
+                    TextButton({h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh();close()}){Text(v+" SPS"+if(h.s?.rate==i)" ✓" else "")}
+                }
+                "Recording"->file?.let{f->
+                    Text(h.title(f))
+                    TextButton({r.graph(f)}){Text("Open graph")}
+                    TextButton({close();h.saveCSV(f)}){Text("Save CSV copy")}
+                    TextButton({close();h.shareCSV(f)}){Text("Share CSV")}
+                    TextButton({r.show("Edit label")}){Text("Edit label")}
+                    if(!h.isOpen(f))TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
+                }
+                "Edit label"->OutlinedTextField(label,{label=it.take(64)},singleLine=true,placeholder={Text("Default name")})
+                "Delete"->Text("Delete "+file?.name+" from this device?")
+            }
+        }
+    },dismissButton={TextButton(::close){Text("Cancel")}},confirmButton={
+        Row{
+            if(title=="Quit")TextButton({close();h.moveTaskToBack(true)}){Text("Background")}
+            if(title !in listOf("Bluetooth","Sample rate","Recording"))Button({
+                close()
+                when(title){
+                    "Quit"->{h.s?.stop("Disconnected");h.finishAndRemoveTask()}
+                    "Disconnect"->h.s?.stop("Disconnected")
+                    "Reset session"->if(h.s?.testing==false){h.s.reset();h.refresh()}else h.say("Wait for the meter test to finish.")
+                    "Edit label"->h.prefs.edit().putString("label:"+file?.name,label.trim().takeIf{it.isNotEmpty()}).apply()
+                    "Delete"->file?.let {f->
+                        if(!h.isOpen(f)&&f.delete()){
+                            val edit=h.prefs.edit()
+                            for(k in listOf("label:","note:","star:","meter:"))edit.remove(k+f.name)
+                            edit.apply()
+                        }else h.say("This file is open or unavailable.")
+                    }
+                }
+            }){Text(if(title=="Edit label")"Save" else title)}
+        }
+    })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun SettingsSheet(h:Home,close:()->Unit){
+    val keys=listOf("lo","hi","w","a")
+    val labels=listOf("Low battery (%)","High battery (%)","High power (W)","Low current (A)")
+    val values=remember{keys.map{h.prefs.getFloat(it,0f).takeIf{v->v>0}?.toString().orEmpty()}.toMutableStateList()}
+    var auto by rememberSaveable{mutableStateOf(h.prefs.getBoolean("auto",false))}
+    var awake by rememberSaveable{mutableStateOf(h.prefs.getBoolean("awake",true))}
+    val pm=h.getSystemService(PowerManager::class.java)
+    val uri=Uri.parse("package:"+h.packageName)
+    ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
+        Column(Modifier.padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("Monitoring settings",style=MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-connect",Modifier.weight(1f));Switch(auto,{auto=it})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Keep screen on",Modifier.weight(1f));Switch(awake,{awake=it})}
+            if(!pm.isIgnoringBatteryOptimizations(h.packageName)){
+                Text("For long screen-off sessions, optionally allow unrestricted background use. This may increase battery use.")
+                OutlinedButton({runCatching{h.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,uri))}.onFailure{h.say("Open App permissions & battery instead.")}}){Text("Request battery exemption")}
+            }else Text("Battery exemption active")
+            TextButton({h.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,uri))}){Text("App permissions & battery")}
+            Text("Threshold alerts · leave blank to disable")
+            val limits=values.map{if(it.isBlank())0f else it.trim().replace(',','.').toFloatOrNull()?:Float.NaN}
+            fun invalid(i:Int)=!limits[i].isFinite() || limits[i]<0 || (i<2&&limits[i]>100)
+            keys.indices.forEach{i->OutlinedTextField(values[i],{values[i]=it},label={Text(labels[i])},singleLine=true,isError=invalid(i))}
+            Button({
+                val edit=h.prefs.edit().putBoolean("auto",auto).putBoolean("awake",awake)
+                keys.forEachIndexed{i,k->edit.putFloat(k,limits[i])}
+                edit.apply();h.s?.latched?.fill(false);close()
+            },enabled=keys.indices.none(::invalid)){Text("Save settings")}
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Transfer(h:Home,usb:Boolean,close:()->Unit){
+    val reader=remember{if(usb)UsbRecords(h) else null}
+    DisposableEffect(reader){reader?.show();onDispose{reader?.close()}}
+    var tick by remember{mutableIntStateOf(0)}
+    LaunchedEffect(Unit){while(true){delay(200);tick++}}
+    val m=remember(tick){h.s}
+    val test=m?.offline
+    val busy=reader?.busy ?: (m?.testing==true || m?.saving==true)
+    val ready=if(usb)!busy else m?.blocked()==""
+    var confirm by remember{mutableStateOf(false)}
+    val report=reader?.report ?: if(test?.details?.isNotEmpty()==true)test.report() else h.prefs.getString("testReport","").orEmpty()
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Check both slots?")},text={Text("Back up both slots over USB first. Both experimental requests briefly pause polling. The short test omits the USB payload.")},confirmButton={TextButton({confirm=false;m?.probe(-1,true)}){Text("Short test")}},dismissButton={TextButton({confirm=false;m?.probe(-1,false)}){Text("v1.4 format")}})
+    ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden || reader?.busy!=true})){
+        Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text(h.routes.title,style=MaterialTheme.typography.headlineSmall)
+            Text(if(usb)"Keep the PC port connected during import. Both slots stay on the meter." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
+            Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
+            Text(reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" "))
+            if(busy){
+                val progress=reader?.progress ?: test?.raw?.takeIf{it.isNotEmpty()}?.let{test.received.toFloat()/it.size} ?: -1f
+                if(progress<0)LinearProgressIndicator() else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)})
+                if(reader?.saving!=true && m?.saving!=true)TextButton({if(usb)reader?.cancel() else m?.cancelProbe()}){Text("Cancel transfer")}
+            }
+            for(i in 0..1){
+                val slot=if(usb)reader?.list?.slots?.get(i) else test?.slots?.get(i)
+                Card(Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(16.dp)){
+                        Text("Slot ${i+1}",style=MaterialTheme.typography.titleMedium)
+                        Text(slot?.description() ?: if(usb&&reader?.list!=null)"Empty" else "No confirmed details")
+                        if(slot!=null)FilledTonalButton({if(usb)reader?.request(i) else m?.probe(i)},enabled=ready){Text(if(usb)"Import and open" else "Import to Recordings")}
+                    }
+                }
+            }
+            TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
+            Text(if(usb)"Reports include USB IDs and transfer timings. Sample values are omitted." else "Reports include phone details and raw Bluetooth data. Review before sharing.")
+            Row{
+                TextButton({h.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("C2 Link",report))},enabled=!busy&&report.isNotEmpty()){Text("Copy report")}
+                TextButton({h.saveReport(report)},enabled=!busy&&report.isNotEmpty()){Text("Save report")}
+                TextButton(close,enabled=!busy){Text("Close")}
+            }
+        }
+    }
+}

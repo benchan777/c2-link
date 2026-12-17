@@ -39,7 +39,7 @@ class MonitorModel:ViewModel(){
             record=if(e.recording)"Stop CSV" else "Record CSV",pause=if(e.paused)"Resume" else "Pause",
             session=h.totals(e.all),rec=h.totals(e.rec),recTitle=when{!e.recording->"Last recording";e.paused->"Recording paused";else->"● Recording"},
             details=if(!fresh||a==null)"Waiting for live data" else Engine.fmt("Protocol   %s      PD power   %s\nSource   %s      Position   %s\nPD voltage   %s      PD current   %s\nD+  %.3f V     D−  %.3f V\nCC1  %.3f V     CC2  %.3f V",*a.pd.take(6).toTypedArray(),a.line[0],a.line[1],a.line[2],a.line[3]),
-            meter=h.meter,readout=h.readout,inspecting=h.chart.review!=null,recording=e.recording,
+            recording=e.recording,
             connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && (!e.paused||e.recording)
         )
     }
