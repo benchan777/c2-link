@@ -215,3 +215,31 @@ private fun entry(h:Home,f:File):Entry {
    AlertDialog(onDismissRequest={note=null},title={Text("Recording notes")},text={OutlinedTextField(text,{text=it})},confirmButton={TextButton({h.prefs.edit().putString("note:"+e.file.name,text).apply();version++;note=null}){Text("Save")}})
  }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+fun chartOptions(target:Any){
+    val viewer=target as HistoryView
+    val host=viewer.host
+    val child=androidx.compose.ui.platform.ComposeView(viewer.h)
+    host.addView(child,0,0)
+    child.setContent {
+        MaterialTheme(colorScheme=dynamicDarkColorScheme(viewer.h)){
+            var selection by remember{mutableIntStateOf(viewer.mode)}
+            fun close(){host.post{host.removeView(child)}}
+            ModalBottomSheet(onDismissRequest={close()}){
+                Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    Text("Chart settings",style=MaterialTheme.typography.headlineSmall)
+                    Text("Vertical scale")
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Focus.modes.forEachIndexed{i,title->
+                            FilterChip(selection==i,{selection=i;viewer.mode=i;viewer.generation++;viewer.update()},{Text(title)})
+                        }
+                    }
+                    Text("Auto keeps typical readings in view. Fit all includes outliers. Limits apply to Auto.")
+                    OutlinedButton({close();viewer.edit()}){Text("Set individual limits")}
+                    Button({close()}){Text("Done")}
+                }
+            }
+        }
+    }
+}

@@ -20,7 +20,7 @@ final class Offline {
   }
   String name(){return "Meter slot "+(id+1);}
   String description(){
-   return fmt("%,d samples   ·   %d ms   ·   %s\n%.3f mAh   ·   %.6f Wh",n,ms,duration(seconds*1000),mah,mwh/1000.);
+   return fmt("%,d samples   ·   %d ms   ·   %s\n%.3f mAh   ·   %.6f Wh",n,ms,duration((n-1L)*ms),mah,mwh/1000.);
   }
  }
  static byte[] request(Slot slot){

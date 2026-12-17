@@ -14,9 +14,9 @@ final class HistoryView{
  final Home h;final File file;final Dialog dialog;
  Thread loader;Series data;LinearLayout body;TextView message,readout,range,energy,percent;SeekBar bar;Plot plot;
  boolean moving;
- HistoryView(Home home,File f){h=home;file=f;dialog=new Dialog(h,android.R.style.Theme_Material_NoActionBar);}
+ HistoryView(Home home,File f){h=home;file=f;dialog=new androidx.activity.ComponentDialog(h,android.R.style.Theme_Material_NoActionBar);}
  int dp(float n){return h.dp(n);}
- LinearLayout fixed,host;
+ LinearLayout fixed,host,head;
  ProgressBar progress;
  TextView delta;
  int reference=-1;
@@ -29,8 +29,8 @@ final class HistoryView{
   fixed=h.box(host,false,P,8);
   host.setOnApplyWindowInsetsListener((v,i)->{Insets b=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);return i;});
   body=h.box(null,false,D,14);scroll.addView(body);
-  LinearLayout head=h.box(body,true,0,0);h.label(head,h.title(file),21,F);
-  h.fixed(h.button(head,"History",false,()->{dialog.dismiss();h.history();}),78);
+  head=h.box(body,true,0,0);h.label(head,h.title(file),21,F);
+  h.fixed(h.button(head,"Back",false,()->{dialog.dismiss();h.history();}),78);
   h.label(body,h.stamp(file)+(h.isOpen(file)?"   ·   Snapshot":""),13,S);
   message=h.label(body,"Reading saved samples…",14,M);
   dialog.setContentView(host);
@@ -54,7 +54,7 @@ final class HistoryView{
   range=h.label(panel,"",12,S);
   plot=new Plot();int height=h.getResources().getConfiguration().screenHeightDp;
   panel.addView(plot,-1,dp(Math.max(225,Math.min(470,height-545))));
-  timeline=new Plot(true);panel.addView(timeline,-1,dp(68));
+  timeline=new Plot(true);panel.addView(timeline,-1,dp(56));
   feedback=h.label(panel,"",12,O);feedback.setVisibility(View.GONE);
   readout=h.label(fixed,"",13,F);
   delta=h.label(fixed,"",13,B);
@@ -101,6 +101,7 @@ final class HistoryView{
     plot.getLayoutParams().height=dp(full?Math.max(150,height-330):Math.max(225,Math.min(470,height-545)));
     expand.setText(full?"Restore":"Expand");plot.requestLayout();
   });
+  if(h.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE)expand.performClick();
   update();
  }
  void export(){
@@ -172,7 +173,7 @@ final class HistoryView{
    tile.setTextSize(12);tile.setOnLongClickListener(v->{toggle(k,true);return true;});
   }
   strip=h.box(body,true,0,0);
-  h.button(strip,"Y-axis",false,this::edit);
+  h.button(strip,"Chart",false,()->DashboardKt.chartOptions(this));
   Button sm=h.button(strip,smooth?"Smooth":"Raw",false,()->{});
   sm.setOnClickListener(v->{smooth=!smooth;sm.setText(smooth?"Smooth":"Raw");generation++;update();});
   Button layout=h.button(strip,stack?"Stacked":"Overlay",false,()->{});
