@@ -77,6 +77,12 @@ jobs:
                   except (ET.ParseError,subprocess.CalledProcessError):continue
                   texts=[node.get('text') for node in root.iter('node') if node.get('text')]
                   print(texts,flush=True)
+                  if "System UI isn't responding" in texts and "Wait" in texts:
+                      node=next(n for n in root.iter('node') if n.get('text')=="Wait")
+                      x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                      shell('input','tap',str((x+r)//2),str((y+b)//2))
+                      time.sleep(3)
+                      continue
                   for node in root.iter('node'):
                       if label in node.get('text','').splitlines() or node.get('content-desc')==label:
                           x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
@@ -92,14 +98,7 @@ jobs:
           capture("monitor")
           find("Settings")
           capture("drawer")
-          # Hit the switch itself, keeping the label independent of screen width.
-          find("Wallpaper colors",False)
-          root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
-          for node in root.iter('node'):
-              if node.get('checkable')=='true' and node.get('class')=='android.widget.Switch':
-                  x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
-                  shell('input','tap',str((x+r)//2),str((y+b)//2))
-                  break
+          find("Wallpaper colors")
           find("Close settings")
           shell("cmd","uimode","night","yes")
           shell("wm","size","1080x2340")

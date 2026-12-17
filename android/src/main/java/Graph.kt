@@ -44,14 +44,16 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     val v=remember(change,frozen,range){frozen?:h.s?.e?.let{current(it)}}
     val measure=rememberTextMeasurer()
     Column(Modifier.fillMaxWidth()){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            Text(Engine.fmt("Range · %.1f s", (v?.span?:60000.0)/1000.0)+if(frozen==null&&h.s?.fresh()==true)Engine.fmt(" · %.2f SPS received",h.s.e.sps()) else "",Modifier.weight(1f))
-            if(frozen!=null)TextButton({frozen=null}){Text("Go live",color=tint[0])}
-        }
-        if(frozen==null)Line{
-            for(n in listOf(15,30,60)){
-                FilterChip(range==n,{range=n;h.prefs.edit().putInt("rangeSec",n).apply()},{Text("${n}s")},Modifier.weight(1f))
+        if(frozen!=null)Line{
+            Small(Engine.fmt("Inspecting · %.1f s",(v?.span?:60000.0)/1000.0),Modifier.weight(1f))
+            TextButton({frozen=null}){Text("Go live")}
+        }else{
+            Line{
+                for(n in listOf(15,30,60)){
+                    FilterChip(range==n,{range=n;h.prefs.edit().putInt("rangeSec",n).apply()},{Text("${n}s")},Modifier.weight(1f))
+                }
             }
+            if(h.s?.fresh()==true)Small(Engine.fmt("%.2f SPS received",h.s.e.sps()))
         }
         Canvas(Modifier.fillMaxWidth().height(168.dp).pointerInput(range){
             fun freeze():Review? {
@@ -86,7 +88,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                 val height=size.height/3-14.dp.toPx()
                 for(i in 0..2)drawLine(grid,Offset(l,y+i*height/2),Offset(size.width,y+i*height/2))
                 val maxY=max(.001,(v?.points?.filter{it.time>=v.left&&it.time<=v.left+v.span}?.maxOfOrNull{it.v[k]}?:0.0)*1.06)
-                tick(measure,Engine.fmt("%.3f %s",maxY,Focus.units[k]),0f,y,tint[k])
+                tick(measure,if(v==null||v.points.isEmpty())"— "+Focus.units[k] else Engine.fmt("%.3f %s",maxY,Focus.units[k]),0f,y,tint[k])
                 if(v!=null&&w>0)clipRect(l,y,size.width,y+height){
                     var prev:Offset?=null
                     for(a in v.points){
@@ -273,7 +275,6 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 @Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,s:Series,back:()->Unit){
     val tint=palette()
     val paper=MaterialTheme.colorScheme.surfaceContainer
-    val grid=MaterialTheme.colorScheme.outlineVariant
     val guide=MaterialTheme.colorScheme.onSurface
     var mask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphMask",7) and 63).coerceAtLeast(1))}
     var solo by rememberSaveable{mutableIntStateOf(0)}
@@ -372,8 +373,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
         Column(Modifier.weight(1f)){
-            Text(time(s.raw(index))+" · Sample "+(index+1),style=MaterialTheme.typography.labelMedium)
-            Text(s.wh(index)+" · "+s.share(index)+if(total>0)" of total" else "",style=MaterialTheme.typography.titleSmall,color=tint[3])
+            Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
+            Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,tint[3],androidx.compose.ui.text.style.TextAlign.Start)
         }
         TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp)}

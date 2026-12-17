@@ -70,7 +70,7 @@ fun mount(h:Home){
             Title("Preferences")
             Panel{
               Line{Text("Appearance",Modifier.weight(1f));TextButton({theme=(theme+1)%3;h.prefs.edit().putInt("theme",theme).apply()}){Text(listOf("System","Light","Dark")[theme])}}
-              Line{Text("Wallpaper colors",Modifier.weight(1f));Switch(wallpaper,{wallpaper=it;h.prefs.edit().putBoolean("wallpaper",it).apply()})}
+              Row(full.clickable{wallpaper=!wallpaper;h.prefs.edit().putBoolean("wallpaper",wallpaper).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Wallpaper colors",Modifier.weight(1f));Switch(wallpaper,null)}
               HorizontalDivider()
               TextButton({action{h.settings()}}){Text("Monitoring settings")}
               Small("Auto-connect, background recording and alerts")
@@ -95,7 +95,7 @@ fun mount(h:Home){
                 val selected=i==page
                 Surface(selected=selected,onClick={page=i},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=androidx.compose.foundation.shape.CircleShape,color=if(selected)c.primary else Color.Transparent,contentColor=if(selected)c.onPrimary else c.onSurface){
                   Row(horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
-                    Icon(if(i==0)Icons.Default.Home else Icons.Default.List,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text(label,style=MaterialTheme.typography.labelLarge)
+                    TabSymbol(i);Spacer(Modifier.width(6.dp));Text(label,style=MaterialTheme.typography.labelLarge)
                   }
                 }
               }
@@ -125,7 +125,7 @@ fun mount(h:Home){
    Panel{
      Line{
        Small(if(live)"Alientek C2 Pro" else if(ui.count>0)"Last session · no live data" else "Alientek C2 Pro",Modifier.weight(1f))
-       Small(ui.signal)
+       if(ui.signal.contains("dBm"))Small(ui.signal) else Small("Bluetooth")
      }
      Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
        Column(Modifier.weight(1.1f)){
@@ -169,7 +169,7 @@ fun mount(h:Home){
    }
  }
 }
-private data class Entry(val file:File,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long,val summary:String)
+private data class Entry(val file:File,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long)
 private fun entry(h:Home,f:File):Entry {
  val samples=mutableListOf<Float>()
  var wh=0.0
@@ -189,7 +189,7 @@ private fun entry(h:Home,f:File):Entry {
      wh=c[4].toDouble();duration=c[6].toLong()
    }
  }
- return Entry(f,h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration,Review.summary(f).orEmpty())
+ return Entry(f,h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration)
 }
 
 @Composable private fun Library(h:Home){
@@ -229,7 +229,7 @@ private fun entry(h:Home,f:File):Entry {
         edit.apply();version++;clear()
       },enabled=selected.isNotEmpty()){Icon(Icons.Default.Star,"Toggle favorites")}
    } else Line{
-      Text("${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+      Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
       IconButton({h.routes.show("USB recordings")}){Icon(Icons.Default.Refresh,"USB recordings & diagnostics",Modifier.size(18.dp))}
       IconButton({search=!search}){Icon(Icons.Default.Search,"Search and sort")}
       FilledTonalButton({selecting=true}){Text("Select")}
@@ -261,7 +261,7 @@ private fun entry(h:Home,f:File):Entry {
             if(selecting)Checkbox(chosen,{toggle()},enabled=!active)
             Column(Modifier.weight(1f)){
               Text(e.name,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-              Small(h.stamp(f))
+              Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))
               Small(if(active)"● Active" else Engine.duration(e.duration))
             }
             if(!selecting)Spark(e,a,power,blue,Modifier.weight(.56f).height(34.dp).padding(horizontal=5.dp))
@@ -272,7 +272,7 @@ private fun entry(h:Home,f:File):Entry {
           }
           if(open){
             Spark(e,a,power,blue,full.height(154.dp).padding(vertical=12.dp))
-            Small(e.summary)
+            Small(h.stamp(f))
             if(a!=null&&a!=e)Small(Engine.fmt("Δ %+.6f Wh · blue reference · relative time",e.wh-a.wh))
             if(e.note.isNotBlank())Text(e.note)
             Line{
@@ -309,4 +309,19 @@ private fun entry(h:Home,f:File):Entry {
     if(a!=null)trace(a.watts,reference)
     trace(e.watts,power)
  }
+}
+
+@Composable private fun TabSymbol(index:Int){
+    val color=LocalContentColor.current
+    Canvas(Modifier.size(18.dp)){
+        val u=size.width/24f
+        fun point(x:Int,y:Int)=androidx.compose.ui.geometry.Offset(x*u,y*u)
+        fun line(x:Int,y:Int,a:Int,b:Int)=drawLine(color,point(x,y),point(a,b),1.7f*u,androidx.compose.ui.graphics.StrokeCap.Round)
+        if(index==0){
+            line(2,12,7,12);line(7,12,10,4);line(10,4,14,20);line(14,20,17,12);line(17,12,22,12)
+        }else{
+            drawArc(color,-148f,300f,false,point(4,4),androidx.compose.ui.geometry.Size(16*u,16*u),style=androidx.compose.ui.graphics.drawscope.Stroke(1.7f*u))
+            line(4,5,4,10);line(4,10,9,10);line(12,8,12,12);line(12,12,16,14)
+        }
+    }
 }
