@@ -99,7 +99,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
       val center=fraction(event.calculateCentroid().x)
       if(center.isFinite()){
        val fixed=(anchor?:last)-(1-center)*widthMs
-       zoom=(zoom*event.calculateZoom()).coerceIn(1.0,max(1.0,last/1000.0+duration/1000.0).coerceAtMost(duration/1000.0))
+       zoom=(zoom*event.calculateZoom()).coerceIn(1.0,duration/1000.0)
        val w=duration/zoom
        anchor=(fixed+(1-center)*w).toLong().coerceIn(min(last,w.toLong()),last)
       }

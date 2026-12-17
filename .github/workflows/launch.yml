@@ -74,8 +74,9 @@ jobs:
           def shell(*args):
               return subprocess.check_output(['adb','shell',*args],text=True)
           def find(label, tap=True):
-              for attempt in range(6):
-                  time.sleep(1.5)
+              texts=[]
+              for attempt in range(8):
+                  time.sleep(0.35 if attempt==0 else 1.5)
                   try:
                       if 'dumped' not in shell('uiautomator','dump','/sdcard/ui.xml'):continue
                       root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
@@ -94,9 +95,10 @@ jobs:
                           if tap:shell('input','tap',str((x+r)//2),str(min(y+55,(y+b)//2)))
                           return
                   if label=="Apply":shell('input','swipe','498','1610','498','600','350')
+              print("::error::Missing UI control " + label + " on " + str(texts)[:800], flush=True)
               raise RuntimeError(label)
           def capture(name):
-              time.sleep(1)
+              time.sleep(0.5)
               with open(name+'.png','wb') as out:
                   subprocess.run(['adb','exec-out','screencap','-p'],stdout=out,check=True)
           find("Scan",False)
@@ -118,6 +120,8 @@ jobs:
           capture("selected")
           find("Clear selection")
           find("Recording")
+          find("Export CSV",False)
+          find("Rename",False)
           capture("expanded")
           find("Open graph")
           find("›")

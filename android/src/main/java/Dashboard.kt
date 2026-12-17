@@ -165,7 +165,7 @@ fun mount(h:Home){
      Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
        Text("Alientek C2 Pro",style=MaterialTheme.typography.titleMedium)
        Small(ui.signal);Small(ui.lastOutput);Small("Sampling · "+ui.rate.removeSuffix(" ▾"))
-       if(ui.fresh)Text(ui.readings[2]+" W")
+       if(ui.fresh)Text(ui.readings[2]+" W") else Small(ui.status)
      }
      HorizontalDivider()
      DropdownMenuItem(text={Text("Refresh power")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
@@ -335,9 +335,21 @@ private fun entry(h:Home,f:File):Entry {
           Row(verticalAlignment=Alignment.CenterVertically){
             if(selecting)Checkbox(chosen,null,enabled=!active)
             Column(Modifier.weight(1f)){
-              Text(e.name,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+              val title=when{
+                h.prefs.contains("label:"+f.name)->e.name
+                f.name.startsWith("C2-Import-")->"Imported CSV"
+                e.name=="Session"->"C2 Pro session"
+                e.name=="Automatic"->"Automatic recording"
+                else->e.name
+              }
+              Text(title,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
               Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))
-              if(active)Line{Icon(Icons.Default.Lock,null,Modifier.size(14.dp),tint=voltageInk());Text("Recording",color=voltageInk(),style=MaterialTheme.typography.labelSmall)}
+              if(active)Line{
+                val writing=h.s?.let{(it.e.recording&&it.record.file==f)||(it.gate.active&&it.archive.file==f)}==true
+                val color=if(writing)voltageInk() else c.onSurfaceVariant
+                Icon(Icons.Default.Lock,null,Modifier.size(14.dp),tint=color)
+                Text(if(writing)"Recording" else "Session",color=color,style=MaterialTheme.typography.labelSmall)
+              }
             }
             if(!selecting)Spark(e,a,power,blue,Modifier.weight(.68f).height(36.dp).padding(horizontal=5.dp))
             Column(horizontalAlignment=Alignment.End){
@@ -449,7 +461,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
  else if(s==null)LinearProgressIndicator(full)
  else{
   val points=remember(s){s.preview.snapshot(true)}
-  Overview(h,points,if(f.name.startsWith("C2-USB")||f.name.startsWith("C2-Import"))0L else Review.start(f).time,false)
+  Overview(h,points,if(h.prefs.contains("meter:"+f.name)||f.name.startsWith("C2-Import"))0L else Review.start(f).time,false)
   Summary(points,s.count.toLong(),s.active,s.peak,false){
    s.stats.forEach{Small(it)}
    Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")

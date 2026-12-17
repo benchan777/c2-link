@@ -16,7 +16,7 @@ jobs:
         with:
           gradle-version: '9.4.1'
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - run: gradle -p android assembleRelease --configuration-cache --console=plain
+      - run: gradle -p android assembleRelease --configuration-cache -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: android

@@ -16,6 +16,18 @@ class ReviewTest{
   for(int i=601;i<=1400;i++)e.accept(new Sample(5,1),i*100);
   r.select(1);assert r.selected.time==60000&&r.selected.v[2]==30;
   assert e.rec.count==1401&&!e.paused&&e.all.elapsed==140000;
+  Engine longRun=new Engine();
+  for(int i=0;i<=100000;i++)longRun.accept(new Sample(5,1),100L*i);
+  ArrayList<Point> display=longRun.preview.snapshot(true);
+  assert display.size()<14100&&display.get(0).t==0;
+  assert longRun.preview.recent.size()==9001;
+  for(int i=1;i<display.size();i++)assert display.get(i).t>display.get(i-1).t;
+  assert Math.abs(display.get(display.size()-1).v[3]-5*10000/3600.)<1e-8;
+  assert display.get(display.size()-1).v[4]==longRun.all.mah;
+  longRun.accept(new Sample(5,1),10001501);
+  assert longRun.preview.recent.getLast().split&&longRun.all.active==10000000;
+  longRun.accept(new Sample(5,1),10003001);
+  assert !longRun.preview.recent.getLast().split&&longRun.all.active==10001500;
   Engine early=new Engine();early.accept(new Sample(9,1),1000);
   Review q=new Review(early);q.zoom(3,.5,.5);q.select(.1);assert q.selected.time==0;
   for(String t:new String[]{"Session","Recording"}){

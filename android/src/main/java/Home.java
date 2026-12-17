@@ -143,12 +143,16 @@ public class Home extends androidx.activity.ComponentActivity {
      if(in==null)throw new IOException();
      tmp=File.createTempFile("import-", ".tmp",Exports.folder(this));
      try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){
-      byte[] buf=new byte[65536];long total=0;
+      byte[] buf=new byte[65536];long total=0;int lineBytes=0;
       for(int n;(n=in.read(buf))!=-1;){
        if((total+=n)>256L*1024*1024)throw new IOException();
+       for(int j=0;j<n;j++){
+        if(buf[j]==10)lineBytes=0;
+        else if(++lineBytes>=512)throw new IOException();
+       }
        out.write(buf,0,n);
       }
-      out.write(10);
+      if(lineBytes>0)out.write(10);
      }
      try(BufferedReader r=new BufferedReader(new FileReader(tmp))){
       String header=r.readLine();
