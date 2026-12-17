@@ -156,24 +156,31 @@ struct Workspace:View{
     }
     var connection:some View{
         TimelineView(.periodic(from:.now,by:0.5)){_ in
-            HStack(spacing:6){
+            let linked=flag(2),scanning=flag(12),live=flag(13)
+            HStack(spacing:9){
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(c2live() != 0 ? Ink.efficiency : flag(2) ? Color.orange : Color.secondary).frame(width:8,height:8)
-                        Text(flag(2) ? desk.status : "Connect").lineLimit(1)
-                        if flag(2){SignalMeter(db:Int(c2rssi()))}
+                        Circle().fill(live ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:8,height:8)
+                        Text(info(20)).lineLimit(1)
                         Image(systemName:"chevron.down")
                     }
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
-                        VStack(alignment:.leading,spacing:12){
-                            Text("Alientek C2 Pro").font(.headline)
+                        VStack(alignment:.leading,spacing:10){
+                            Label(info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
-                            MeterCommands()
-                        }.padding().frame(width:490)
+                            if flag(13){Text(info(5))}
+                            if !flag(2){MeterCommands{showConnection=false}}
+                        }.padding().frame(width:350)
                     }
                 }
-                if flag(2){Button("Disconnect"){c2action(104)}.controlSize(.small)}
+                if live{SignalMeter(db:Int(c2rssi()))}
+                Button(live ? "Disconnect":linked || scanning ? "Stop":"Scan"){
+                    showConnection=false
+                    if linked{c2action(104)}
+                    else if scanning{c2action(108)}
+                    else{desk.go(0);c2action(103)}
+                }.buttonStyle(.plain).disabled(!linked && !flag(3))
             }.font(.system(size:12,weight:.medium)).padding(.horizontal,10).frame(height:28).glassCapsule()
         }
     }
@@ -196,7 +203,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        Text("C2 Pro · v2.3.1").font(.system(size:11)).foregroundStyle(TileInk.secondary)
+                        Text("C2 Pro · v2.4").font(.system(size:11)).foregroundStyle(TileInk.secondary)
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)
@@ -211,7 +218,7 @@ struct Workspace:View{
 .onReceive(Timer.publish(every:0.15,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         .alert("Quit C2 Link?",isPresented:$lifecycle.quit){
             Button("Cancel",role:.cancel){NSApp.reply(toApplicationShouldTerminate:false)}
-            Button("Quit",role:.destructive){NSApp.reply(toApplicationShouldTerminate:true)}
+            Button("Quit",role:.destructive){c2action(116);NSApp.reply(toApplicationShouldTerminate:!flag(16))}
         }message:{
             Text("Monitoring will stop and open CSVs will close."+(flag(10) ? " Export first to keep unsaved readings.":"")+(c2busy()==1 ? " The USB transfer will be cancelled.":""))
         }

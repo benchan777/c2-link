@@ -85,6 +85,7 @@ struct Preferences:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
+            ActivitySettings()
             VStack(alignment:.leading,spacing:14){
                 heading("Appearance","display")
                 HStack{

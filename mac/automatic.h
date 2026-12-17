@@ -1,0 +1,65 @@
+#include "activity.h"
+#include <unistd.h>
+#include <fcntl.h>
+static Activity gate;
+static int autoFD=-1,choosingCSV;
+static off_t committed;
+static NSString *autoPath;
+static Reading origin,tail;
+static int armed(void){return off(@"ActivityEnabled");}
+static double option(NSString *key,double fallback,double minimum,double maximum){
+ id v=[[NSUserDefaults standardUserDefaults]objectForKey:key];
+ double n=[v isKindOfClass:[NSNumber class]]?[v doubleValue]:fallback;
+ return n>=minimum&&n<=maximum?n:fallback;
+}
+static Policy policy(void){
+ return (Policy){option(@"Threshold",.1,0,30000),
+  1000*option(@"Confirm",3,0,300),1000*option(@"Timeout",120,1,3600),
+  1000*option(@"Before",5,0,600),1000*option(@"After",5,0,600),!off(@"KeepIdle")};
+}
+// Retry a partial write at its original offset. Do not advance the gate on failure.
+static int saveActivity(const Reading *r){
+ if(!r){
+  if(autoFD<0)return 1;
+  if(fsync(autoFD))return 0;
+  close(autoFD);autoFD=-1;put(&autoPath,nil);return 1;
+ }
+ if(autoFD<0){
+  extern void *newSessionPath(void);
+  NSString *base=newSessionPath();if(!base)return 0;
+  NSString *name=fmt:@"Automatic %@.csv",[[NSUUID UUID] UUIDString]];
+  NSString *path=[[base stringByDeletingLastPathComponent]stringByAppendingPathComponent:name];
+  [base release];
+  autoFD=open([path fileSystemRepresentation],O_CREAT|O_EXCL|O_WRONLY,0600);
+  if(autoFD<0)return 0;
+  put(&autoPath,path);origin=*r;committed=0;
+ }
+ char bytes[512];
+ double resistance=r->a?(float)r->v/(float)r->a:0;
+ int n=snprintf(bytes,sizeof bytes,"%s%.6g,%.6g,%.6g,%.6g,%.6f,%.6f,%lld\r\n",
+   committed?"":atkHeader,r->v,r->a,r->w,resistance*(1+1e-14),r->wh-origin.wh,
+   (r->mah-origin.mah)/1000,(long long)(r->ms-origin.ms));
+ if(n<=0||n>=sizeof bytes||pwrite(autoFD,bytes,n,committed)!=n)return 0;
+ if(!committed)remember(autoPath);
+ committed+=n;tail=*r;return 1;
+}
+static int finishActivity(void){
+ if(!activityEnd(&gate,policy(),saveActivity)){
+  put(&problem,@"Automatic save failed. Free disk space and retry before leaving.");return 0;
+ }
+ return 1;
+}
+static void setArmed(int enabled){
+ if(!enabled&&!finishActivity())return;
+ [[NSUserDefaults standardUserDefaults]setBool:enabled forKey:@"ActivityEnabled"];
+}
+static NSString *activityLabel(void){
+ if(gate.failed)return gate.failed==2?@"Buffer full · Stop and rearm":@"Save failed · Free disk space and retry";
+ if(recording)return @"Manual CSV";
+ if(!armed())return @"";
+ if(stats.paused)return @"Automatic · Paused";
+ NSString *label=gate.active?(gate.remaining?fmt:@"Idle · %d s remaining",gate.remaining]:@"Recording automatically"):
+  gate.candidate?@"Confirming activity":@"Waiting for activity";
+ if(autoFD>=0&&committed)return fmt:@"%@  ·  %.6f Wh  ·  %.3f mAh",label,tail.wh-origin.wh,tail.mah-origin.mah];
+ return label;
+}

@@ -75,17 +75,14 @@ struct RatePicker:View{
     }
 }
 struct MeterCommands:View{
-    @State var tick=0
+    var connected:()->Void = {}
     var body:some View{
-        let _=tick
-        let connected=flag(2)
-        HStack{
-            Button("Scan",systemImage:"dot.radiowaves.left.and.right"){c2action(103);tick+=1}.disabled(connected || !flag(3))
-            Picker("Meter",selection:Binding(get:{c2flag(5)},set:{c2select($0);tick+=1})){
-                if c2flag(5)<0{Text("Select C2 Pro").tag(Int32(-1))}
-                ForEach(0..<Int(c2flag(4)),id:\.self){i in Text(info(Int32(i+100))).tag(Int32(i))}
-            }.labelsHidden().disabled(connected)
-            Button(connected ? "Disconnect":"Connect"){c2action(104);tick+=1}.buttonStyle(.borderedProminent).disabled(!connected && (c2flag(5)<0 || !flag(3)))
+        ForEach(0..<Int(c2flag(4)),id:\.self){i in
+            HStack{
+                Text(info(Int32(i+100))).monospacedDigit()
+                Spacer()
+                Button("Connect"){c2select(Int32(i));c2action(104);connected()}.disabled(!flag(3))
+            }
         }
     }
 }
@@ -203,13 +200,20 @@ struct MonitorPage:View{
                     instrument
                     curvePanel(ctx.date)
                     HStack{
-                        Button(recording ? "Stop CSV":"Record CSV…"){c2action(101)}.buttonStyle(.borderedProminent).disabled(flag(0) && !recording)
+                        Button(recording ? "Stop CSV":"Record CSV…"){c2action(101)}.buttonStyle(.borderedProminent).disabled((flag(0) && !recording) || flag(15) || flag(16))
                         Button(flag(0) ? "Resume":"Pause"){c2action(100)}.disabled(!flag(0) && !flag(6))
                         Button("Export session…"){c2action(105)}.disabled(!flag(7))
                         RatePicker()
                         Spacer()
                         Button("Reset session"){reset=true}.disabled(recording || !flag(6))
                     }.card(verticalPadding:10)
+                    if flag(14){
+                        HStack{
+                            Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()
+                            Spacer()
+                            Button(flag(16) ? "Retry save and stop":"Stop automatic"){c2action(115)}
+                        }
+                    }
                     if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
                     if recording{Text("● Recording   "+num(c2metric(5,1),6)+" Wh   ·   "+clockText(c2metric(5,3)*1000)).foregroundStyle(Ink.efficiency)}
                     Fold(label:"USB Power Delivery",open:$details){

@@ -11,7 +11,7 @@ static int liveRSSI;
 int c2rssi(void){return liveRSSI;}
 #include "recovery.h"
 #define fmt [NSString stringWithFormat
-static double now(void){return [NSDate timeIntervalSinceReferenceDate];}
+static double now(void){return clock_gettime_nsec_np(CLOCK_MONOTONIC)/1e9;}
 static NSString *problem,*status,*signalField,*fileNotice;
 static void put(NSString **target,NSString *text){
  NSString *old=*target;*target=[text copy];[old release];
@@ -44,6 +44,7 @@ static C2_Frames queues[16];
 static uint64_t usbID;
 static double lastWatch;
 static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
+#include "automatic.h"
 static void navigate(int i){loadToken++;page=i;}
 static void watch(void){
  if(!modal)pollGraph();
@@ -107,6 +108,7 @@ static C2Controller *controller;
 
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
+ finishActivity();
  if(meter&&[central state]==5)[central cancelPeripheralConnection:meter];
  if(recording)fclose(recording);
  if(historyFile)fclose(historyFile);
@@ -116,7 +118,7 @@ static C2Controller *controller;
 
 }
 -(void)reset:(id)sender{
- if(recording)return;
+ if(recording||!finishActivity())return;
  if(historyFile)fclose(historyFile);
  exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
@@ -133,6 +135,9 @@ static C2Controller *controller;
  [save setAllowedContentTypes:@[UTTypeCommaSeparatedText]];[save setNameFieldStringValue:name];
  if([save runModal]!=1)return NULL;
  [destPath release];destPath=[[[save URL]path]retain];
+ if([autoPath isEqual:destPath]||(archived&&[activeArchive isEqual:destPath])){
+  put(&fileNotice,@"Choose a different path from the active recording.");return NULL;
+ }
  const char *path=[[save URL]fileSystemRepresentation];FILE *fp=path?fopen(path,"wb"):NULL;
  if(!fp)put(&fileNotice,@"Cannot create file. Choose another location.");
  return fp;
@@ -146,9 +151,13 @@ static C2Controller *controller;
 }
 -(void)record:(id)sender{
  if(recording){[self finishRecording];return;}
- if(stats.paused)return;
- FILE *fp=[self destination:@"C2-Recording-ATK-C.csv"];if(!fp)return;
+ if(stats.paused||gate.active||gate.failed)return;
+ choosingCSV=1;
+ FILE *fp=[self destination:@"C2-Recording-ATK-C.csv"];
+ choosingCSV=0;
+ if(!fp)return;
  if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);put(&fileNotice,@"Unable to write CSV.");return;}
+ if(armed()){setArmed(0);if(armed()){fclose(fp);return;}}
  [recordPath release];recordPath=[destPath retain];remember(recordPath);
  rec=(RecordingTotals){0};recordError=0;recording=fp;
  put(&fileNotice,@"CSV open   ·   Waiting for data");
@@ -193,6 +202,7 @@ static C2Controller *controller;
  if(remembered&&meter)[self lost];else [self stop:reason];
 }
 -(void)stop:(NSString*)reason{
+ if(meter||phase==C2_Radio)finishActivity();
  phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
  if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
  if([central state]==5){[central stopScan];if(meter)[central cancelPeripheralConnection:meter];}
@@ -308,6 +318,7 @@ static C2Controller *controller;
   if(uid){
    [[NSUserDefaults standardUserDefaults]setObject:uid forKey:@"LastWorkingMeter"];
    if(sessionUID&&![sessionUID isEqual:uid]){
+    if(!finishActivity())return;
     if(recording)[self finishRecording];
     [self reset:nil];
     put(&fileNotice,stats.paused?@"Different meter   ·   Paused":@"Different meter. Started a new session.");
@@ -327,12 +338,16 @@ static C2Controller *controller;
  double dt=stats.points[n1].time-stats.points[n0].time;
  put(&status,dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro");
  double sampleTime=stats.points[n1].time;
- plotAppend(sampleTime,last,stats.points[n1].v,stats.points[n1].split);
+ plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split);
+ if(armed()&&!recording&&!choosingCSV){
+  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh,stats.mah};
+  if(activityInput(&gate,policy(),reading,stats.points[n1].split))activityFlush(&gate,saveActivity);
+ }
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
   extern void *newSessionPath(void);
-  NSString *archive=off(@"SkipArchive")?nil:newSessionPath();
+  NSString *archive=(armed()||off(@"SkipArchive"))?nil:newSessionPath();
   if(archive){
     historyFile=fopen([archive fileSystemRepresentation],"w+bx");
     if(historyFile){put(&activeArchive,archive);remember(archive);archived=1;}
@@ -360,7 +375,7 @@ static C2Controller *controller;
   if(phase==C2_Identify&&f[3]==0){
    if(f[4]<2||f[5]!=10||f[6]!=3){[self stop:@"Device type is not C2 (778). No further requests sent."];return;}
    phase=C2_Handshake;deadline=now()+0.35;[self send:1];put(&status,@"C2 identified. Waiting for measurements…");
-  }else if(phase==C2_Live&&f[3]==4){
+  }else if(phase==C2_Live&&f[3]==4&&pollClock.pending){
    C2_Sample s={0};if(!C2_decode(f+5,f[4],&s)){[self stop:fmt:@"Unexpected data length %u (expected 199). Check firmware compatibility.",f[4]]];return;}
    [self display:s payload:f+5];
   }
@@ -421,6 +436,10 @@ void c2action(int code){
  case 104:[controller toggle:nil];break;
  case 105:[controller exportCSV:nil];break;
  case 106:[controller reset:controller];break;
+ case 108:if(phase==C2_Scan)[controller stop:@"Scan stopped."];break;
+ case 109:if(!recording)setArmed(!armed());break;
+ case 115:if(finishActivity())setArmed(0);break;
+ case 116:finishActivity();break;
  case 107:put(&problem,nil);break;
  default:if(code>=110&&code<115){
   rateIndex=code-110;
@@ -443,6 +462,11 @@ int c2flag(int key){
  case 9:return usbJob&&!usbBusy;
  case 10:return stats.count>exportedCount&&(!archived||historyError);
  case 11:return pending!=NULL;
+ case 12:return phase==C2_Scan;
+ case 13:return phase==C2_Live;
+ case 14:return armed();
+ case 15:return gate.active;
+ case 16:return gate.failed;
  default:return 0;
  }
 }
@@ -460,6 +484,9 @@ const char *c2info(int field){
  case 6:v=fileNotice;break;
  case 7:v=problem;break;
  case 16:v=recording?recordPath:nil;break;
+ case 18:v=autoPath;break;
+ case 19:v=activityLabel();break;
+ case 20:v=phase==C2_Scan?@"Scanning":phase==C2_Live?@"Connected":phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
  case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
  }

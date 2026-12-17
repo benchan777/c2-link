@@ -11,6 +11,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var name:String {
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "Meter slot "+String(base.dropFirst(9).prefix(1))+" · USB"}
+        if base.hasPrefix("Automatic "){return "Automatic · C2 Pro"}
         if base.hasPrefix("Session "),base.count==31{return "C2 Pro session"}
         return base
     }
@@ -76,7 +77,7 @@ struct Library:View {
     @State private var selection=Set<String>()
     @State private var anchor:String?
     @State private var editing:String?
-    func locked(_ id:String)->Bool{id==info(16)||id==info(17)}
+    func locked(_ id:String)->Bool{id==info(16)||id==info(17)||id==info(18)}
     func select(_ id:String){
         guard !locked(id) else{return}
         let ids=ordered().map(\.id)
