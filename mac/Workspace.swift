@@ -99,7 +99,7 @@ func clockText(_ milliseconds:Double)->String{
         }
         Window("Recording",id:"viewer"){
             ViewerHost(desk:desk).preferredColorScheme(theme)
-        }.defaultSize(width:1200,height:820).restorationBehavior(.disabled)
+        }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact).restorationBehavior(.disabled)
         WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
             if let items {
                 Comparison(rows:items).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
@@ -124,7 +124,7 @@ struct ViewerHost:View{
         Group{
             if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
             else{ContentUnavailableView("Open a recording",systemImage:"chart.xyaxis.line")}
-        }.frame(minWidth:860,minHeight:610)
+        }.frame(minWidth:760,minHeight:580)
          .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
          .tint(aqua)
          .onDisappear{desk.graph=nil;c2action(50)}
@@ -215,7 +215,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v2.8.2").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text("C2 Pro · v2.8.3").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

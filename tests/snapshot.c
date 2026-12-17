@@ -34,15 +34,15 @@ int main(void){
     for(int i=0;i<12;i++)limits[i]=NAN;
     C2Axis axes[6]={0};
     Check check={0};
-    assert(c2render(file,1,0,limits,1,0,603000,120,axes,sample,&check)==1);
+    assert(c2render(file,1,0,limits,1,0,603000,120,4,axes,sample,&check)==1);
     assert(check.starts==2 && check.edges==1 && check.count<=4*122);
     assert(c2at(file,200,0)==40 && axes[0].max<40);
     limits[0]=4;
     check=(Check){0};
-    c2render(file,63,0,limits,0,100000,2000,100,axes,sample,&check);
+    c2render(file,63,0,limits,0,100000,2000,100,4,axes,sample,&check);
     assert(check.count==18 && axes[0].min==4);
     check=(Check){0};
-    c2render(file,63,3,limits,0,0,603000,120,axes,sample,&check);
+    c2render(file,63,3,limits,0,0,603000,120,4,axes,sample,&check);
     assert(check.starts==12 && !check.edges && axes[0].max>=40);
     c2free(file);
     puts("Graph snapshot, split traces, isolated spike, one-sided limit and full overview passed");

@@ -38,5 +38,5 @@ jobs:
         with:
           name: mac
           compression-level: 0
-          path: mac/build/C2-Link-Mac-2.8.2.zip
+          path: mac/build/C2-Link-Mac-2.8.3.zip
           if-no-files-found: error

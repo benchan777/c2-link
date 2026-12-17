@@ -50,7 +50,29 @@ static int validBounds(double a,double b){
  return (isnan(a)||fabs(a)<=1e20)&&(isnan(b)||fabs(b)<=1e20)&&
   (isnan(a)||isnan(b)||b-a>=fmax(1e-12,fmax(fabs(a),fabs(b))*1e-12));
 }
-static Band boundsFor(Series s,int k,int l,int r,int mode,double minY,double maxY,double *scratch,int div){
+// Single-meter tick policy adapted from the Cuktech handoff, in C2 field order.
+static void ticks(double *a,double *b,int k,int mask,int div){
+ double low=*a,high=*b,span=high-low;
+ int positive=low>=0;
+ if(span<fmax(1e-18,fabs(low)*1e-13)){
+  double pad=fmax(.001,fabs(low)*.05);low-=pad;high+=pad;span=high-low;
+ }
+ low-=span*.05;high+=span*.05;
+ if(k==2&&(mask&2))high+=span*.18;
+ if(k==1&&(mask&4))low-=span*.10;
+ if(k==4&&(mask&8))high+=span*.22;
+ if(positive)low=fmax(0,low);
+ double unit=pow(10,floor(log10((high-low)/div)));
+ const double choices[]={1,1.2,1.5,2,2.5,3,4,5,6,7.5,8,10,12,15,20};
+ for(int i=0;i<15;i++){
+  double step=unit*choices[i],base=floor(low/step)*step;
+  if(base+step*div<high)continue;
+  base-=ceil(floor((base+div*step-high)/step)*.5)*step;
+  *a=positive?fmax(0,base):base;*b=*a+div*step;return;
+ }
+ *a=low;*b=high;
+}
+static Band boundsFor(Series s,int k,int l,int r,int mode,double minY,double maxY,double *scratch,int div,int mask){
  int n=0,ordered=1,active=0;double sum=0,lo=INFINITY,hi=-INFINITY;
  for(int i=l;i<r;i++){
   double v=value(s,i,k);if(!isfinite(v))continue;
@@ -69,17 +91,16 @@ static Band boundsFor(Series s,int k,int l,int r,int mode,double minY,double max
   if(b>a&&2*(b-a)<hi-lo){lo=a;hi=b;}
  }
  double a=lo,b=hi;
- if(mode==ZERO_RANGE){a=fmin(0,a);b=fmax(0,b);}
+ ticks(&a,&b,k,mask,div);
+ if(mode==ZERO_RANGE){a=fmin(0,a);b=fmax(0,b);ticks(&a,&b,-1,0,div);}
  if(mode==AUTO_RANGE||mode==NAV_RANGE){
   double w=k==0?.5:k==1?fmax(.2,.2*fabs(sum/n)):k==2?fmax(2,.2*fabs(sum/n)):0;
-  if(b-a<w){a=fmax(a>=0?0:-INFINITY,(a+b-w)*.5);b=a+w;}
+  if((k==0?b-a:hi-lo)<w){
+   a=fmax(lo>=0?0:-INFINITY,(lo+hi-w)*.5);b=a+w;ticks(&a,&b,-1,0,div);
+  }
  }
- if(a==b){double pad=fmax(.001,fabs(a)*.05);a-=pad;b+=pad;}
- double step=pow(10,floor(log10((b-a)/div))),pad=(b-a)*.05;
- a=floor((a-pad)/step)*step;b=ceil((b+pad)/step)*step;
- if(lo>=0)a=fmax(0,a);
  if(mode==AUTO_RANGE&&(isfinite(minY)||isfinite(maxY))){
-  double w=b-a;
+  double w=fmax(.001,b-a);
   if(isfinite(minY))a=minY;if(isfinite(maxY))b=maxY;
   if(!validBounds(a,b)){if(isnan(minY))a=b-fmax(w,fabs(b)*.05);else b=a+fmax(w,fabs(a)*.05);}
   lo=a;hi=b;
@@ -94,8 +115,8 @@ static int lowerIndex(Series s,double t,int after){
  int a=0,b=s.n;while(a<b){int m=(a+b)/2;if(s.v[m].t<t||(after&&s.v[m].t==t))a=m+1;else b=m;}return a;
 }
 typedef void (*PlotEmit)(void *,int,int,int,double,double);
-static void emitPath(Series s,int k,Band band,int l,int r,double left,double len,int pixels,int smooth,PlotEmit emit,void *ctx){
- int first=1;
+static void emitPath(Series s,int k,Band band,int l,int r,double left,double len,int pixels,int smooth,int custom,PlotEmit emit,void *ctx){
+ int first=1,lastSide=0;
  for(int i=l;i<r;){
   double v=value(s,i,k);if(!isfinite(v)){first=1;i++;continue;}
   if(splitBefore(s,i))first=1;
@@ -107,7 +128,8 @@ static void emitPath(Series s,int k,Band band,int l,int r,double left,double len
   int ids[]={begin,mi<ma?mi:ma,mi<ma?ma:mi,i-1};
   for(int j=0;j<4;j++){
    int idn=ids[j];if(j&&ids[j-1]==idn)continue;double raw=value(s,idn,k);
-   emit(ctx,idn,first,side(band,raw),s.n==1?.5:(s.v[idn].t-left)/len,project(band,raw,smooth?filtered(s,idn,k):raw));first=0;
+   int edge=side(band,raw);
+   emit(ctx,idn,first||(custom&&edge&&lastSide==edge),edge,s.n==1?.5:(s.v[idn].t-left)/len,project(band,raw,smooth?filtered(s,idn,k):raw));first=0;lastSide=edge;
   }
  }
 }

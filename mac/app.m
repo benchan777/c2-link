@@ -96,7 +96,7 @@ static void act(int a){
   BOOL ok=[board setString:fmt:@"%s",usbJob->report] forType:@"public.utf8-plain-text"];
   put(&usbStatus,ok?@"USB report copied.":@"Could not copy. Use Save report.");
  }
- if(a==50){[graphBytes release];graphBytes=nil;}
+ if(a==50){++loadToken;free(series.v);series=(Series){0};[graphBytes release];graphBytes=nil;}
  if(a==51&&graphBytes)saveGraph();
 }
 @interface C2Controller:NSObject<CBCentralManagerDelegate,CBPeripheralDelegate>

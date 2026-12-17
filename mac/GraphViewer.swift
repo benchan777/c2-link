@@ -19,7 +19,7 @@ final class Snapshot:@unchecked Sendable {
 }
 
 private struct Projection:Equatable,Sendable{
-    let bits,mode,width:Int
+    let bits,mode,width,divisions:Int
     let smooth:Bool
     let left,span:Double
     let pins:[String]
@@ -30,6 +30,19 @@ private final class Traces:@unchecked Sendable {
     var lines=Array(repeating:Path(),count:6)
     var edges=Array(repeating:[CGPoint](),count:6)
     var axes=Array(repeating:C2Axis(),count:6)
+    var labels=Array(repeating:[String](),count:6)
+    var widths=Array(repeating:0.0,count:6)
+    func columns(_ stacked:Bool,_ right:Bool)->[Int]{
+        let keys=config.visible
+        if stacked{return right ? []:keys}
+        let n=(keys.count+1)/2
+        return right ? Array(keys.dropFirst(n)):Array(keys.prefix(n))
+    }
+    func margin(_ stacked:Bool,_ right:Bool)->Double{
+        if stacked{return right ? 0:94}
+        let keys=columns(false,right)
+        return keys.isEmpty ? 0:keys.reduce(10.0){$0+widths[$1]}+Double(keys.count-1)*12
+    }
     var clipped:Int32=0
     let config:Projection
     init(_ file:Snapshot,_ config:Projection){
@@ -37,13 +50,22 @@ private final class Traces:@unchecked Sendable {
         let limits=config.pins.map{Double($0) ?? .nan}
         let ctx=Unmanaged.passUnretained(self).toOpaque()
         var result=axes
-        clipped=c2render(file.ptr,Int32(config.bits),Int32(config.mode),limits,config.smooth ? 1:0,config.left,config.span,Int32(config.width),&result,{context,index,code,x,y in
+        clipped=c2render(file.ptr,Int32(config.bits),Int32(config.mode),limits,config.smooth ? 1:0,config.left,config.span,Int32(config.width*(config.mode==3 ? 1:2)),Int32(config.divisions),&result,{context,index,code,x,y in
             let t=Unmanaged<Traces>.fromOpaque(context!).takeUnretainedValue()
             let k=Int(index),point=CGPoint(x:x,y:y)
             if code>=9{t.lines[k].move(to:point);t.lines[k].addLine(to:point)}else{t.lines[k].addLine(to:point)}
             if code != 0 && code != 10{t.edges[k].append(point)}
         },ctx)
         axes=result
+        let n=config.visible.count
+        let maxWidth=min(76.0,floor(Double(config.width-326-max(0,n-2)*12)/Double(n)))
+        let font=NSFont.monospacedDigitSystemFont(ofSize:12,weight:.medium)
+        for k in config.visible{
+            let manual=config.mode==0 && (limits[2*k].isFinite || limits[2*k+1].isFinite)
+            labels[k]=(0...config.divisions).map{tickLabel(result[k],$0,config.divisions,manual)}
+            let measured=(labels[k]+[units[k]]).map{($0 as NSString).size(withAttributes:[.font:font]).width}.max() ?? 0
+            widths[k]=max(22,min(maxWidth,ceil(measured)+2))
+        }
     }
 }
 // During continuous zoom skip queued work for superseded viewports.
@@ -53,32 +75,97 @@ private actor Projector {
         return Traces(file,config)
     }
 }
+private let palette=[0x76ED91,0xFF974A,0x81AFFF,0xD5B4FF,0xFFC043,0x38DCE6].map(Midnight.rgb)
+private let panel=Midnight.rgb(0x181F28)
+private let pale=Midnight.rgb(0xB2C0D2)
+private func metric(_ v:Double,_ k:Int)->String{num(v,k==3 ? 6:4)+" "+units[k]}
+private func durationLabel(_ s:Int)->String{
+    if s>=3600{return "\(s/3600)h \(s/60%60)m \(s%60)s"}
+    return s>=60 ? "\(s/60)m \(s%60)s":"\(s)s"
+}
+private struct Times{
+    let start,width:Int
+    var end:Int{start+width}
+    init(_ file:Snapshot,_ range:WindowRange){
+        let first=Int((file.start/1000).rounded())
+        let last=Int((file.at(file.count-1,6)/1000).rounded())
+        width=range.span>=file.duration ? last-first:min(last-first,Int((range.span/1000).rounded()))
+        start=range.left+range.span>=file.start+file.duration ? last-width:min(last-width,max(first,Int((range.left/1000).rounded())))
+    }
+    func divisions(_ w:Double)->Int{min(width,max(2,min(10,Int(w/105))))}
+}
+private struct TimeLabels:View{
+    let times:Times
+    var body:some View{
+        Canvas{c,s in
+            let n=times.divisions(s.width)
+            for i in 0...n{
+                let t=times.start+(times.width*i+n/2)/max(1,n)
+                let label=t>=3600 ? String(format:"%d:%02d:%02d",t/3600,t/60%60,t%60):String(format:"%d:%02d",t/60,t%60)
+                let x=n==0 ? s.width/2:s.width*Double(i)/Double(n)
+                c.draw(Text(label).font(.system(size:12).monospacedDigit()).foregroundColor(pale),at:CGPoint(x:x,y:9),anchor:n==0 ? .center:i==0 ? .leading:i==n ? .trailing:.center)
+            }
+        }.frame(height:20)
+    }
+}
+private func tickLabel(_ a:C2Axis,_ i:Int,_ n:Int,_ fixed:Bool)->String{
+    let step=(a.max-a.min)/Double(n)
+    guard step>0 && step.isFinite else{return "—"}
+    var v=i==n ? a.max:a.min+Double(i)*step
+    if abs(v)<step*1e-5{v=0}
+    if v==0{return "0"}
+    var d=0,u=step
+    while d<12 && (u<0.999999 || abs(u.rounded()-u)>1e-6){u*=10;d+=1}
+    if fixed && i>0 && i<n{
+        let f=pow(10.0,min(14,max(0,ceil(-log10(step))+1)))
+        v=(v*f).rounded()/f
+    }
+    var text=num(v,d)
+    if fixed || d>6 || text.count>13{
+        let digits=Int(min(15,max(6,ceil(log10(abs(v)/step))+2)))
+        return String(format:"%.*g",digits,v)
+    }
+    if d>0{
+        while text.last=="0"{text.removeLast()}
+        if text.last=="."{text.removeLast()}
+    }
+    return text
+}
 private struct AxisLabels:View{
     let traces:Traces
-    let stacked:Bool
+    let stacked,right:Bool
     var body:some View{
-        Canvas{c,size in
-            let keys=traces.config.visible
-            let height=Double(size.height)
-            let row=height/Double(keys.count)
-            for (i,k) in keys.enumerated(){
-                let axis=traces.axes[k]
-                guard axis.present != 0 else{continue}
-                let y=Double(i)*row
-                let gap=min(17,(height-4)/(2*Double(keys.count)))
-                let top=stacked ? y+10 : 10+Double(i)*gap
-                let bottom=stacked ? y+row-10 : height-10-Double(keys.count-i-1)*gap
-                for (value,pos) in [(axis.max,top),(axis.min,bottom)]{
-                    let text=String(format:"%.6g",value)+" "+units[k]
-                    c.draw(Text(text).font(.callout.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:size.width-8,y:pos),anchor:.trailing)
-                }
+        let cols=traces.columns(stacked,right)
+        return HStack(spacing:12){
+            ForEach(cols,id:\.self){k in
+                GeometryReader{g in
+                    let steps=traces.config.divisions
+                    let row=g.size.height/Double(stacked ? cols.count:1)
+                    let offset=stacked ? row*Double(cols.firstIndex(of:k) ?? 0):0
+                    let skip=stacked ? max(1,Int(ceil(Double(steps)*16/max(1,row-6)))):1
+                    let align:Alignment=right ? .leading:.trailing
+                    if !stacked{
+                        Text(units[k]).font(.system(size:12,weight:.bold)).frame(width:g.size.width,alignment:align).offset(y:-23)
+                    }
+                    ForEach(0...steps,id:\.self){j in
+                        if j==0 || j==steps || (j%skip==0 && steps-j>=skip){
+                            let suffix=stacked && j==steps ? " "+units[k]:""
+                            Text(traces.labels[k][j]+suffix).font(.system(size:12,weight:.medium).monospacedDigit())
+                                .lineLimit(1).minimumScaleFactor(0.6).frame(width:g.size.width,height:16,alignment:align)
+                                .offset(y:offset-5+(row-6)*Double(steps-j)/Double(steps))
+                        }
+                    }
+                }.foregroundStyle(palette[k]).frame(width:stacked ? 84:traces.widths[k])
             }
-        }.frame(width:102).background(surface)
+        }.frame(width:traces.margin(stacked,right),alignment:right ? .trailing:.leading)
     }
 }
 private struct Plot:View{
     let traces:Traces
     let stacked:Bool
+    var ticks=0
+    var highlight:Int?=nil
+    var single=false
     var values:[Double]=[]
     var cursor:Double?
     var reference:Double?
@@ -87,39 +174,53 @@ private struct Plot:View{
         Canvas{c,s in
             let cfg=traces.config,mini=cfg.mode==3,keys=cfg.visible
             let w=Double(s.width),h=Double(s.height)
-            func x(_ time:Double)->Double{(time-cfg.left)*w/cfg.span}
+            func x(_ time:Double)->Double{single ? w/2:(time-cfg.left)*w/cfg.span}
             if let interval{
                 let rect=CGRect(x:x(interval.lowerBound),y:0,width:max(1,x(interval.upperBound)-x(interval.lowerBound)),height:h)
                 c.fill(Path(rect),with:.color(.mint.opacity(0.16)))
             }
-            for (i,k) in keys.enumerated(){
+            let order=keys.filter{$0 != highlight}+keys.filter{$0==highlight}
+            for k in order{
+                let i=keys.firstIndex(of:k) ?? 0
                 let row=stacked ? h/Double(keys.count):h
                 let y=stacked ? row*Double(i):0.0
                 let area=CGRect(x:0,y:y+3,width:w,height:max(1,row-6))
                 if !mini && (stacked || i==0){
-                    var grid=Path(area)
-                    for j in 1...3{
-                        let a=w*Double(j)/4
+                    var grid=Path()
+                    for j in 1..<max(1,ticks){
+                        let a=w*Double(j)/Double(ticks)
                         grid.move(to:CGPoint(x:a,y:area.minY));grid.addLine(to:CGPoint(x:a,y:area.maxY))
                     }
-                    c.stroke(grid,with:.color(.primary.opacity(0.14)))
+                    for j in 1..<cfg.divisions{
+                        let z=area.minY+area.height*Double(j)/Double(cfg.divisions)
+                        grid.move(to:CGPoint(x:0,y:z));grid.addLine(to:CGPoint(x:w,y:z))
+                    }
+                    c.stroke(grid,with:.color(Midnight.rgb(0x415063)),style:StrokeStyle(lineWidth:0.7,dash:[3,3]))
+                    c.stroke(Path(area),with:.color(Midnight.rgb(0x435264)))
                 }
                 let axis=traces.axes[k]
                 guard axis.present != 0 else{continue}
                 let transform=CGAffineTransform(a:w,b:0,c:0,d:area.height,tx:0,ty:area.minY)
-                c.stroke(traces.lines[k].applying(transform),with:.color(inks[k]),style:StrokeStyle(lineWidth:mini ? 1:1.5,lineCap:.round))
+                let opacity=mini ? 0.75:highlight==nil || highlight==k ? 1.0:0.23
+                let ink=palette[k].opacity(opacity)
+                let weight:Double=mini ? 1:k==3 ? 2.1:keys.count==1 ? 1.8:1.35
+                c.stroke(traces.lines[k].applying(transform),with:.color(ink),style:StrokeStyle(lineWidth:weight+(highlight==k ? 1.2:0),lineCap:.round,lineJoin:.round))
                 if !mini{
                     if let cursor,values.indices.contains(k),values[k].isFinite {
-                        let level=(axis.max-values[k])/(axis.max-axis.min)
+                        let level=values[k]<axis.low ? 1:values[k]>axis.high ? 0:(axis.max-values[k])/(axis.max-axis.min)
                         let point=CGPoint(x:x(cursor),y:Double(area.minY)+Double(area.height)*min(1,max(0,level)))
                         c.fill(Path(ellipseIn:CGRect(x:point.x-6,y:point.y-6,width:12,height:12)),with:.color(surface))
-                        c.fill(Path(ellipseIn:CGRect(x:point.x-4,y:point.y-4,width:8,height:8)),with:.color(inks[k]))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-4,y:point.y-4,width:8,height:8)),with:.color(ink))
                     }
+                    var prior=[-10.0,-10.0]
                     for edge in traces.edges[k]{
-                        let p=edge.applying(transform),dy:Double=edge.y==0 ? 5:-5
+                        let p=edge.applying(transform),dy:Double=edge.y==0 ? 1:-1
+                        let side=edge.y==0 ? 0:1
+                        if p.x-prior[side]<8{continue}
+                        prior[side]=p.x
                         var mark=Path()
-                        mark.move(to:p);mark.addLine(to:CGPoint(x:p.x-3,y:p.y+dy));mark.addLine(to:CGPoint(x:p.x+3,y:p.y+dy))
-                        c.fill(mark,with:.color(inks[k]))
+                        mark.move(to:CGPoint(x:p.x,y:p.y+9*dy));mark.addLine(to:CGPoint(x:p.x-4,y:p.y+2*dy));mark.addLine(to:CGPoint(x:p.x+4,y:p.y+2*dy))
+                        c.fill(mark,with:.color(gold))
                     }
                 }
             }
@@ -127,9 +228,9 @@ private struct Plot:View{
                 let a=x(t)
                 var guide=Path()
                 guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
-                c.stroke(guide,with:.color(t==reference ? aqua:.primary),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
+                c.stroke(guide,with:.color(t==reference ? aqua:Color.white.opacity(0.75)),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
             }
-        }.background(surface)
+        }.background(Midnight.rgb(traces.config.mode==3 ? 0x1C2836:0x141C25)).clipped()
     }
 }
 private struct WindowRange:Equatable{
@@ -137,11 +238,17 @@ private struct WindowRange:Equatable{
 }
 struct GraphViewer:View {
     let file:Snapshot
-    @AppStorage("GraphMask") private var bits=7
-    @AppStorage("GraphStacked") private var stacked=true
-    @State private var previous=7
+    @AppStorage("GraphMask") private var bits=15
+    @AppStorage("GraphStacked") private var stacked=false
+    @State private var solo:Int?
+    @State private var highlight:Int?
+    @State private var showCounts=false
+    @State private var plotWidth=1.0
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlActiveState) private var active
     @State private var mode=0
-    @State private var smooth=false
+    @AppStorage("GraphSmooth") private var smooth=false
     @State private var limits=Array(repeating:"",count:12)
     @State private var draft=Array(repeating:"",count:12)
     @State private var settings=false
@@ -164,12 +271,21 @@ struct GraphViewer:View {
         _cursor=State(initialValue:Int(c2peak(file.ptr)))
         _range=State(initialValue:WindowRange(left:file.start,span:file.duration))
     }
-    private var mask:Int{bits & 63 == 0 ? 7:bits & 63}
+    private var mask:Int{solo ?? (bits & 63 == 0 ? 15:bits & 63)}
+    private func snapped(_ time:Double)->Int{
+        var i=file.nearest(time)
+        if file.at(i,6)<range.left && i+1<file.count{i+=1}
+        if file.at(i,6)>range.left+range.span && i>0{i-=1}
+        return i
+    }
     private func setRange(_ left:Double,_ span:Double){
+        guard file.count>1 else{return}
         let n=min(file.duration,max(c2step(file.ptr),span))
-        range=WindowRange(left:min(file.start+file.duration-n,max(file.start,left)),span:n)
-        let t=file.at(cursor,6)
-        if t<range.left || t>range.left+n{cursor=file.nearest(min(range.left+n,max(range.left,t)))}
+        var start=min(file.start+file.duration-n,max(file.start,left))
+        let mid=file.at(file.nearest(start+n/2),6)
+        start=min(mid,max(start,mid-n))
+        range=WindowRange(left:start,span:n)
+        cursor=snapped(file.at(cursor,6))
     }
     private var cursorAnchor:Double{min(1,max(0,(file.at(cursor,6)-range.left)/range.span))}
     private func zoom(_ factor:Double,_ anchor:Double,_ original:WindowRange){
@@ -185,83 +301,174 @@ struct GraphViewer:View {
     private func toggle(_ k:Int){
         let bit=1<<k
         if NSEvent.modifierFlags.contains(.option){
-            if mask==bit{bits=previous}else{previous=mask;bits=bit}
-        }else if mask != bit{bits=mask^bit}
+            if mask==bit{
+                if solo==nil{bits=63}
+                solo=nil
+            }else{solo=bit}
+        }else{
+            let next=mask==bit ? mask:mask^bit
+            solo=nil;bits=next
+        }
+        highlight=nil;focused=true
     }
     private var tiles:some View{
-        HStack{
+        HStack(spacing:5){
             ForEach(0..<6,id:\.self){k in
+                let on=mask & (1<<k) != 0
+                let color=palette[k]
                 Button{toggle(k)}label:{
-                    VStack(alignment:.leading){
-                        Label(channels[k],systemImage:mask & (1<<k) != 0 ? "checkmark.circle.fill":"circle")
-                            .foregroundStyle(mask & (1<<k) != 0 ? inks[k]:Color.secondary)
-                        Text(num(file.at(cursor,k),k==3 ? 6:4)+" "+units[k]).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                    }.padding(8).frame(maxWidth:.infinity,alignment:.leading).background(mask & (1<<k) != 0 ? inks[k].opacity(0.09) : surface,in:RoundedRectangle(cornerRadius:12)).overlay(RoundedRectangle(cornerRadius:12).stroke(inks[k].opacity(mask & (1<<k) != 0 ? 0.45:0.08)))
-                }.buttonStyle(.plain).help("Toggle trace or Option-click to isolate")
+                    GeometryReader{g in
+                        let narrow=g.size.width<124
+                        VStack(alignment:.leading,spacing:4){
+                            HStack(spacing:5){
+                                Image(systemName:on ? "checkmark.square.fill":"square")
+                                Text(channels[k])
+                            }.font(.system(size:narrow ? 11:12,weight:.semibold)).foregroundStyle(on ? color:pale)
+                            Text(metric(file.at(cursor,k),k))
+                                .font(.system(size:min(23,g.size.width*0.145),weight:.semibold).monospacedDigit())
+                                .foregroundStyle(on ? Color.white:Midnight.rgb(0xA3B0C0))
+                                .lineLimit(1).minimumScaleFactor(0.4)
+                        }.padding(.horizontal,narrow ? 8:12).frame(width:g.size.width,height:61,alignment:.leading)
+                    }.frame(height:61).background(panel,in:RoundedRectangle(cornerRadius:12))
+                    .backgroundStyle(panel)
+                    .overlay(RoundedRectangle(cornerRadius:12).fill(color.opacity(on ? 0.115:0)).stroke(on ? color.opacity(0.63):Midnight.border,lineWidth:1.1))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).onHover{inside in highlight=inside && on ? k:nil}
+                .accessibilityLabel(channels[k]+" "+metric(file.at(cursor,k),k))
+                .accessibilityAddTraits(on ? .isSelected:[])
+                .help("Toggle trace or Option-click to isolate")
             }
         }
     }
+    private var visible:[Int]{(0..<6).filter{mask & (1<<$0) != 0}}
+    private var custom:Bool{visible.contains{!limits[$0*2].isEmpty || !limits[$0*2+1].isEmpty}}
+    private func clean(_ s:String)->String{s.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")}
     private var valid:Bool{
-        for k in 0..<6{
-            let a=draft[k*2],b=draft[k*2+1]
-            for s in [a,b] where !s.isEmpty{guard let v=Double(s),v.isFinite,abs(v)<1e12 else{return false}}
+        for k in visible{
+            let a=clean(draft[k*2]),b=clean(draft[k*2+1])
+            for s in [a,b] where !s.isEmpty{guard let v=Double(s),v.isFinite,abs(v)<=1e20 else{return false}}
             if let l=Double(a),let u=Double(b),u-l<max(1,abs(l),abs(u))*1e-12{return false}
         }
         return true
     }
+    private func adjust(_ k:Int,_ factor:Double){
+        guard let axis=chart?.axes[k] else{return}
+        let low=Double(clean(draft[2*k])) ?? axis.min, high=Double(clean(draft[2*k+1])) ?? axis.max
+        let span=(high-low)*factor
+        let bottom=max(low>=0 ? 0:-Double.infinity,(high+low-span)/2)
+        draft[2*k]=String(format:"%.14g",bottom)
+        draft[2*k+1]=String(format:"%.14g",bottom+span)
+    }
     private var boundsEditor:some View{
-        VStack{
-            Text("Adaptive scale limits").font(.headline)
-            Text("Leave either bound blank for automatic scaling.").font(.caption)
-            Grid(alignment:.leading){
-                ForEach(0..<6,id:\.self){k in
+        VStack(alignment:.leading,spacing:10){
+            Text("Y-axis limits").font(.title2.bold())
+            Text("Leave either bound blank to follow the visible readings.").foregroundStyle(pale)
+            Grid(alignment:.leading,horizontalSpacing:8,verticalSpacing:9){
+                GridRow{Text("Measurement");Text("Minimum");Text("Maximum")}.font(.headline)
+                ForEach(visible,id:\.self){k in
                     GridRow{
-                        Text(channels[k])
-                        TextField("Minimum",text:$draft[k*2])
-                        TextField("Maximum",text:$draft[k*2+1])
-                    }
+                        Text(channels[k]+" ("+units[k]+")").foregroundStyle(palette[k]).frame(width:122,alignment:.leading)
+                        TextField("Auto",text:$draft[k*2])
+                        TextField("Auto",text:$draft[k*2+1])
+                        Button("−"){adjust(k,2)}
+                        Button("+"){adjust(k,0.5)}
+                        Button("Auto"){draft[2*k]="";draft[2*k+1]=""}
+                    }.frame(height:31)
                 }
-            }
+            }.monospacedDigit().multilineTextAlignment(.trailing)
+            if !valid{Text("Enter finite numbers up to 1e20 with a maximum greater than the minimum.").foregroundStyle(.orange)}
             HStack{
-                Button("Clear"){draft=Array(repeating:"",count:12)}
+                Button("Auto All"){draft=Array(repeating:"",count:12)}
                 Spacer()
-                Button("Apply"){limits=draft;mode=0;settings=false}.disabled(!valid)
+                Button("Cancel"){settings=false}.keyboardShortcut(.cancelAction)
+                Button("Apply"){limits=draft.map(clean);mode=0;settings=false}.disabled(!valid).keyboardShortcut(.defaultAction)
+            }.controlSize(.large)
+        }.padding(20).frame(width:632)
+    }
+    private var times:Times{Times(file,range)}
+    private var zoomed:Bool{range.span<file.duration}
+    private var scaleControls:some View{
+        HStack(spacing:5){
+            Menu{
+                Button("Auto"){mode=0;limits=Array(repeating:"",count:12)}
+                Button("Fit all"){mode=1}
+                Button("Zero-based"){mode=2}
+                Button("Restore Limits"){mode=0}.disabled(!custom)
+                Divider()
+                Button("Edit Limits…"){draft=limits;settings=true}
+            }label:{Text(mode==0 ? (custom ? "Custom":"Auto"):mode==1 ? "Fit all":"Zero-based")}
+            .menuStyle(.borderlessButton).frame(width:110).popover(isPresented:$settings){boundsEditor}
+            Button("−"){zoom(2,cursorAnchor,range)}.disabled(!zoomed).help("Zoom out")
+            Button("+"){zoom(0.5,cursorAnchor,range)}.disabled(range.span<=c2step(file.ptr)).help("Zoom in")
+            Button("Reset"){fit()}.disabled(!zoomed && interval==nil)
+        }.padding(.horizontal,10).frame(height:40).glassEffect()
+    }
+    private func warning(_ data:Traces)->some View{
+        Button("\(data.clipped) off scale"){showCounts=true}
+            .buttonStyle(.plain).foregroundStyle(Midnight.rgb(0xFFC56B))
+            .padding(.horizontal,10).frame(height:28).background(Midnight.rgb(0x49351E),in:Capsule())
+            .popover(isPresented:$showCounts){
+                VStack(alignment:.leading,spacing:10){
+                    Text("Samples outside the scale").font(.headline)
+                    ForEach(data.config.visible,id:\.self){k in
+                        Text("\(channels[k])   ↓ \(data.axes[k].below)   ↑ \(data.axes[k].above)").foregroundStyle(palette[k])
+                    }
+                    Button("Fit all samples"){mode=1;showCounts=false}
+                }.padding()
             }
-        }.padding().frame(width:360)
     }
     private var controls:some View{
-        HStack{
-            Picker("Scale",selection:$mode){Text("Auto").tag(0);Text("Fit all").tag(1);Text("Zero-based").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:205)
-            Button("Limits"){draft=limits;settings=true}.popover(isPresented:$settings){boundsEditor}
-            Toggle("Stacked",isOn:$stacked)
-            Toggle("Smooth",isOn:$smooth)
-            Spacer()
-            Button("Peak"){choose(Int(c2peak(file.ptr)))}
-            Button("Zoom out",systemImage:"minus.magnifyingglass"){zoom(2,cursorAnchor,range)}.labelStyle(.iconOnly)
-            Button("Zoom in",systemImage:"plus.magnifyingglass"){zoom(0.5,cursorAnchor,range)}.labelStyle(.iconOnly)
-            Button("Reset"){fit()}.buttonStyle(.glass)
-        }
+        let stamp=clockText(file.at(cursor,7))+"   ·   Sample \(cursor+1) of \(file.count)"
+        let values=[durationLabel(times.start),durationLabel(times.end),durationLabel(times.width)]
+        return HStack(spacing:9){
+            ViewThatFits(in:.horizontal){
+                HStack{
+                    Text(stamp).fixedSize()
+                    Spacer(minLength:10)
+                    ForEach(0..<3,id:\.self){k in
+                        VStack(alignment:.trailing,spacing:1){
+                            Text(["Start","End","Width"][k]).font(.caption).foregroundStyle(pale)
+                            Text(values[k]).bold().foregroundStyle(k==2 && zoomed ? Color.mint:Color.primary)
+                        }.frame(minWidth:84,alignment:.trailing)
+                    }
+                }
+                VStack(alignment:.leading,spacing:2){
+                    Text(stamp)
+                    Text("Start "+values[0]+"   End "+values[1]+"   Width "+values[2]).foregroundStyle(zoomed ? Color.mint:pale)
+                }.font(.callout).lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if let chart,chart.clipped>0{warning(chart)}
+            scaleControls
+        }.monospacedDigit().frame(height:40)
     }
-    private func plot(_ data:Traces)->Plot{
-        Plot(traces:data,stacked:stacked,values:(0..<6).map{file.at(cursor,$0)},cursor:file.at(cursor,6),reference:reference.map{file.at($0,6)},interval:interval.map{file.at($0.lowerBound,6)...file.at($0.upperBound,6)})
+    private func plot(_ data:Traces,_ width:Double)->Plot{
+        Plot(traces:data,stacked:stacked,ticks:times.divisions(width),highlight:highlight,single:file.count==1,values:(0..<6).map{file.at(cursor,$0)},cursor:file.at(cursor,6),reference:reference.map{file.at($0,6)},interval:interval.map{file.at($0.lowerBound,6)...file.at($0.upperBound,6)})
     }
     private func overviewDrag(_ width:Double)->some Gesture{
-        DragGesture().onChanged{v in
+        DragGesture(minimumDistance:0).onChanged{v in
             let original=drag ?? range
             drag=original
             let scale=file.duration/width
-            let start=file.start+v.startLocation.x*scale
-            let end=file.start+v.location.x*scale
+            let start=file.start+min(width,max(0,v.startLocation.x))*scale
+            let end=file.start+min(width,max(0,v.location.x))*scale
             let right=original.left+original.span
-            if abs(start-original.left)<10*scale{
+            let resize=original.span<file.duration && original.span>20*scale
+            if resize && abs(start-original.left)<=5*scale{
                 let left=max(file.start,min(right-c2step(file.ptr),end))
                 setRange(left,right-left)
-            }else if abs(start-right)<10*scale{
+            }else if resize && abs(start-right)<=5*scale{
                 setRange(original.left,min(file.start+file.duration,end)-original.left)
-            }else if original.span<file.duration && start>original.left && start<right{
+            }else if original.span<file.duration && start>=original.left-2*scale && start<=right+2*scale{
                 setRange(original.left+end-start,original.span)
-            }else{setRange(min(end,start),abs(end-start))}
-        }.onEnded{_ in drag=nil}
+            }else if abs(end-start)>=3*scale{setRange(min(end,start),abs(end-start))}
+        }.onEnded{v in
+            defer{drag=nil}
+            guard let original=drag,abs(v.translation.width)<3 else{return}
+            let t=file.start+file.duration*v.startLocation.x/width
+            let pad=5*file.duration/width
+            if original.span<file.duration && t>=original.left-pad && t<=original.left+original.span+pad{return}
+            setRange(t-original.span/2,original.span);cursor=snapped(t)
+        }
     }
     private func pan(_ width:Double)->some Gesture{
         DragGesture().onChanged{v in
@@ -271,7 +478,7 @@ struct GraphViewer:View {
                 let a=file.nearest(original.left+original.span*v.startLocation.x/width)
                 let b=file.nearest(original.left+original.span*v.location.x/width)
                 interval=min(a,b)...max(a,b);cursor=b;totals=nil
-            }else{setRange(original.left-original.span*v.translation.width/width,original.span)}
+            }else{setRange(original.left-original.span*v.translation.width/width,original.span);cursor=snapped(range.left+range.span*v.location.x/width)}
         }.onEnded{_ in
             drag=nil
             if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
@@ -280,75 +487,108 @@ struct GraphViewer:View {
     private var pinch:some Gesture{
         MagnifyGesture().onChanged{v in
             let initial=drag ?? range
-            drag=initial;zoom(1/v.magnification,v.startAnchor.x,initial)
+            drag=initial;zoom(1/v.magnification,v.startAnchor.x,initial);cursor=snapped(range.left+range.span*v.startAnchor.x)
         }.onEnded{_ in drag=nil}
     }
-    private func graph(_ width:Double)->some View{
-        let config=Projection(bits:mask,mode:mode,width:Int(width),smooth:smooth,left:range.left,span:range.span,pins:limits)
-        let nav=Projection(bits:mask,mode:3,width:Int(width),smooth:false,left:file.start,span:file.duration,pins:Array(repeating:"",count:12))
-        return VStack(spacing:4){
-            ZStack{
-                if let chart{plot(chart)}else{ProgressView()}
-            }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
-            .onContinuousHover{phase in
-                switch phase{
-                case .active(let p):
-                    hover=min(1,max(0,p.x/width))
-                    if drag==nil{cursor=file.nearest(range.left+range.span*p.x/width)}
-                case .ended:hover=nil
-                }
-            }.gesture(pan(width)).simultaneousGesture(pinch)
-            .onTapGesture(count:2){fit()}.onTapGesture{focused=true}
-            .task(id:config){
-                let result=await worker.render(file,config)
-                if !Task.isCancelled{chart=result}
+    private func tooltip(_ data:Traces,_ width:Double)->some View{
+        let w=min(250,max(110,floor(width/2)-16))
+        let x=file.count==1 ? width/2:cursorAnchor*width
+        let left=x<=width/2 ? x+12:x-12-w
+        return VStack(alignment:.leading,spacing:0){
+            Text("Elapsed   "+clockText(file.at(cursor,7))).fontWeight(.medium).frame(height:33)
+            Divider().padding(.bottom,4)
+            ForEach(data.config.visible,id:\.self){k in
+                let v=file.at(cursor,k)
+                let a=data.axes[k]
+                let mark=mode != 0 ? "":v<a.low ? "↓ ":v>a.high ? "↑ ":""
+                HStack(spacing:3){
+                    Text(w<179 ? units[k]:channels[k]).font(.callout)
+                    Spacer(minLength:1)
+                    Text(mark+metric(v,k)).fontWeight(.semibold)
+                }.frame(height:25).foregroundStyle(palette[k])
             }
-            .overlay(alignment:.topLeading){
-                if let hover,drag==nil{
-                    VStack(alignment:.leading,spacing:4){
-                        Text(clockText(file.at(cursor,7))).bold()
-                        ForEach(config.visible,id:\.self){k in
-                            HStack{
-                                Text(channels[k]);Spacer()
-                                Text(num(file.at(cursor,k),k==3 ? 6:4)+" "+units[k])
-                            }.foregroundStyle(inks[k])
-                        }
-                    }.font(.callout.monospacedDigit()).frame(width:175).padding(10)
-                     .background(surface,in:RoundedRectangle(cornerRadius:12))
-                     .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.primary.opacity(0.2)))
-                     .offset(x:hover>0.5 ? 10 : width-205,y:10).allowsHitTesting(false)
-                }
+        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        .padding(.horizontal,12).padding(.bottom,9).frame(width:w)
+        .background(Midnight.rgb(0x080E16).opacity(reduced || contrast == .increased ? 1:0.94),in:RoundedRectangle(cornerRadius:14))
+        .overlay(RoundedRectangle(cornerRadius:14).stroke(contrast == .increased ? pale:Midnight.rgb(0x475363)))
+        .offset(x:left,y:10).allowsHitTesting(false)
+    }
+    private func mainPlot(_ width:Double)->some View{
+        ZStack{
+            if let chart{plot(chart,width)}else{ProgressView()}
+        }.frame(width:width).frame(maxHeight:.infinity).contentShape(Rectangle())
+        .onContinuousHover{phase in
+            switch phase{
+            case .active(let p):
+                guard active == .active else{return}
+                NSCursor.crosshair.set()
+                let f=min(1,max(0,p.x/width))
+                hover=f;plotWidth=width
+                if drag==nil{cursor=snapped(range.left+range.span*f)}
+            case .ended:hover=nil;NSCursor.arrow.set()
             }
-            .overlay(alignment:.leading){
-                if let chart{AxisLabels(traces:chart,stacked:stacked).offset(x:-102).allowsHitTesting(false)}
-            }
-            HStack{
-                Text(clockText(range.left))
-                Spacer()
-                if let data=chart{
-                    if !data.axes.contains(where:{$0.present != 0}){Text("No readings")}
-                    else if !data.axes.contains(where:{$0.active != 0}){Text("No activity here")}
-                    else if data.clipped>0{Text("\(data.clipped) outside scale").foregroundStyle(.orange)}
-                    else if mode==0 && limits.contains(where:{!$0.isEmpty}){Text("Manual limits active")}
-                }
-                Spacer()
-                Text(clockText(range.left+range.span))
-            }.font(.callout.monospacedDigit())
-            ZStack{
-                if let overview{Plot(traces:overview,stacked:false)}
-                let w=range.span*width/file.duration
-                let start=(range.left-file.start)*width/file.duration
+        }.gesture(pan(width)).simultaneousGesture(pinch)
+        .onTapGesture(count:2){p in
+            cursor=snapped(range.left+range.span*p.x/width)
+            zoom(0.5,cursorAnchor,range)
+        }.onTapGesture{focused=true}
+        .overlay(alignment:.topLeading){
+            if let chart,hover != nil,drag==nil,highlight==nil,active == .active{tooltip(chart,width)}
+        }
+    }
+    private func strip(_ width:Double,_ height:Double)->some View{
+        let w=range.span*width/file.duration
+        let start=(range.left-file.start)*width/file.duration
+        return ZStack(alignment:.leading){
+            if let overview{Plot(traces:overview,stacked:false,single:file.count==1,cursor:file.at(cursor,6))}
+            if zoomed{
                 HStack(spacing:0){
-                    Color.black.opacity(0.4).frame(width:max(0,start))
-                    RoundedRectangle(cornerRadius:4).strokeBorder(aqua,lineWidth:2).frame(width:w)
-                    Color.black.opacity(0.4).frame(width:max(0,width-start-w))
-                }.allowsHitTesting(false)
-            }.frame(maxWidth:.infinity).frame(height:52).contentShape(Rectangle())
-            .gesture(overviewDrag(width)).onTapGesture(count:2){fit()}
-            .task(id:nav){
-                let result=await worker.render(file,nav)
-                if !Task.isCancelled{overview=result}
+                    Color.black.opacity(0.7).frame(width:max(0,start))
+                    RoundedRectangle(cornerRadius:3).fill(aqua.opacity(0.21)).stroke(Color.cyan,lineWidth:2.5).frame(width:w)
+                    Color.black.opacity(0.7).frame(width:max(0,width-start-w))
+                }
+                ForEach(0..<2,id:\.self){i in
+                    RoundedRectangle(cornerRadius:3).fill(Midnight.rgb(0xB3F5FF)).frame(width:7,height:26)
+                        .offset(x:start+Double(i)*w-3.5)
+                }
             }
+        }.frame(width:width,height:height).clipShape(RoundedRectangle(cornerRadius:5))
+        .overlay(RoundedRectangle(cornerRadius:5).stroke(Midnight.rgb(0x49586B)))
+        .contentShape(Rectangle()).gesture(overviewDrag(width)).simultaneousGesture(TapGesture(count:2).onEnded{fit()})
+        .onContinuousHover{phase in
+            if case .active(let p)=phase{
+                if zoomed && w>20 && min(abs(p.x-start),abs(p.x-start-w))<=5{NSCursor.resizeLeftRight.set()}
+                else if zoomed && p.x>=start && p.x<=start+w{NSCursor.openHand.set()}
+                else{NSCursor.crosshair.set()}
+            }else{NSCursor.arrow.set()}
+        }
+    }
+    private func graph(_ size:CGSize)->some View{
+        let width=max(1,Double(size.width)-20)
+        let stripHeight=min(54,max(42,Double(size.height)-184))
+        let height=max(60,Double(size.height)-stripHeight-78)
+        let div=min(9,max(4,Int(height/55)))
+        let config=Projection(bits:mask,mode:mode,width:Int(width),divisions:div,smooth:smooth,left:range.left,span:range.span,pins:limits)
+        let nav=Projection(bits:mask,mode:3,width:Int(width),divisions:div,smooth:false,left:file.start,span:file.duration,pins:Array(repeating:"",count:12))
+        let left=chart?.margin(stacked,false) ?? 0
+        let right=chart?.margin(stacked,true) ?? 0
+        let w=max(1,width-left-right)
+        return VStack(spacing:4){
+            HStack(spacing:0){
+                if let chart{AxisLabels(traces:chart,stacked:stacked,right:false)}
+                mainPlot(w)
+                if let chart{AxisLabels(traces:chart,stacked:stacked,right:true)}
+            }.padding(.top,32)
+            TimeLabels(times:times).padding(.leading,left).padding(.trailing,right)
+            strip(width,stripHeight)
+        }.padding(10).background(panel,in:RoundedRectangle(cornerRadius:18))
+        .overlay(RoundedRectangle(cornerRadius:18).stroke(Midnight.border))
+        .task(id:config){
+            let result=await worker.render(file,config)
+            if !Task.isCancelled{chart=result}
+        }.task(id:nav){
+            let result=await worker.render(file,nav)
+            if !Task.isCancelled{overview=result}
         }
     }
     private var readout:some View{
@@ -377,6 +617,7 @@ struct GraphViewer:View {
                     Text(summary)
                 }
             }.font(.callout)
+            if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
             if !info(2).isEmpty{Text(info(2)).font(.caption)}
         }.monospacedDigit()
     }
@@ -393,19 +634,40 @@ struct GraphViewer:View {
     }
     var body:some View{
         VStack{
+            HStack{
+                Image(systemName:"chart.xyaxis.line").foregroundStyle(aqua)
+                Text(info(1)).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(info(1))
+                Spacer()
+                Button("Peak"){choose(Int(c2peak(file.ptr)))}
+                Toggle("Stacked",isOn:$stacked)
+                Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
+                    .labelsHidden().pickerStyle(.segmented).frame(width:140)
+                    .help("Smooth nearby samples on the plot. Inspection and cumulative measurements stay raw.")
+            }.frame(height:32)
             tiles
             controls
-            GeometryReader{proxy in graph(max(1,proxy.size.width-102)).padding(.leading,102)}
+            GeometryReader{proxy in graph(proxy.size)}
             readout
             Text("Hover to inspect • Scroll or pinch to zoom • Drag to pan • Shift-drag to measure • Option-click to isolate").font(.caption).foregroundStyle(.secondary)
-        }.padding().navigationTitle(info(1))
+        }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
+        .navigationTitle("Recording")
         .toolbar{
-            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"xmark"){dismissWindow(id:"viewer")}}
+            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){dismissWindow(id:"viewer")}}
             ToolbarItemGroup(placement:.primaryAction){
+            Button("Open CSV",systemImage:"folder"){c2action(20)}
             Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
-                    let image=VStack{tiles;HStack(spacing:0){AxisLabels(traces:chart,stacked:stacked);plot(chart)}.frame(height:680);Text(clockText(range.left)+" – "+clockText(range.left+range.span))}.padding()
+                    let w=1260-chart.margin(stacked,false)-chart.margin(stacked,true)
+                    let image=VStack{
+                        tiles
+                        HStack(spacing:0){
+                            AxisLabels(traces:chart,stacked:stacked,right:false)
+                            plot(chart,w).frame(width:w)
+                            AxisLabels(traces:chart,stacked:stacked,right:true)
+                        }.frame(height:630).padding(.top,30)
+                        TimeLabels(times:times).frame(width:w).offset(x:(chart.margin(stacked,false)-chart.margin(stacked,true))/2)
+                    }.padding()
                     exportPNG(image,size:CGSize(width:1300,height:820))
                 }
             }.disabled(chart==nil)
@@ -418,6 +680,9 @@ struct GraphViewer:View {
             case .leftArrow:choose(cursor-1)
             case .rightArrow:choose(cursor+1)
             case "0":fit()
+            case "+","=":zoom(0.5,cursorAnchor,range)
+            case "-":zoom(2,cursorAnchor,range)
+            case .escape:if settings{settings=false}else{dismissWindow(id:"viewer")}
             default:
                 guard let n=Int(press.characters),(1...6).contains(n) else{return .ignored}
                 toggle(n-1)
@@ -428,8 +693,12 @@ struct GraphViewer:View {
             wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){event in
                 guard let anchor=hover,event.window==NSApp.keyWindow,!settings else{return event}
                 if abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY){
-                    setRange(range.left-event.scrollingDeltaX*range.span/800,range.span)
-                }else{zoom(exp(-event.scrollingDeltaY*0.015),anchor,range)}
+                    setRange(range.left-event.scrollingDeltaX*(event.hasPreciseScrollingDeltas ? 1:18)*range.span/plotWidth,range.span)
+                }else{
+                    let delta=event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? 0.012:0.18)
+                    zoom(exp(-min(0.8,max(-0.8,delta))),anchor,range)
+                }
+                cursor=snapped(range.left+anchor*range.span)
                 return nil
             }
         }.onDisappear{if let wheel{NSEvent.removeMonitor(wheel);self.wheel=nil}}

@@ -22,17 +22,21 @@ typedef struct {C2Emit out;void *ctx;int k;} Destination;
 static void emitToSwift(void *ptr,int i,int start,int edge,double x,double y){
  Destination *d=ptr;d->out(d->ctx,d->k,start?10+edge:edge,x,y);
 }
-int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left,double span,int width,C2Axis *axes,C2Emit callback,void *ctx){
+int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left,double span,int width,int div,C2Axis *axes,C2Emit callback,void *ctx){
  Series s=*(Series*)p;
  int l=lowerIndex(s,left,0),r=lowerIndex(s,left+span,1),count=0;
  double *scratch=mode==AUTO_RANGE?malloc(sizeof(double)*(r-l)):NULL;
  unsigned char *seen=mode==AUTO_RANGE?calloc(r-l,1):NULL;
  for(int k=0;k<6;k++)if(bits&(1<<k)){
-  Band b=boundsFor(s,k,l,r,mode,pins[k*2],pins[k*2+1],scratch,4);
-  axes[k]=(C2Axis){b.low,b.high,b.present,b.active};
-  if(seen)for(int i=l;i<r;i++)if(!seen[i-l]&&side(b,value(s,i,k))){seen[i-l]=1;count++;}
+  Band b=boundsFor(s,k,l,r,mode,pins[k*2],pins[k*2+1],scratch,div,bits);
+  axes[k]=(C2Axis){b.low,b.high,b.lo,b.hi,b.present,b.active,0,0};
+  if(mode==AUTO_RANGE)for(int i=l;i<r;i++){
+   int edge=side(b,value(s,i,k));if(!edge)continue;
+   if(edge<0)axes[k].below++;else axes[k].above++;
+   if(seen&&!seen[i-l]){seen[i-l]=1;count++;}
+  }
   Destination d={callback,ctx,k};
-  emitPath(s,k,b,l,r,left,span,width,smooth,emitToSwift,&d);
+  emitPath(s,k,b,l,r,left,span,width,smooth,mode==AUTO_RANGE&&(isfinite(pins[k*2])||isfinite(pins[k*2+1])),emitToSwift,&d);
  }
  free(seen);free(scratch);return count;
 }

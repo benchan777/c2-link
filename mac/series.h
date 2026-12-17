@@ -36,7 +36,7 @@ bad:free(v);return 0;
 static int nearest(Series s,double time){
  int l=0,r=s.n-1;
  while(l<r){int m=(l+r)/2;if(s.v[m].t<time)l=m+1;else r=m;}
- return l&&time-s.v[l-1].t<s.v[l].t-time?l-1:l;
+ return l&&time-s.v[l-1].t<=s.v[l].t-time?l-1:l;
 }
 typedef struct {double wh,peak,avg,mah;} Range;
 static Range measures(Series s,int l,int r){
