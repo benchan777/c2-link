@@ -40,15 +40,23 @@ private final class Traces:@unchecked Sendable {
         clipped=c2render(file.ptr,Int32(config.bits),Int32(config.mode),limits,config.smooth ? 1:0,config.left,config.span,Int32(config.width),&result,{context,index,code,x,y in
             let t=Unmanaged<Traces>.fromOpaque(context!).takeUnretainedValue()
             let k=Int(index),point=CGPoint(x:x,y:y)
-            if code>=9{t.lines[k].move(to:point)}else{t.lines[k].addLine(to:point)}
+            if code>=9{t.lines[k].move(to:point);t.lines[k].addLine(to:point)}else{t.lines[k].addLine(to:point)}
             if code != 0 && code != 10{t.edges[k].append(point)}
         },ctx)
         axes=result
     }
 }
+// During continuous zoom skip queued work for superseded viewports.
+private actor Projector {
+    func render(_ file:Snapshot,_ config:Projection)->Traces?{
+        guard !Task.isCancelled else{return nil}
+        return Traces(file,config)
+    }
+}
 private struct Plot:View{
     let traces:Traces
     let stacked:Bool
+    var values:[Double]=[]
     var cursor:Double?
     var reference:Double?
     var interval:ClosedRange<Double>?
@@ -76,8 +84,13 @@ private struct Plot:View{
                 let axis=traces.axes[k]
                 guard axis.present != 0 else{continue}
                 let transform=CGAffineTransform(a:w,b:0,c:0,d:area.height,tx:0,ty:area.minY)
-                c.stroke(traces.lines[k].applying(transform),with:.color(inks[k]),lineWidth:mini ? 1:1.5)
+                c.stroke(traces.lines[k].applying(transform),with:.color(inks[k]),style:StrokeStyle(lineWidth:mini ? 1:1.5,lineCap:.round))
                 if !mini{
+                    if let cursor,values.indices.contains(k),values[k].isFinite {
+                        let level=(axis.max-values[k])/(axis.max-axis.min)
+                        let point=CGPoint(x:x(cursor),y:Double(area.minY)+Double(area.height)*min(1,max(0,level)))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(inks[k]))
+                    }
                     for edge in traces.edges[k]{
                         let p=edge.applying(transform),dy:Double=edge.y==0 ? 5:-5
                         var mark=Path()
@@ -118,6 +131,7 @@ struct GraphViewer:View {
     @State private var totals:C2Totals?
     @State private var range:WindowRange
     @State private var drag:WindowRange?
+    @State private var worker=Projector()
     @State private var wheel:Any?
     @State private var hover:Double?
     @State private var chart:Traces?
@@ -165,7 +179,7 @@ struct GraphViewer:View {
         for k in 0..<6{
             let a=draft[k*2],b=draft[k*2+1]
             for s in [a,b] where !s.isEmpty{guard let v=Double(s),v.isFinite,abs(v)<1e12 else{return false}}
-            if let l=Double(a),let u=Double(b),u<=l{return false}
+            if let l=Double(a),let u=Double(b),u-l<max(1,abs(l),abs(u))*1e-12{return false}
         }
         return true
     }
@@ -203,7 +217,7 @@ struct GraphViewer:View {
         }
     }
     private func plot(_ data:Traces)->Plot{
-        Plot(traces:data,stacked:stacked,cursor:file.at(cursor,6),reference:reference.map{file.at($0,6)},interval:interval.map{file.at($0.lowerBound,6)...file.at($0.upperBound,6)})
+        Plot(traces:data,stacked:stacked,values:(0..<6).map{file.at(cursor,$0)},cursor:file.at(cursor,6),reference:reference.map{file.at($0,6)},interval:interval.map{file.at($0.lowerBound,6)...file.at($0.upperBound,6)})
     }
     private func overviewDrag(_ width:Double)->some Gesture{
         DragGesture().onChanged{v in
@@ -260,14 +274,18 @@ struct GraphViewer:View {
             }.gesture(pan(width)).simultaneousGesture(pinch)
             .onTapGesture(count:2){fit()}.onTapGesture{focused=true}
             .task(id:config){
-                let task=Task.detached(priority:.userInitiated){[file] in Traces(file,config)}
-                let result=await task.value
+                let result=await worker.render(file,config)
                 if !Task.isCancelled{chart=result}
             }
             HStack{
                 Text(clockText(range.left))
                 Spacer()
-                if let data=chart,data.clipped>0{Text("\(data.clipped) outside scale").foregroundStyle(.orange)}
+                if let data=chart{
+                    if !data.axes.contains(where:{$0.present != 0}){Text("No readings")}
+                    else if !data.axes.contains(where:{$0.active != 0}){Text("No activity here")}
+                    else if data.clipped>0{Text("\(data.clipped) outside scale").foregroundStyle(.orange)}
+                    else if mode==0 && limits.contains(where:{!$0.isEmpty}){Text("Manual limits active")}
+                }
                 Spacer()
                 Text(clockText(range.left+range.span))
             }.font(.caption.monospacedDigit())
@@ -279,20 +297,22 @@ struct GraphViewer:View {
             }.frame(maxWidth:.infinity).frame(height:52).contentShape(Rectangle())
             .gesture(overviewDrag(width)).onTapGesture(count:2){fit()}
             .task(id:nav){
-                let result=await Task.detached{[file] in Traces(file,nav)}.value
+                let result=await worker.render(file,nav)
                 if !Task.isCancelled{overview=result}
             }
         }
     }
     private var readout:some View{
-        let wh=file.at(cursor,3),sum=file.total.wh
+        let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
+        let percent=100*wh/sum
+        let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
         let m=totals ?? file.total
         let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"   ")
         return VStack(alignment:.leading,spacing:7){
             HStack{
                 Text(clockText(file.at(cursor,7))).bold()
                 Text(num(wh,6)+" Wh")
-                if sum>0{Text(num(100*wh/sum,2)+"% of total")}
+                if sum>0 && wh.isFinite{Text(share+"% of total")}
                 Spacer()
                 if let ref=reference{Text("Δ "+num(wh-file.at(ref,3),6)+" Wh")}
                 Button(reference==nil ? "Set reference":"Clear reference"){reference=reference==nil ? cursor:nil}

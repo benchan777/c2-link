@@ -3,7 +3,6 @@ static NSString *usbStatus;
 static USBJob *usbJob;
 static MeterSlot shown[2];
 static int usbBusy,usbLastProgress=-1;
-static void usbUpdate(void){}
 static NSString *meterTotals(void){
  MeterSlot slot=usbJob->slots[usbJob->selected];
  return fmt:@"Meter    %.6f Wh    ·    %.3f mAh",slot.mwh/1000.,slot.mah];
@@ -35,7 +34,7 @@ static void usbBegin(int index){
   shown[i]=(MeterSlot){0};
  }
  usbStop=0;usbReady=0;usbStage=0;usbRows=0;usbLastProgress=-1;
- usbBusy=1;usbUpdate();put(&usbStatus,@"Looking for the C2 Pro…");
+ usbBusy=1;put(&usbStatus,@"Looking for the C2 Pro…");
  pthread_t worker;
  if(pthread_create(&worker,NULL,usbWorker,next)){
   usbFail(next,"Cannot start the USB reader.");usbReady=1;
@@ -65,7 +64,7 @@ static void usbTick(void){
  if(!j->error&&j->selected==USB_SCAN_ONLY){
   put(&usbStatus,fmt:@"Scan complete    ·    %u devices    ·    %u matching interfaces    ·    No commands sent",j->devices,j->candidates]);
  }
- usbUpdate();
+
  if(!j->error&&j->selected>=0){
   modal=1;
   if(viewUSB&&page==1)openUSB();else if(!viewUSB)usbSave(0);

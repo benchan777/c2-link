@@ -36,9 +36,9 @@ static int phase,remaining,retries;
 static double deadline,last;
 static C2_Frames queues[16];
 static uint64_t usbID;
-static double lastWatch,lastPaint;
+static double lastWatch;
 static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
-static void navigate(int i){loadToken++;page=i;}
+static void navigate(int i){loadToken++;page=i;if(i!=5){[graphBytes release];graphBytes=nil;}}
 static void watch(void){
  if(!modal)pollGraph();
  double t=now();
@@ -58,9 +58,6 @@ static void act(int a){
  if(a==11&&usbBusy)atomic_store(&usbStop,1);
  if(a>=12&&a<=15&&!usbBusy&&shown[(a-12)/2].n){viewUSB=a%2;usbBegin((a-12)/2);}
  if(a==20)openFile(nil);
- if(a==21)offset-=6;
- if(a==22)offset+=6;
- if(a>=23&&a<29&&offset+a-23<(int)[recent() count])openFile([recent() objectAtIndex:offset+a-23]);
  if(a==30||a==31){
   NSString *key=a==30?@"USBManual":@"NoRetry";
   [[NSUserDefaults standardUserDefaults]setBool:!off(key) forKey:key];
@@ -161,13 +158,13 @@ static C2Controller *controller;
  put(&fileNotice,err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]);
 }
 -(void)noSignal{
- qualityLevel=0;signalAt=0;nextSignal=0;
+ signalAt=0;nextSignal=0;
  put(&signalField,@"Signal    —");
 }
 -(void)peripheral:(CBPeripheral*)p didReadRSSI:(NSNumber*)rssi error:(NSError*)error{
  if(p!=meter||phase!=C2_Live||error||!rssi)return;
  int db=[rssi intValue],q=quality(db);if(!q)return;
- qualityLevel=q;signalAt=now();
+ signalAt=now();
  NSString *names[]={@"—",@"Weak",@"Fair",@"Good",@"Strong"};
 
  put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);

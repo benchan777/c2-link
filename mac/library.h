@@ -3,18 +3,14 @@
 #include <pthread.h>
 #include <stdatomic.h>
 static int sessionKey;
-static double pins[12];
 static int loadToken;
 #include <sys/stat.h>
-static int page,origin,offset,viewUSB,qualityLevel,modal;
+static int page,origin,viewUSB,modal;
 
 
 static Series series;
 static NSString *chartTitle,*recordPath,*destPath;
 static NSData *graphBytes;
-static int cursor,mask=7,selA,selB;
-static double leftT,rightT;
-static Range full;
 static NSString *chartMeter;
 static void setMeter(NSString *m){[m retain];[chartMeter release];chartMeter=m;}
 // Bind local metadata to both the saved path and exact CSV bytes. Never change CSV columns.
@@ -38,7 +34,7 @@ static void remember(NSString *path){
  for(unsigned i=0;i<[old count]&&count<100;i++){
   id v=[old objectAtIndex:i];if(![v isEqual:path])paths[count++]=v;
  }
- [[NSUserDefaults standardUserDefaults]setObject:[NSArray arrayWithObjects:paths count:count] forKey:@"C2RecentCSV"];offset=0;
+ [[NSUserDefaults standardUserDefaults]setObject:[NSArray arrayWithObjects:paths count:count] forKey:@"C2RecentCSV"];
 }
 static void warnCSV(void){put(&problem,@"Cannot open the recording. Choose a seven-column C2 Link or ATK-C file with up to 3 million samples.");}
 static void displayGraph(NSString *title,NSData *data){
