@@ -29,9 +29,19 @@ jobs:
           from pathlib import Path
           report = Path("android/build/test-results/testDebugUnitTest/TEST-app.c2link.monitor.HomeTest.xml")
           suite = xml.parse(report).getroot()
-          assert int(suite.attrib["tests"]) >= 2 and int(suite.attrib["skipped"]) == 0
+          assert int(suite.attrib["tests"]) >= 5 and int(suite.attrib["skipped"]) == 0
           print(suite.attrib["tests"], "Home tests passed")
+          for name in "monitor drawer compact selected expanded viewer landscape usb larger tablet".split():
+              image = Path("android/build/compose-screens") / (name + ".png")
+              assert image.stat().st_size > 1024 and image.read_bytes().startswith(b"\x89PNG"), name
           PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compose-screens
+          path: android/build/compose-screens/*.png
+          compression-level: 0
+          if-no-files-found: error
   portable:
     if: github.workflow == 'Android JVM checks'
     runs-on: ubuntu-latest

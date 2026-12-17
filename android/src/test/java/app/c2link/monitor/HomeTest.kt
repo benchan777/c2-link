@@ -3,6 +3,10 @@ package app.c2link.monitor
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import java.io.File
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
+import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -24,15 +28,62 @@ class HomeTest {
         }
     }
 
+    private fun capture(name: String) {
+        ui.waitForIdle()
+        val bitmap = ui.runOnIdle {
+            val view = if (name=="usb") WindowInspector.getGlobalWindowViews().last { it.isShown }
+                       else ui.activity.window.decorView
+            require(view.width>0 && view.height>0)
+            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+                view.draw(Canvas(it))
+            }
+        }
+        try {
+            val dir = File("build/compose-screens").apply { mkdirs() }
+            File(dir,"$name.png").outputStream().buffered().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    @Test @Config(qualifiers="w360dp-h780dp-night-xxhdpi")
+    fun compactDark() {
+        tap("Monitor")
+        tap("5m")
+        ui.onNodeWithText("5m").assertIsSelected()
+        capture("compact")
+    }
+
+    @Test @Config(qualifiers="w864dp-h1872dp-notnight-mdpi")
+    fun tablet() {
+        tap("Monitor")
+        ui.onNodeWithText("Scan").assertExists()
+        capture("tablet")
+    }
+
+    @Test fun largerText() {
+        RuntimeEnvironment.setFontScale(1.4f)
+        try {
+            ui.activityRule.scenario.recreate()
+            tap("Monitor")
+            ui.onNodeWithText("Scan").assertExists()
+            assertEquals(1.4f,ui.activity.resources.configuration.fontScale,0.01f)
+            capture("larger")
+        } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+
     @Test fun monitorSettingsAndResetConfirmation() {
         tap("Monitor")
         ui.onNodeWithText("Alientek C2 Pro").assertExists()
+        ui.onNodeWithText("Scan").assertExists()
+        capture("monitor")
         tap("5m")
         ui.onNodeWithText("5m").assertIsSelected()
         ui.onNodeWithContentDescription("Reset session").performClick()
         ui.onNodeWithText("Close the current CSV", substring = true).assertExists()
         tap("Cancel")
         ui.onNodeWithContentDescription("Settings").performClick()
+        capture("drawer")
         tap("Appearance")
         tap("Wallpaper colors")
         tap("Dark")
@@ -56,9 +107,11 @@ class HomeTest {
         tap("Select")
         tap("Select all")
         ui.onNodeWithText("1 selected").assertExists()
+        capture("selected")
         ui.onNodeWithContentDescription("Clear selection").performClick()
         ui.onNode(row).performClick()
         ui.onNodeWithText("Export CSV").assertExists()
+        capture("expanded")
         tap("Rename")
         ui.onNode(hasSetTextAction()).performTextReplacement("Desk charger")
         ui.onNodeWithText("Save").performClick()
@@ -69,12 +122,25 @@ class HomeTest {
         tap("Ref")
         ui.onNodeWithText("Clear").assertExists()
         ui.onNodeWithText("0.001389 Wh · 50.00%").assertExists()
+        capture("viewer")
         tap("Chart")
         tap("Raw")
         ui.onNodeWithText("Smooth").assertExists()
         tap("Apply")
+        RuntimeEnvironment.setQualifiers("+land")
+        ui.activityRule.scenario.recreate()
+        await("Clear")
+        ui.onNodeWithText("Restore").assertExists()
+        capture("landscape")
+        RuntimeEnvironment.setQualifiers("+port")
+        ui.activityRule.scenario.recreate()
+        await("Clear")
         tap("Back")
         ui.onNodeWithContentDescription("USB recordings & diagnostics").performClick()
         await("Check slots")
+        capture("usb")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        tap("Monitor")
+        ui.onNodeWithText("Scan").assertExists()
     }
 }
