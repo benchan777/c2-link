@@ -21,6 +21,7 @@ class Routes {
     var graphPath by mutableStateOf("")
     var transferring=false
     var current:File?=null
+    val ranks=mutableStateMapOf<String,Int>()
     val devices=mutableStateMapOf<String,String>()
     var scan by mutableStateOf("")
     fun notice(s:String){message=s}
@@ -28,8 +29,8 @@ class Routes {
     fun graph(f:File){title="";graphPath=f.name}
     fun file(f:File){current=f;show("Recording")}
     fun scanStatus(s:String){scan=s}
-    fun beginScan(){devices.clear();scan="Scanning for C2 Pro…";show("Bluetooth")}
-    fun found(id:String,label:String){devices[id]=label}
+    fun beginScan(){devices.clear();ranks.clear();scan="Scanning for C2 Pro…";show("Bluetooth")}
+    fun found(id:String,label:String,rank:Int){if(rank>=(ranks[id]?:0)){ranks[id]=rank;devices[id]=label}}
     fun endScan(){scan=if(devices.isEmpty())"No meter found. Close other Bluetooth clients and retry." else "Select your C2 Pro"}
 }
 
@@ -57,7 +58,7 @@ class Routes {
                 "Reset session"->Text("Close the current CSV and start a paused session? Saved recordings stay available.")
                 "Bluetooth"->{
                     Text(r.scan)
-                    r.devices.forEach{(id,name)->TextButton({close();h.start(id)}){Text(name+"\n"+id)}}
+                    r.devices.entries.sortedByDescending{r.ranks[it.key]?:0}.forEach{(id,name)->TextButton({close();h.start(id)}){Text(name+"\n"+id)}}
                 }
                 "Sample rate"->Engine.rates.forEachIndexed{i,v->
                     TextButton({h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh();close()}){Text(v+" SPS"+if(h.s?.rate==i)" ✓" else "")}
@@ -108,18 +109,24 @@ class Routes {
     val uri=Uri.parse("package:"+h.packageName)
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text("Monitoring settings",style=MaterialTheme.typography.headlineSmall)
+            Text("Settings",style=MaterialTheme.typography.headlineSmall)
+            Text("Live monitoring",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+            ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-connect",Modifier.weight(1f));Switch(auto,{auto=it})}
             Row(verticalAlignment=Alignment.CenterVertically){Text("Keep screen on",Modifier.weight(1f));Switch(awake,{awake=it})}
+            }}
+            Text("Background recording",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
             if(!pm.isIgnoringBatteryOptimizations(h.packageName)){
                 Text("For long screen-off sessions, optionally allow unrestricted background use. This may increase battery use.")
                 OutlinedButton({runCatching{h.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,uri))}.onFailure{h.say("Open App permissions & battery instead.")}}){Text("Request battery exemption")}
             }else Text("Battery exemption active")
             TextButton({h.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,uri))}){Text("App permissions & battery")}
-            Text("Threshold alerts · leave blank to disable")
+            HorizontalDivider()
+            Text("Threshold alerts",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+            Text("Leave a field blank to disable its alert.",style=MaterialTheme.typography.bodyMedium)
             val limits=values.map{if(it.isBlank())0f else it.trim().replace(',','.').toFloatOrNull()?:Float.NaN}
             fun invalid(i:Int)=!limits[i].isFinite() || limits[i]<0 || (i<2&&limits[i]>100)
-            keys.indices.forEach{i->OutlinedTextField(values[i],{values[i]=it},label={Text(labels[i])},singleLine=true,isError=invalid(i))}
+            keys.indices.forEach{i->OutlinedTextField(values[i],{values[i]=it},Modifier.fillMaxWidth(),label={Text(labels[i])},singleLine=true,isError=invalid(i))}
             Button({
                 val edit=h.prefs.edit().putBoolean("auto",auto).putBoolean("awake",awake)
                 keys.forEachIndexed{i,k->edit.putFloat(k,limits[i])}

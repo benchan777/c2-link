@@ -30,7 +30,7 @@ private val grid=Color(0xff34495e)
 private fun number(v:Double)=if(v.isFinite())java.math.BigDecimal.valueOf(v).round(java.math.MathContext(6)).stripTrailingZeros().toPlainString() else "—"
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
 private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
-    drawText(m,s,Offset(x,y),style=TextStyle(fontSize=10.sp,color=color),maxLines=1,softWrap=false)
+    drawText(m,s,Offset(x,y),style=TextStyle(fontSize=12.sp,color=color),maxLines=1,softWrap=false)
 }
 
 @Composable fun LiveGraph(h:Home){
@@ -41,7 +41,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     val measure=rememberTextMeasurer()
     Column(Modifier.padding(12.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
-            Text(Engine.fmt("Live traces · %.1f s", (v?.span?:60000.0)/1000.0)+if(frozen==null&&h.s?.fresh()==true)Engine.fmt(" · %.2f SPS",h.s.e.sps()) else "",Modifier.weight(1f))
+            Text(Engine.fmt("Live traces · %.1f s", (v?.span?:60000.0)/1000.0)+if(frozen==null&&h.s?.fresh()==true)Engine.fmt(" · %.2f SPS received",h.s.e.sps()) else "",Modifier.weight(1f))
             if(frozen!=null)TextButton({frozen=null}){Text("Go live",color=tint[0])}
         }
         Canvas(Modifier.fillMaxWidth().height(194.dp).pointerInput(Unit){
@@ -50,7 +50,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                 if(e.graph.isEmpty())return null
                 return frozen?:Review(e).also{frozen=it}
             }
-            fun pos(x:Float)=((x-61.dp.toPx())/max(1f,size.width-61.dp.toPx())).coerceIn(0f,1f).toDouble()
+            fun pos(x:Float)=((x-72.dp.toPx())/max(1f,size.width-72.dp.toPx())).coerceIn(0f,1f).toDouble()
             awaitEachGesture{
                 val down=awaitFirstDown()
                 var old=pos(down.position.x)
@@ -70,7 +70,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                 }while(event.changes.any{it.pressed})
             }
         }){
-            val l=61.dp.toPx()
+            val l=72.dp.toPx()
             val w=size.width-l
             for(k in 0..2){
                 val y=size.height*k/3+6.dp.toPx()
@@ -116,8 +116,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,move:(Int,Window)->Unit){
-    val margin=with(LocalDensity.current){if(nav)0f else 68.dp.toPx()}
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,move:(Int,Window)->Unit){
+    val margin=with(LocalDensity.current){if(nav)0f else 78.dp.toPx()}
     val inset=with(LocalDensity.current){if(nav)4.dp.toPx() else 10.dp.toPx()}
     val viewport=if(nav)Window(data.first.toDouble(),data.durationMs()) else window
     var size by remember{mutableStateOf(IntSize.Zero)}
@@ -135,7 +135,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Canvas(Modifier.fillMaxWidth().height(height).onSizeChanged{size=it}
         .pointerInput(data,nav,margin){
             fun pos(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f).toDouble()
-            var lastTap=0L
+            var lastTap=-1000L;var lastX=0.0
             awaitEachGesture{
                 val down=awaitFirstDown()
                 val base=current
@@ -177,8 +177,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                             data.pick(data.left+data.span*now)
                         }
                     }else if(!pinch&&(drag||!p.pressed)){
-                        if(!drag&&p.uptimeMillis-lastTap<280){data.full();lastTap=0}
-                        else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)}}
+                        if(!drag&&p.uptimeMillis-lastTap<280&&abs(x-lastX)<.08){data.full();lastTap=0}
+                        else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;lastX=x;haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)}}
                     }
                     if(drag||nav||!p.pressed){event.changes.forEach{it.consume()};send(data.at,Window(data.left,data.span))}
                 }while(event.changes.any{it.pressed})
@@ -209,19 +209,31 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             drawRect(shade,Offset(x+dx,0f),Size(max(0f,w-x-dx),this.size.height))
             drawRect(tint[0],Offset(x,0f),Size(dx,this.size.height),style=Stroke(2.dp.toPx()))
         }
+        if(ref>=0){
+            val fx=margin+w*((data.time(ref)-r.frame.left)/r.frame.span).toFloat()
+            if(fx in margin..this.size.width)drawLine(tint[0],Offset(fx,0f),Offset(fx,this.size.height),1.5.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),4.dp.toPx())))
+        }
         val frac=if(data.size==1).5 else (data.time(index)-r.frame.left)/r.frame.span
         if(frac in 0.0..1.0){
             val x=margin+w*frac.toFloat()
-            drawLine(Color.White,Offset(x,0f),Offset(x,this.size.height))
+            drawLine(Color.White,Offset(x,0f),Offset(x,this.size.height),1.dp.toPx())
             if(!nav)for(t in r.traces){
                 val v=data.value(index,t.k)
-                if(v.isFinite())drawCircle(tint[t.k],3.dp.toPx(),Offset(x,t.top+r.frame.axes[t.k].y(v,v).toFloat()*t.height))
+                if(v.isFinite()){
+                    val point=Offset(x,t.top+r.frame.axes[t.k].y(v,v).toFloat()*t.height)
+                    drawCircle(paper,6.dp.toPx(),point)
+                    drawCircle(tint[t.k],4.dp.toPx(),point)
+                }
             }
         }
     }
     if(!nav)model?.frame?.let{f->
-        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} off-scale samples · use Fit all",color=tint[2],fontSize=12.sp)
-        if(!stack&&mask.countOneBits()>1)Text((0..5).mapNotNull{k->f.axes[k]?.let{number(it.bottom)+"–"+number(it.top)+" "+Focus.units[k]}}.joinToString("   "),fontSize=11.sp)
+        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · use Fit Y",color=tint[2],fontSize=12.sp)
+        if(!stack&&mask.countOneBits()>1)Text(buildAnnotatedString{
+            for(k in 0..5)f.axes[k]?.let{axis->withStyle(SpanStyle(color=tint[k])){
+                append(number(axis.bottom)+"–"+number(axis.top)+" "+Focus.units[k]+"   ")
+            }}
+        },fontSize=12.sp)
     }
 }
 
@@ -262,7 +274,11 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     var full by remember(landscape){mutableStateOf(landscape)}
     val layer=rememberGraphicsLayer()
     val scope=rememberCoroutineScope()
-    fun move(i:Int,w:Window){left=w.left;span=w.span;index=i}
+    fun move(i:Int,w:Window){
+        left=w.left;span=w.span
+        s.pick(s.time(i).toDouble().coerceIn(left,left+span))
+        index=s.at
+    }
     fun step(i:Int){
         index=i.coerceIn(0,s.size-1)
         val t=s.time(index).toDouble()
@@ -313,22 +329,24 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }
         CompositionLocalProvider(LocalContentColor provides Color.White){
             Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(paper,MaterialTheme.shapes.medium).padding(9.dp)){
-                Text(time(left.toLong())+" – "+time((left+span).toLong())+" · "+Focus.modes[mode]+if(smooth)" · Smooth" else "",fontSize=11.sp)
-                val height=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else (config.screenHeightDp-485).coerceIn(210,470)
-                Chart(s,w,index,mask,mode,pins,stack,smooth,false,height.dp,::move)
-                Chart(s,w,index,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,::move)
-                Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=11.sp)
-                Text(s.wh(index)+" · "+s.share(index),color=tint[0],fontSize=13.sp)
+                Text(time(left.toLong())+" – "+time((left+span).toLong())+" · "+Focus.modes[mode]+if(smooth)" · Smooth" else "",fontSize=12.sp)
+                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else (config.screenHeightDp-535).coerceIn(210,470)
+                val height=if(stack)max(available,mask.countOneBits()*92) else available
+                Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,::move)
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,::move)
+                Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
+                if(full)Text(s.wh(index)+" · "+s.share(index),color=tint[0],fontSize=14.sp)
             }
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
             TextButton({zoom(.5)}){Text("−")}
-            TextButton({zoom(0.0)}){Text("Full range")}
+            FilledTonalButton({zoom(0.0)}){Text("Fit all")}
             TextButton({zoom(2.0)}){Text("+")}
-            TextButton({export()}){Text("Export PNG")}
+            TextButton({step(s.peak)}){Text("Peak")}
         }
         Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
         h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
+        TextButton({export()}){Text("Export PNG")}
         Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
         Text("Percentage uses calculated energy. Drag to inspect, pinch to zoom or double-tap to reset. Drag the overview to select or move a range. Hold a trace to isolate it.",style=MaterialTheme.typography.bodySmall)
     }
@@ -336,8 +354,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
         Column(Modifier.weight(1f)){
-            Text(time(s.raw(index))+" · #"+(index+1),fontSize=12.sp)
-            Text(s.wh(index)+" · "+s.share(index),fontFamily=FontFamily.Monospace,fontSize=13.sp)
+            Text(time(s.raw(index))+" · Sample "+(index+1),style=MaterialTheme.typography.labelMedium)
+            Text(s.wh(index)+" · "+s.share(index)+if(total>0)" of total" else "",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
         }
         TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp)}
@@ -358,7 +376,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}
                     }
-                    Text("Limits apply in Auto. Leave either side blank to follow the data.")
+                    Text("Limits apply in Adaptive. Leave either side blank to follow the data.")
                     for(k in 0..5){
                         Text(Focus.names[k]+" · "+Focus.units[k])
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){

@@ -9,8 +9,8 @@ for name in pause reset usb_test snapshot; do
   "./$name"
 done
 cp paused.csv tests/
-java -m jdk.compiler/com.sun.tools.javac.Main -d tests/out "$root/android/src/main/java/"{Engine,UsbProtocol,BleTrial,Offline,Review,Series,Focus}.java "$root"/tests/*.java
-for test in Test ReviewTest HistoryTest OfflineTest TrialTest UsbTest UsbMacTest; do
+java -m jdk.compiler/com.sun.tools.javac.Main -d tests/out "$root/android/src/main/java/"{MeterDiscovery,Engine,UsbProtocol,BleTrial,Offline,Review,Series,Focus}.java "$root"/tests/*.java
+for test in DiscoveryTest Test ReviewTest HistoryTest OfflineTest TrialTest UsbTest UsbMacTest; do
   java -ea -Xmx64m -cp tests/out "app.c2link.monitor.$test"
 done
 java -ea -cp tests/out app.c2link.monitor.EnergyTest tests/paused.csv

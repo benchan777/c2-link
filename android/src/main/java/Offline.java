@@ -7,7 +7,7 @@ import static app.c2link.monitor.Engine.*;
 
 // The BLE envelope is known. The two read payloads and expected fields come from USB.
 final class Offline {
- static final String EXP="C2 Link 2.1 · C2 Pro BLE experiment";
+ static final String EXP="C2 Link 2.2 · C2 Pro BLE experiment";
  static final class Slot{
   final int id,n,type,width;final long ms,seconds;final float mah,mwh;
   Slot(byte[] b){

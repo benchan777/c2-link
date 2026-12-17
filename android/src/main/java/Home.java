@@ -90,8 +90,10 @@ public class Home extends androidx.activity.ComponentActivity {
     if(name==null)name=r.getDevice().getName();
     boolean service=sr!=null&&sr.getServiceUuids()!=null&&sr.getServiceUuids().contains(new ParcelUuid(Monitor.uuid("fff0")));
     String id=r.getDevice().getAddress();
-    if(!service&&(name==null||!name.toUpperCase(Locale.US).contains("C2"))&&!id.equals(prefs.getString("last","")))return;
-    routes.found(id,(name==null?"FFF0 meter":name)+" · "+r.getRssi()+" dBm");
+    int rank=MeterDiscovery.rank(name,service,id.equals(prefs.getString("last","")));
+    if(rank==0)return;
+    String hint=rank==3?" · Last used":rank==1?" · Unverified FFF0":"";
+    routes.found(id,(name==null?"Bluetooth device":name)+hint+" · "+r.getRssi()+" dBm",rank);
    }
    public void onScanFailed(int reason){if(callback==this)routes.scanStatus("Scan failed. Retry in 30 seconds.");}
   };
@@ -116,7 +118,7 @@ public class Home extends androidx.activity.ComponentActivity {
   String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(new Date());
   try{
    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.startsWith("C2 Link 2.1 · USB")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
+    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.startsWith("C2 Link 2.2 · USB")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
   }catch(ActivityNotFoundException ex){pendingReport=null;say("File picker unavailable. Use Copy report.");}
  }
  File saving;
