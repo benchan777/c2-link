@@ -47,7 +47,7 @@ jobs:
             Probe.swift Bridge.o -framework CoreBluetooth -framework IOKit -o C2Probe
           codesign --force --sign - C2Probe
           codesign --verify --strict C2Probe
-          xcrun lipo -verify_arch arm64 C2Probe
+          xcrun lipo C2Probe -verify_arch arm64
           xcrun vtool -show-build C2Probe | tee versions.txt
           grep -Eq 'minos 27\.0(\.0)?$' versions.txt
           grep -Eq 'sdk 26\.1(\.0)?$' versions.txt

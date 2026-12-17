@@ -1,0 +1,1 @@
+<resources><style name="DrawerMotion"><item name="android:windowEnterAnimation">@anim/enter</item><item name="android:windowExitAnimation">@anim/leave</item></style></resources>

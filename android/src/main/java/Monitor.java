@@ -1,0 +1,336 @@
+package app.c2link.monitor;
+import android.app.*;
+import android.bluetooth.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.os.*;
+import java.io.*;
+import java.util.*;
+import java.text.SimpleDateFormat;
+import static app.c2link.monitor.Engine.*;
+
+public class Monitor extends Service {
+ static Monitor live;
+ final Offline offline=new Offline();
+ boolean testing,saving,wasPaused,verifiedLive;
+ long checkedAt;
+ String blocked(){
+  if(testing)return "Request in progress";
+  if(saving)return "Saving CSV…";
+  if(e.recording)return "Stop CSV before testing.";
+  if(!running||phase!=6||!verifiedLive||now()-last>2500)return "Wait for live readings from the C2 Pro.";
+  return "";
+ }
+ BleTrial trial;
+ int negotiatedMtu;
+ String channels="";
+ String channel(BluetoothGattCharacteristic c){
+  String id=c.getUuid().toString();
+  return (id.startsWith("0000")&&id.endsWith("-0000-1000-8000-00805f9b34fb")?id.substring(4,8):id)+"#"+c.getInstanceId();
+ }
+ void probe(int id){probe(id,false);}
+ void probe(int id,boolean compact){
+  if(!blocked().isEmpty())return;
+  if(id>=0&&(offline.slots[id]==null||now()-checkedAt>120000)){
+   offline.clear();offline.message="Check slots again before importing.";return;
+  }
+  long t=now();
+  trial=new BleTrial(offline,id,compact,t);testing=true;wasPaused=e.paused;
+  offline.log(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",Locale.US).format(new Date())+
+    " · Android API "+Build.VERSION.SDK_INT+" · "+Build.MANUFACTURER+" "+Build.MODEL);
+  offline.log("C2 type 778 · service FFF0 · MTU "+(negotiatedMtu==0?"unknown":negotiatedMtu)+
+    " · RSSI "+(rssi==0?"unknown":rssi+" dBm"));
+  offline.log("TX "+channel(tx)+" · "+((tx.getProperties()&4)!=0?"without response":"with response")+" · "+channels);
+  offline.log("Live "+rates[rate]+" SPS · last valid sample "+(t-last)+"ms ago · paused="+wasPaused+
+    " · busy="+busy+" · awaitingReply="+waiting);
+  if(!wasPaused)e.pause(now());
+  notifyDue=widgetDue=0;
+ }
+ void cancelProbe(){
+  if(!testing)return;
+  boolean stream=offline.sent&&offline.selected!=null;
+  trial.abort(now(),"Cancelled. No partial file saved.");endProbe();
+  if(stream)lost();
+ }
+ void endProbe(){
+  if(!testing)return;
+  testing=false;
+  if(!wasPaused&&e.paused)e.pause(now());
+  verifiedLive=false;waiting=false;next=last=now();notifyDue=widgetDue=0;
+  streams.clear();state="Waiting for live data";
+  if(offline.complete&&offline.selected==null)checkedAt=now();
+  prefs.edit().putString("testReport",offline.report()).apply();
+  if(offline.complete&&offline.selected!=null)saveImport(new Offline.Transfer(offline));
+ }
+ void probeTick(long t){
+  byte[] data=trial.next(t,!busy&&!waiting);
+  if(trial.stage==BleTrial.Stage.DONE){
+   boolean reconnect=offline.sent&&!offline.complete&&offline.selected!=null;
+   endProbe();if(reconnect)lost();return;
+  }
+  if(data!=null){
+   streams.clear();busy=true;
+   int code=g.writeCharacteristic(tx,data,(tx.getProperties()&4)!=0?1:2);
+   trial.event(now(),"Android write submission="+code);
+   if(code!=0)lost();
+  }
+ }
+ static synchronized String storeImport(Context context, Offline.Transfer transfer,String source){
+  File dir=Exports.folder(context);
+  SharedPreferences prefs=context.getSharedPreferences("c2",0);
+   File tmp=null;
+   String result;
+   try{
+    String key="import:"+transfer.fingerprint();
+    String old=prefs.getString(key,"");
+    String meter=fmt("%.6f Wh    ·    %.3f mAh",transfer.slot.mwh/1000.,transfer.slot.mah);
+    if(!old.isEmpty()&&new File(dir,old).isFile()){
+     prefs.edit().putString("meter:"+old,meter).apply();
+     result="This recording is already in History.";
+    }
+    else{
+     tmp=File.createTempFile("offline-",".part",dir);
+     Totals totals;
+     try(Writer w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp),"UTF-8"))){
+      totals=transfer.write(w);
+     }
+     String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+     File dest=new File(dir,"C2-Recording-"+stamp+".csv");
+     if(dest.exists()||!tmp.renameTo(dest))throw new IOException();
+     String label=transfer.slot.name()+" · "+source;
+     prefs.edit().putString(key,dest.getName()).putString("meter:"+dest.getName(),meter).putString("label:"+dest.getName(),label).apply();
+     result=label+fmt(" saved in History. Estimated %.6f Wh from %,d samples.",totals.wh,totals.count);
+    }
+   }catch(IOException|RuntimeException ex){
+    result="Import failed. Check storage or copy the report."; 
+   }finally{if(tmp!=null&&tmp.exists())tmp.delete();}
+   return result;
+ }
+ void saveImport(Offline.Transfer transfer){
+  saving=true;offline.message="Converting samples for History…";
+  new Thread(()->{
+   String result=storeImport(this,transfer,"BLE test");
+   String msg=result;
+   h.post(()->{saving=false;offline.message=msg;prefs.edit().putString("testReport",offline.report()).apply();});
+  },"C2 import").start();
+ }
+
+ static UUID uuid(String id){return UUID.fromString("0000"+id+"-0000-1000-8000-00805f9b34fb");}
+ static long now(){return SystemClock.elapsedRealtime();}
+ Handler h=new Handler(Looper.getMainLooper());
+ SharedPreferences prefs;
+ NotificationManager nm;
+ PowerManager.WakeLock lock;
+ Engine e=new Engine();
+ boolean running,known,busy,waiting;
+ String address="",state="Scan for your C2 Pro",error="";
+ int retry,rssi,rate,phase;
+ long next,last,rssiDue,notifyDue,widgetDue,deadline,renew,alertDue,sent;
+ BluetoothGatt g;
+ BluetoothGattCharacteristic tx;
+ ArrayDeque<BluetoothGattCharacteristic> subs=new ArrayDeque<>();
+ Map<Integer,Parser> streams=new HashMap<>();
+ Log session=new Log(),record=new Log();
+ class Log {
+  File file; FileOutputStream out;
+  void append(String kind,String row)throws IOException{
+   if(out==null){
+    String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+    file=new File(Exports.folder(Monitor.this),"C2-"+kind+"-"+stamp+".csv");
+    if(!file.createNewFile()){file=null;throw new IOException();}
+    out=new FileOutputStream(file);out.write(HEADER.getBytes("UTF-8"));
+   }
+   out.write(row.getBytes("UTF-8"));
+  }
+  void close(){try{if(out!=null)out.close();}catch(IOException ex){error="Could not close CSV";}out=null;}
+ }
+ public IBinder onBind(Intent i){return new Binder();}
+ public void onCreate(){
+  super.onCreate();live=this;prefs=getSharedPreferences("c2",0);rate=prefs.getInt("rate",0);
+  nm=getSystemService(NotificationManager.class);
+  nm.createNotificationChannel(new NotificationChannel("meter","Live readings",NotificationManager.IMPORTANCE_LOW));
+  nm.createNotificationChannel(new NotificationChannel("limits","Threshold alerts",NotificationManager.IMPORTANCE_HIGH));
+  lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"C2Link:Monitoring");
+  lock.setReferenceCounted(false);
+ }
+ boolean fresh(){return running&&phase==6&&!e.paused&&e.latest!=null&&!e.cut&&now()-last<=1500;}
+ String status(){if(testing)return "Checking device recordings";return phase==6&&now()-last>1500?"Waiting for data":state;}
+ Notification notice(){
+  String t=fresh()?fmt("%.4f V    %.4f A    %.3f W",e.latest.v[0],e.latest.v[1],e.latest.v[2]):status();
+  Totals x=e.recording?e.rec:e.all;
+  return new Notification.Builder(this,"meter").setSmallIcon(R.drawable.bolt).setContentTitle(t)
+   .setContentText((e.paused?"Paused · ":"")+(e.recording?"Recording":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed)))
+   .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,e.paused?"Resume":"Pause",PendingIntent.getService(this,5,
+    new Intent(this,Monitor.class).setAction(e.paused?"resume":"pause"),PendingIntent.FLAG_IMMUTABLE)).build())
+   .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(MeterWidget.launch(this)).build();
+ }
+ void remember(){prefs.edit().putBoolean("rec",e.recording).putBoolean("pause",e.paused).putBoolean("started",running).putString("target",address).apply();}
+ public int onStartCommand(Intent intent,int flags,int id){
+  if(intent!=null&&intent.getAction()!=null){
+   if(!running){stopSelf();return START_NOT_STICKY;}
+   if((e.paused?"resume":"pause").equals(intent.getAction()))pause();
+   return START_STICKY;
+  }
+  if(running)return START_STICKY;
+  boolean recover=intent==null;
+  String a=recover?prefs.getString("target",""):intent.getStringExtra("meter");
+  if((recover&&!prefs.getBoolean("started",false))||!BluetoothAdapter.checkBluetoothAddress(a)||checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0){stopSelf();return START_NOT_STICKY;}
+  if(!recover&&!a.equals(address))clearSession(prefs.getBoolean("hold",false));
+  address=a;known=a.equals(prefs.getString("last",""));state="Connecting";retry=0;next=0;
+  if(recover){
+   if(prefs.getBoolean("rec",false))e.start();
+   if(prefs.getBoolean("pause",false))e.pause(now());
+   error="Android restarted monitoring. Earlier files are in History.";
+  }
+  running=true;
+  try{startForeground(10,notice(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);}
+  catch(RuntimeException ex){stop("Open the app and reconnect");return START_NOT_STICKY;}
+  remember();tick.run();return START_STICKY;
+ }
+ void toggleRecord(){
+  if(testing)return;
+  if(e.recording){record.close();e.recording=false;}
+  else{record=new Log();e.start();}
+  remember();notifyDue=widgetDue=0;
+ }
+ void pause(){if(testing)return;e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
+ void reset(){if(testing)return;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
+ void clearSession(boolean hold){session.close();record.close();session=new Log();record=new Log();e=Engine.empty(hold,now());error="";remember();notifyDue=widgetDue=0;}
+ void closeGatt(){
+  if(testing){trial.abort(now(),"Link closed. Transfer interrupted.");endProbe();}
+  negotiatedMtu=0;channels="";
+  verifiedLive=false;offline.clear();
+  BluetoothGatt old=g;g=null;phase=0;rssi=0;busy=waiting=false;tx=null;streams.clear();subs.clear();e.cut=true;
+  try{if(old!=null)old.close();}catch(RuntimeException ignore){}
+ }
+ void release(){h.removeCallbacksAndMessages(null);closeGatt();if(lock.isHeld())lock.release();renew=0;}
+ void stop(String reason){
+  running=false;release();state=reason;
+  record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
+  stopForeground(STOP_FOREGROUND_REMOVE);MeterWidget.refresh(this,null);stopSelf();
+ }
+ public void onDestroy(){live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
+ void lost(){
+  closeGatt();
+  if(!known&&!e.recording&&retry>=2){stop("No response. Disconnect other clients and scan again.");return;}
+  next=now()+Math.min(8000,500L<<Math.min(4,retry++));state="Reconnecting · attempt "+retry;widgetDue=0;
+ }
+ void discover(){phase=2;deadline=now()+9000;if(!g.discoverServices())lost();}
+ void subscribe(){
+  if(subs.isEmpty()){phase=4;state="Checking device type";deadline=now()+5000;send(0);return;}
+  BluetoothGattCharacteristic c=subs.remove();
+  BluetoothGattDescriptor d=c.getDescriptor(uuid("2902"));
+  if(!g.setCharacteristicNotification(c,true)||g.writeDescriptor(d,(c.getProperties()&16)!=0?BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)!=0)lost();
+ }
+ BluetoothGattCallback cb=new BluetoothGattCallback(){
+  public void onConnectionStateChange(BluetoothGatt b,int code,int s){
+   if(b!=g)return;
+   if(code!=0||s==0){if(testing)trial.event(now(),"GATT state="+s+" status="+code);lost();return;}
+   if(s==2){phase=1;deadline=now()+2000;state="Discovering services";if(!b.requestMtu(247))discover();}
+  }
+  public void onMtuChanged(BluetoothGatt b,int mtu,int status){if(b==g&&status==0)negotiatedMtu=mtu;if(b==g&&phase==1)discover();}
+  public void onServicesDiscovered(BluetoothGatt b,int code){
+   if(b!=g||phase!=2)return;
+   BluetoothGattService svc=b.getService(uuid("fff0"));
+   if(code!=0||svc==null){lost();return;}
+   for(BluetoothGattCharacteristic c:svc.getCharacteristics()){
+    channels+=fmt("%s flags=%02X ",channel(c),c.getProperties());
+    if(tx==null&&(c.getProperties()&12)!=0)tx=c;
+    if((c.getProperties()&48)!=0&&c.getDescriptor(uuid("2902"))!=null)subs.add(c);
+   }
+   if(tx==null||subs.isEmpty()){stop("Missing C2 characteristics");return;}
+   phase=3;deadline=now()+9000;subscribe();
+  }
+  public void onDescriptorWrite(BluetoothGatt b,BluetoothGattDescriptor d,int status){
+   if(b!=g||phase!=3)return;if(status!=0)lost();else subscribe();
+  }
+  public void onCharacteristicWrite(BluetoothGatt b,BluetoothGattCharacteristic c,int status){
+   if(b!=g)return;busy=false;if(testing)trial.write(now(),status);if(status!=0)lost();
+  }
+  public void onReadRemoteRssi(BluetoothGatt b,int value,int status){
+   if(b==g){busy=false;rssi=status==0?value:0;}
+  }
+  public void onCharacteristicChanged(BluetoothGatt b,BluetoothGattCharacteristic c,byte[] data){
+   if(b!=g)return;
+   Parser parser=streams.computeIfAbsent(c.getInstanceId(),k->new Parser());
+   int errors=parser.errors,noise=parser.discarded;
+   boolean captured=testing&&trial.handles();
+   if(captured)trial.chunk(now(),channel(c),data);
+   parser.feed(data,(cmd,p)->{
+    if(captured){trial.frame(now(),cmd,p);return;}
+    if(b!=g)return;
+    if(phase==4&&cmd==0){
+     if(p.length<2||read(p,0)!=778){stop("Incompatible device · expected C2");return;}
+     phase=5;state="C2 identified";next=0;
+    }else if(phase==6&&cmd==4){
+     Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
+     last=now();verifiedLive=true;waiting=false;state="Live";retry=0;
+     if(!known){known=true;prefs.edit().putString("last",address).apply();}
+     if(e.paused)return;
+     e.accept(a,last);
+     try{
+      if(e.recording)record.append("Recording",e.rec.row(a));
+      session.append("Session",e.all.row(a));
+     }catch(IOException ex){error="CSV write failed. Check storage and reset the session.";stop("Storage error");}
+    }
+   });
+   if(captured&&trial.tx>=0){
+    int pending=0;for(Parser v:streams.values())pending+=v.used;
+    trial.parserStats(now(),parser.errors-errors,parser.discarded-noise,pending);
+   }
+  }
+ };
+ void send(int id){
+  busy=true;
+  if(g.writeCharacteristic(tx,request(id),(tx.getProperties()&4)!=0?1:2)!=0)lost();
+ }
+ void work(long t){
+  if(g==null){
+   if(t<next)return;
+   BluetoothAdapter a=getSystemService(BluetoothManager.class).getAdapter();
+   if(a==null||!a.isEnabled()){state="Turn Bluetooth on";next=t+2000;return;}
+   deadline=t+15000;state=retry==0?"Connecting":"Reconnecting · attempt "+retry;
+   g=a.getRemoteDevice(address).connectGatt(this,false,cb,BluetoothDevice.TRANSPORT_LE,BluetoothDevice.PHY_LE_1M_MASK,h);
+   if(g==null)lost();return;
+  }
+  if(phase<6&&t>=deadline){if(phase==1)discover();else lost();return;}
+  if(phase==5&&!busy){
+   if(next==0){next=t+350;send(1);}
+   else if(t>=next){phase=6;last=t;rssiDue=t+300;next=t;state="Waiting for data";}
+  }
+  if(phase!=6)return;
+  if(testing){probeTick(t);return;}
+  if(t-last>8000){lost();return;}
+  if(busy)return;
+  if(t>=next&&(!waiting||t-sent>=750)){
+   waiting=true;sent=t;next+=periods[rate];if(next<t+periods[rate]/2)next=t+periods[rate];send(4);
+  }else if(t>=rssiDue&&!waiting){busy=g.readRemoteRssi();rssiDue=t+1500;}
+ }
+ boolean[] latched=new boolean[4];
+ void check(int i,boolean hit,String msg){
+  if(hit&&!latched[i])nm.notify(20+i,new Notification.Builder(this,"limits").setSmallIcon(R.drawable.bolt).setContentTitle("C2 Link").setContentText(msg).setAutoCancel(true).setContentIntent(MeterWidget.launch(this)).build());
+  latched[i]=hit;
+ }
+ void alerts(){
+  int b=getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+  float lo=prefs.getFloat("lo",0),hi=prefs.getFloat("hi",0),w=prefs.getFloat("w",0),a=prefs.getFloat("a",0);
+  check(0,lo>0&&b>=0&&b<=lo,"Phone battery low · "+b+"%");
+  check(1,hi>0&&b>=hi,"Phone battery reached "+b+"%");
+  if(fresh()){
+   double[] v=e.latest.v;
+   check(2,w>0&&v[2]>=w,fmt("Power high · %.3f W",v[2]));
+   check(3,a>0&&v[1]<=a,fmt("Current low · %.4f A",v[1]));
+  }
+ }
+ Runnable tick=new Runnable(){public void run(){
+  if(!running)return;
+  long t=now();
+  if(t>=renew){lock.acquire(600000);renew=t+300000;}
+  try{work(t);}catch(SecurityException ex){stop("Allow Nearby Devices");}catch(RuntimeException ex){if(testing)trial.event(now(),"GATT error "+ex.getClass().getSimpleName());lost();}
+  if(!running)return;
+  if(t>=notifyDue){nm.notify(10,notice());notifyDue=t+1100;}
+  if(t>=widgetDue){MeterWidget.refresh(Monitor.this,Monitor.this);widgetDue=t+3000;}
+  if(t>=alertDue){alerts();alertDue=t+1000;}
+  h.postDelayed(this,testing?40:g==null?400:phase==6&&!busy&&!waiting?Math.max(5,Math.min(100,next-now())):25);
+ }};
+}

@@ -1,0 +1,12 @@
+**/build/
+**/.gradle/
+**/.kotlin/
+**/local.properties
+*.p12
+*.key
+*.keystore
+*.jks
+*.csv
+*.apk
+*.app/
+*.zip

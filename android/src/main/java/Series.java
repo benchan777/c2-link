@@ -1,0 +1,133 @@
+package app.c2link.monitor;
+import java.io.*;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.*;
+import java.nio.channels.FileChannel;
+import java.util.*;
+
+// Temporary fixed-width index for exact lookups. Only block extrema stay on the Java heap.
+final class Series {
+ static final int STEP=64, BLOCK=256, PAGE=262144;
+ final List<ByteBuffer> pages=new ArrayList<>();
+ final List<Block> blocks=new ArrayList<>();
+ static class Block{
+  float[] lo={Float.MAX_VALUE,Float.MAX_VALUE,Float.MAX_VALUE},hi=new float[3];
+  boolean gap;
+ }
+ boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
+ int size;long end;double span,left;int at;
+ static Series load(File file,File cache,long length)throws IOException{
+  Series s=new Series();File temp=File.createTempFile("trace-",".tmp",cache);
+  try(RandomAccessFile index=new RandomAccessFile(temp,"rw");
+      InputStream in=new BufferedInputStream(new FileInputStream(file),65536)){
+   temp.delete();
+   ByteBuffer out=ByteBuffer.allocate(65536);
+   byte[] line=new byte[512];int used=0;double[] v=new double[4];long[] energy=new long[2];
+   for(long i=0;i<length;i++){
+    int b=in.read();if(b<0)break;
+    if(b!=10){if(b!=13&&used<line.length)line[used++]=(byte)b;continue;}
+    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+    long t=parse(line,used,v,energy);used=0;
+    if(t<0||(s.size>0&&t<s.sourceEnd))continue;
+    s.sourceEnd=t;
+    if(s.size>0){t=Math.max(s.end+1,t);if(s.size>1&&t-s.end!=s.minStep)s.regular=false;s.minStep=Math.min(s.minStep,t-s.end);}else s.first=t;
+    if(v[2]>s.maxPower){s.maxPower=v[2];s.peak=s.size;}
+    if(out.remaining()<STEP){index.write(out.array(),0,out.position());out.clear();}
+    if(s.size%BLOCK==0)s.blocks.add(new Block());
+    Block block=s.blocks.get(s.size/BLOCK);
+    if(t-s.end>1500)block.gap=true;
+    out.putLong(t);
+    for(int k=0;k<3;k++){
+     out.putDouble(v[k]);block.lo[k]=Math.min(block.lo[k],(float)v[k]);block.hi[k]=Math.max(block.hi[k],(float)v[k]);
+    }
+    out.putLong(energy[0]).putLong(energy[1]).putDouble(v[3]).putLong(s.sourceEnd);
+    s.finalMicroAh=energy[1];s.size++;s.end=t;
+   }
+   index.write(out.array(),0,out.position());
+   if(s.size==0)throw new IOException("No complete samples");
+   for(long start=0;start<s.size;start+=PAGE)
+    s.pages.add(index.getChannel().map(FileChannel.MapMode.READ_ONLY,start*STEP,Math.min(PAGE,s.size-start)*STEP));
+  }finally{temp.delete();}
+  if(s.size==1)s.minStep=1;s.full();s.at=s.peak;return s;
+ }
+ static long parse(byte[] a,int n,double[] v,long[] energy){
+  if(n==0||n==a.length)return -1;
+  int j=0;
+  for(int k=0;k<4;k++){
+   int begin=j;
+   while(j<n&&a[j]!=',')j++;
+   if(j==n)return -1;
+   double x=Double.NaN;
+   if(j>begin)try{x=Double.parseDouble(new String(a,begin,j-begin,java.nio.charset.StandardCharsets.US_ASCII));}catch(NumberFormatException ignored){}
+   v[k]=Double.isFinite(x)&&Math.abs(x)<=1e14?x:Double.NaN;
+   if(k<3)j++;
+  }
+  int start=++j;
+  while(j<n&&a[j]!=',')j++;
+  energy[0]=microWh(a,start,j);
+  j++;
+  start=j;
+  while(j<n&&a[j]!=',')j++; // capacity
+  if(energy.length>1)energy[1]=microWh(a,start,j);
+  j++;
+  if(j>=n)return -1;long t=0;
+  while(j<n){int c=a[j++]-48;if(c<0||c>9||t>10000000000000L)return -1;t=t*10+c;}
+  return t;
+ }
+ // The logger writes six fractional digits. Store them as integers to keep every digit.
+ static long microWh(byte[] a,int start,int stop){
+  long raw=0;int fraction=-1;boolean digits=false;
+  for(int i=start;i<stop;i++){
+   if(a[i]=='.'&&fraction<0){fraction=0;continue;}
+   int d=a[i]-'0';
+   if(d<0||d>9||fraction==6||raw>(Long.MAX_VALUE-d)/10)return -1;
+   raw=raw*10+d;digits=true;if(fraction>=0)fraction++;
+  }
+  if(!digits)return -1;
+  for(int k=Math.max(fraction,0);k<6;k++){
+   if(raw>Long.MAX_VALUE/10)return -1;
+   raw*=10;
+  }
+  return raw;
+ }
+ long energy(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP+32);}
+ String wh(int i){
+  long raw=energy(i);
+  return raw<0?"—":BigDecimal.valueOf(raw,6).toPlainString()+" Wh";
+ }
+ String share(int i){
+  long part=energy(i),total=energy(size-1);
+  if(total<=0||part<0)return "—";
+  BigDecimal percent=BigDecimal.valueOf(part).movePointRight(2)
+   .divide(BigDecimal.valueOf(total),2,RoundingMode.HALF_UP);
+  if(part>0&&percent.signum()==0)return "<0.01%";
+  if(part<total&&percent.compareTo(BigDecimal.valueOf(100))==0)return ">99.99%";
+  return percent.toPlainString()+"%";
+ }
+ long time(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP);}
+ long raw(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP+56);}
+ boolean gap(int i){return !(regular&&size>2)&&i>0&&raw(i)-raw(i-1)>1500;}
+ double value(int i,int k){
+  ByteBuffer b=pages.get(i/PAGE);int p=i%PAGE*STEP;
+  if(k<3||k==5)return b.getDouble(p+(k==5?48:8+8*k));
+  long q=b.getLong(p+(k==3?32:40));return q<0?Double.NaN:q/(k==3?1e6:1e3);
+ }
+ float val(int i,int k){return (float)value(i,k);}
+ double durationMs(){return Math.max(1,end-first);}
+ void section(double a,double b){span=Math.min(durationMs(),Math.max(minStep,Math.abs(b-a)));move(Math.min(a,b));}
+ int lower(double t){
+  int l=0,r=size;while(l<r){int m=(l+r)>>>1;if(time(m)<t)l=m+1;else r=m;}return l;
+ }
+ void full(){left=first;span=durationMs();}
+ void pick(double t){
+  int i=lower(t);if(i==size||(i>0&&t-time(i-1)<=time(i)-t))i--;
+  at=i;
+ }
+ void zoom(double amount,double from,double to){
+  double anchor=left+from*span,total=durationMs();
+  span=Math.min(total,Math.max(minStep,span/amount));
+  move(anchor-span*to);
+ }
+ void move(double start){left=Math.max(first,Math.min(start,end-span));}
+}

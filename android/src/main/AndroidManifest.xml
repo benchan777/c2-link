@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+<uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
+<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+<uses-permission android:name="android.permission.WAKE_LOCK"/>
+<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+<application android:theme="@style/Theme" android:label="C2 Link" android:icon="@drawable/icon" android:allowBackup="false" android:enableOnBackInvokedCallback="true">
+ <service android:name=".MeterTile" android:exported="true" android:icon="@drawable/bolt" android:label="C2 Link" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
+ <activity android:name=".Home" android:exported="true" android:launchMode="singleTop">
+ <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+ <service android:name=".Monitor" android:foregroundServiceType="connectedDevice" android:exported="false" android:stopWithTask="false"/>
+ <receiver android:name=".MeterWidget" android:exported="false" android:label="C2 Link • Live power">
+ <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+ <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/></receiver>
+ <provider android:name=".Exports" android:authorities="app.c2link.monitor.export" android:grantUriPermissions="true" android:exported="false"/>
+</application></manifest>
