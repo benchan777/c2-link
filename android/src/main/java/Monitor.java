@@ -147,12 +147,15 @@ public class Monitor extends Service {
  }
  boolean arm(boolean enabled){
   if(e.recording||(!enabled&&!finishActivity()))return false;
-  prefs.edit().putBoolean("ActivityEnabled",enabled).apply();notifyDue=0;return true;
+  prefs.edit().putBoolean("ActivityEnabled",enabled).apply();notifyDue=0;
+  if(error.startsWith("Free storage"))error="";return true;
  }
  String activityStatus(){
   if(gate.failed)return gate.overflow?"Buffer full · Stop and rearm":"Save failed · Free storage and retry";
   if(!armed()||e.recording)return "";
   if(e.paused)return "Automatic · Paused";
+  if(!running)return "Automatic · Armed";
+  if(phase!=6||!fresh())return "Automatic · "+status();
   String label=gate.active?(gate.remaining>0?"Idle · "+gate.remaining+" s remaining":"Recording automatically"):
     gate.candidate>0?"Confirming activity":"Waiting for activity";
   return archive.file==null?label:label+fmt(" · %.6f Wh · %.3f mAh",archive.totals.wh,archive.totals.mah);
@@ -225,7 +228,13 @@ public class Monitor extends Service {
  void toggleRecord(){
   if(testing)return;
   if(e.recording){record.close();e.recording=false;}
-  else{if(gate.active||gate.failed||e.paused||!arm(false))return;record=new Log();e.start();}
+  else{
+   if(gate.active||gate.failed||e.paused)return;
+   // Manual ownership starts on the next sample, never on a pending candidate.
+   try{gate.end(new ActivityGate.Policy(),archive);}catch(IOException ex){return;}
+   prefs.edit().putBoolean("ActivityEnabled",false).apply();
+   record=new Log();e.start();
+  }
   remember();notifyDue=widgetDue=0;
  }
  void pause(){if(testing)return;e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
@@ -240,7 +249,7 @@ public class Monitor extends Service {
  }
  void release(){h.removeCallbacksAndMessages(null);closeGatt();if(lock.isHeld())lock.release();renew=0;}
  void stop(String reason){
-  if(!finishActivity())return;
+  if(!finishActivity()){error="Free storage and retry the automatic save before disconnecting.";return;}
   running=false;release();state=reason;
   record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
   stopForeground(STOP_FOREGROUND_REMOVE);MeterWidget.refresh(this,null);stopSelf();

@@ -81,7 +81,7 @@ class Routes {
             if(title !in listOf("Bluetooth","Sample rate","Recording"))Button({
                 close()
                 when(title){
-                    "Quit"->{h.s?.stop("Disconnected");h.finishAndRemoveTask()}
+                    "Quit"->{h.s?.stop("Disconnected");if(h.s?.gate?.failed!=true)h.finishAndRemoveTask()}
                     "Disconnect"->h.s?.stop("Disconnected")
                     "Reset session"->if(h.s?.testing==false){h.s.reset();h.refresh()}else h.say("Wait for the meter test to finish.")
                     "Edit label"->h.prefs.edit().putString("label:"+file?.name,label.trim().takeIf{it.isNotEmpty()}).apply()

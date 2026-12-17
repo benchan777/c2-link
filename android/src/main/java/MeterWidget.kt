@@ -38,7 +38,7 @@ class MeterWidget:GlanceAppWidgetReceiver(){
             val m=service as? Monitor
             if(AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c,MeterWidget::class.java)).isEmpty())return
             val ok=m?.fresh()==true
-            val state=when{ok&&m?.e?.recording==true->"REC";ok->"LIVE";m?.e?.paused==true->"PAUSED";m?.running==true->"WAITING";else->"OFFLINE"}
+            val state=when{m?.gate?.failed==true->"SAVE FAILED";ok&&(m?.e?.recording==true||m?.gate?.active==true)->"REC";ok&&m?.armed()==true->"ARMED";ok->"LIVE";m?.e?.paused==true->"PAUSED";m?.running==true->"WAITING";else->"OFFLINE"}
             val v=m?.e?.latest?.v
             val title=state+"  "+SimpleDateFormat("HH:mm:ss",Locale.US).format(Date())
             reading=if(ok&&v!=null)Reading(title,Engine.fmt("%.3f W",v[2]),Engine.fmt("%.3f V   ·   %.3f A",v[0],v[1])) else Reading(title)
