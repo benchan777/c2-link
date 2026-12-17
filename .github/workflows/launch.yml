@@ -22,15 +22,22 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager --list > /tmp/packages
-          grep 'system-images;android-37.*x86_64' /tmp/packages | head -15 || true
-          image=$(awk '$1 ~ /^system-images;android-37[^;]*;google_apis[^;]*;x86_64$/ {print $1;exit}' /tmp/packages)
-          image=${image:-system-images;android-36;google_apis;x86_64}
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-37.0;google_apis;x86_64"
           echo "Testing $image"
           sdkmanager "$image" "emulator" > /tmp/sdk-install || { tail /tmp/sdk-install; exit 1; }
-          echo no | avdmanager create avd --name Pixel --package "$image"
+          echo no | avdmanager create avd --force -n Pixel -k "$image" -p "$ANDROID_AVD_HOME/Pixel.avd" -d pixel_6
+          ls -la "$ANDROID_AVD_HOME"
+          emulator -list-avds
+          test -f "$ANDROID_AVD_HOME/Pixel.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/Pixel.avd\ntarget=android-37.0\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/Pixel.ini"
           sudo chown "$USER" /dev/kvm
           emulator -avd Pixel -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 3072 >/tmp/emulator.log 2>&1 &
+          pid=$!
+          sleep 5
+          kill -0 "$pid" || { tail -35 /tmp/emulator.log; exit 1; }
           keytool -genkeypair -keystore /tmp/test.p12 -alias test -dname 'CN=Ephemeral CI Test' -keyalg RSA -storepass android -validity 1
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$signer" sign --ks /tmp/test.p12 --ks-pass pass:android --out test.apk *unsigned.apk
