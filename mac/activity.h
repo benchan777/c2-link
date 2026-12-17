@@ -1,4 +1,5 @@
 #pragma once
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
@@ -25,7 +26,7 @@ static int activityInput(Activity *g,Policy p,Reading r,int interrupted){
  if(!g->active){
   if(gap||!high)g->candidate=0;
   if(high&&!g->candidate)g->candidate=t;
-  int64_t start=g->candidate?:t;
+  int64_t start=g->candidate?g->candidate:t;
   while(g->count&&ageOfFirst(g,start)>p.before){
    if(p.discard)shiftRow(g);
    else {g->ready++;break;}
@@ -70,4 +71,11 @@ static int activityEnd(Activity *g,Policy p,ActivitySink sink){
  g->seal=2;
  if(!activityFlush(g,sink))return 0;
  memset(g,0,sizeof *g);return 1;
+}
+static int activityRow(char *bytes,size_t capacity,const Reading *r,Reading origin,int committed,const char *atkHeader){
+ double resistance=r->a?(float)r->v/(float)r->a:0;
+ int n=snprintf(bytes,capacity,"%s%.6g,%.6g,%.6g,%.6g,%.6f,%.6f,%lld\r\n",
+   committed?"":atkHeader,r->v,r->a,r->w,resistance*(1+1e-14),r->wh-origin.wh,
+   (r->mah-origin.mah)/1000,(long long)(r->ms-origin.ms));
+ return n;
 }

@@ -157,7 +157,10 @@ static C2Controller *controller;
  choosingCSV=0;
  if(!fp)return;
  if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);put(&fileNotice,@"Unable to write CSV.");return;}
- if(armed()){setArmed(0);if(armed()){fclose(fp);return;}}
+ if(armed()){
+  if(!activityEnd(&gate,(Policy){.discard=1},saveActivity)){fclose(fp);return;}
+  setArmed(0);
+ }
  [recordPath release];recordPath=[destPath retain];remember(recordPath);
  rec=(RecordingTotals){0};recordError=0;recording=fp;
  put(&fileNotice,@"CSV open   ·   Waiting for data");
@@ -235,14 +238,21 @@ static C2Controller *controller;
 -(void)find:(id)sender{
  [self stop:@"Scanning for C2 devices and meters advertising service FFF0…"];
  [devices removeAllObjects];[namesList removeAllObjects];selected=-1;preferredRank=explicitSelection=0;phase=C2_Scan;deadline=now()+12;
- [central scanForPeripheralsWithServices:nil options:nil];
+ [central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey:@YES}];
 }
 -(void)centralManager:(CBCentralManager*)c didDiscoverPeripheral:(CBPeripheral*)p advertisementData:(NSDictionary*)ad RSSI:(NSNumber*)r{
  if(phase==C2_Radio){
   if([c state]!=5||![[[p identifier]UUIDString]isEqual:sessionUID])return;
   [c stopScan];[devices addObject:p];meter=p;if(selected<0)selected=0;[namesList addObject:[p name]?:@"C2 Pro"];[self begin];return;
  }
- if(phase!=C2_Scan||[devices containsObject:p])return;
+ if(phase!=C2_Scan)return;
+ NSUInteger existing=[devices indexOfObject:p];
+ if(existing!=NSNotFound){
+  NSString *line=[namesList objectAtIndex:existing];
+  NSRange separator=[line rangeOfString:@" · " options:NSBackwardsSearch];
+  if(separator.location!=NSNotFound)[namesList replaceObjectAtIndex:existing withObject:fmt:@"%@ · %@ dBm",[line substringToIndex:separator.location],r]];
+  return;
+ }
  NSString *name=[ad objectForKey:CBAdvertisementDataLocalNameKey]?:[p name];
  NSArray *ids=[ad objectForKey:CBAdvertisementDataServiceUUIDsKey];
  BOOL known=[[[p identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]];
@@ -438,7 +448,7 @@ void c2action(int code){
  case 106:[controller reset:controller];break;
  case 108:if(phase==C2_Scan)[controller stop:@"Scan stopped."];break;
  case 109:if(!recording)setArmed(!armed());break;
- case 115:if(finishActivity())setArmed(0);break;
+ case 115:setArmed(0);break;
  case 116:finishActivity();break;
  case 107:put(&problem,nil);break;
  default:if(code>=110&&code<115){
@@ -486,6 +496,15 @@ const char *c2info(int field){
  case 16:v=recording?recordPath:nil;break;
  case 18:v=autoPath;break;
  case 19:v=activityLabel();break;
+ case 21:
+  if(stats.paused)v=@"Paused";
+  else if(phase==C2_Retry||phase==C2_Radio)v=@"Reconnecting";
+  else if(!c2live())v=meter?@"Waiting for data":@"Stopped";
+  else if(gate.failed)v=@"Save failed";
+  else if(recording)v=@"Manual CSV";
+  else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:@"Recording"):gate.candidate?@"Confirming":@"Waiting for activity";
+  else v=@"Live";
+  break;
  case 20:v=phase==C2_Scan?@"Scanning":phase==C2_Live?@"Connected":phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
  case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;

@@ -79,8 +79,10 @@ struct MeterCommands:View{
     var body:some View{
         ForEach(0..<Int(c2flag(4)),id:\.self){i in
             HStack{
-                Text(info(Int32(i+100))).monospacedDigit()
+                let parts=info(Int32(i+100)).components(separatedBy:" · ")
+                Label(parts.count>1 ? parts.dropLast().joined(separator:" · "):parts[0],systemImage:"cable.connector")
                 Spacer()
+                if parts.count>1{Text(parts.last ?? "").monospacedDigit().foregroundStyle(TileInk.secondary)}
                 Button("Connect"){c2select(Int32(i));c2action(104);connected()}.disabled(!flag(3))
             }
         }
@@ -138,7 +140,7 @@ struct MonitorPage:View{
                     summary("PD voltage",info(14),Ink.voltage)
                     summary("PD current",info(15),Ink.current)
                 }
-            }else{MeterCommands()}
+            }
         }.card(tint:aqua,verticalPadding:12)
     }
     func curvePanel(_ date:Date)->some View{
@@ -159,7 +161,7 @@ struct MonitorPage:View{
                         if bits & (1<<i) != 0{Label(units[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
                     }
                     Spacer()
-                    Text(flag(0) ? "Paused":c2live() != 0 ? "Live":flag(6) ? "Last sample":"Waiting for data").foregroundStyle(TileInk.secondary)
+                    Text(info(21)).lineLimit(1).foregroundStyle(TileInk.secondary)
                     Picker("Range",selection:$seconds){
                         Text("1 min").tag(60.0);Text("5 min").tag(300.0);Text("15 min").tag(900.0);Text("All").tag(0.0)
                         if ![0.0,60,300,900].contains(seconds){Text(num(seconds,0)+"s").tag(seconds)}
@@ -196,6 +198,12 @@ struct MonitorPage:View{
                 let recording=flag(1)
                 VStack(alignment:.leading,spacing:16){
                     let fresh=c2live() != 0
+                    if !flag(2) && (flag(12) || flag(4)){
+                        VStack(alignment:.leading,spacing:10){
+                            if flag(4){MeterCommands()}
+                            if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}
+                        }.card(verticalPadding:12)
+                    }
                     MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                     instrument
                     curvePanel(ctx.date)
@@ -215,7 +223,7 @@ struct MonitorPage:View{
                         }
                     }
                     if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
-                    if recording{Text("● Recording   "+num(c2metric(5,1),6)+" Wh   ·   "+clockText(c2metric(5,3)*1000)).foregroundStyle(Ink.efficiency)}
+                    if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3)*1000)).foregroundStyle(Ink.efficiency)}
                     Fold(label:"USB Power Delivery",open:$details){
                         HStack{
                             ForEach(0..<6,id:\.self){i in

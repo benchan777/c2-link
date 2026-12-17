@@ -35,10 +35,7 @@ static int saveActivity(const Reading *r){
   put(&autoPath,path);origin=*r;committed=0;
  }
  char bytes[512];
- double resistance=r->a?(float)r->v/(float)r->a:0;
- int n=snprintf(bytes,sizeof bytes,"%s%.6g,%.6g,%.6g,%.6g,%.6f,%.6f,%lld\r\n",
-   committed?"":atkHeader,r->v,r->a,r->w,resistance*(1+1e-14),r->wh-origin.wh,
-   (r->mah-origin.mah)/1000,(long long)(r->ms-origin.ms));
+ int n=activityRow(bytes,sizeof bytes,r,origin,committed!=0,atkHeader);
  if(n<=0||n>=sizeof bytes||pwrite(autoFD,bytes,n,committed)!=n)return 0;
  if(!committed)remember(autoPath);
  committed+=n;tail=*r;return 1;
