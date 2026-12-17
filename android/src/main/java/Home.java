@@ -29,7 +29,7 @@ public class Home extends androidx.activity.ComponentActivity {
  void settings(){routes.show("Settings");}
  void fileMenu(File f){routes.file(f);}
  void chooseRate(){routes.show("Sample rate");}
- void disconnect(){if(s.e.recording)routes.show("Disconnect");else s.stop("Disconnected");}
+ void disconnect(){if(s.e.recording||s.gate.active)routes.show("Disconnect");else s.stop("Disconnected");}
  ServiceConnection binding=new ServiceConnection(){
   public void onServiceConnected(ComponentName n,IBinder b){s=Monitor.live;refresh();automatic();}
   public void onServiceDisconnected(ComponentName n){s=null;}
@@ -108,7 +108,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  String title(File f){return prefs.getString("label:"+f.getName(),Review.name(f));}
  boolean isOpen(File f){
-  return s!=null&&((s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
+  return s!=null&&((f.equals(s.archive.file))||(s.session.out!=null&&f.equals(s.session.file))||(s.record.out!=null&&f.equals(s.record.file)));
  }
  void history(){ DashboardKt.recordings(); }
  String pendingReport;

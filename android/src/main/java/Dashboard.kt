@@ -64,7 +64,7 @@ fun mount(h:Home){
             Title("Recording")
             Panel{
                 Line{Column(Modifier.weight(1f)){Text("Recording activity");Small(if(ui.recording)ui.recTitle else ui.status)}
-                    TextButton({action{h.s?.session?.file?.let{h.fileMenu(it)}?:h.say("No samples yet")}}){Text("Export session")}}
+                    TextButton({action{try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}}}){Text("Export session")}}
                 TextButton({action{h.routes.show("Reset session")}}){Text("Reset session")}
             }
             Title("Preferences")
@@ -73,7 +73,7 @@ fun mount(h:Home){
               Row(full.clickable{wallpaper=!wallpaper;h.prefs.edit().putBoolean("wallpaper",wallpaper).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Wallpaper colors",Modifier.weight(1f));Switch(wallpaper,null)}
               HorizontalDivider()
               TextButton({action{h.settings()}}){Text("Monitoring settings")}
-              Small("Auto-connect, background recording and alerts")
+              Small("Automatic recording, Bluetooth and alerts")
             }
             Title("Alientek C2 Pro")
             Panel{
@@ -140,6 +140,10 @@ fun mount(h:Home){
            Reading(ui.readings[i]+" "+h.units[i],full,MaterialTheme.typography.titleLarge,ink[i])
          }
        }
+     }
+     if(ui.activity.isNotEmpty())Line{
+         Text(ui.activity,Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
+         TextButton({h.s?.arm(false);h.refresh()}){Text(if(ui.failed)"Retry and stop" else "Stop automatic")}
      }
      if(ui.recording)Text(ui.recTitle+"\n"+ui.rec,color=if(LocalDark.current)Color(0xff51e6ad) else Color(0xff197344))
    }

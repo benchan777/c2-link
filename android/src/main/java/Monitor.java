@@ -130,14 +130,49 @@ public class Monitor extends Service {
  BluetoothGattCharacteristic tx;
  ArrayDeque<BluetoothGattCharacteristic> subs=new ArrayDeque<>();
  Map<Integer,Parser> streams=new HashMap<>();
+ final ActivityGate gate=new ActivityGate();
+ AutomaticCsv archive;
+ boolean armed(){return prefs.getBoolean("ActivityEnabled",false);}
+ ActivityGate.Policy activityPolicy(){
+  ActivityGate.Policy p=new ActivityGate.Policy();
+  p.threshold=Double.parseDouble(prefs.getString("Threshold","0.1"));
+  p.confirm=prefs.getInt("Confirm",3)*1000L;p.timeout=prefs.getInt("Timeout",120)*1000L;
+  p.before=prefs.getInt("Before",5)*1000L;p.after=prefs.getInt("After",5)*1000L;
+  p.discard=!prefs.getBoolean("KeepIdle",false);
+  return p;
+ }
+ boolean finishActivity(){
+  try{gate.end(activityPolicy(),archive);return true;}
+  catch(IOException ex){return false;}
+ }
+ boolean arm(boolean enabled){
+  if(e.recording||(!enabled&&!finishActivity()))return false;
+  prefs.edit().putBoolean("ActivityEnabled",enabled).apply();notifyDue=0;return true;
+ }
+ String activityStatus(){
+  if(gate.failed)return gate.overflow?"Buffer full · Stop and rearm":"Save failed · Free storage and retry";
+  if(!armed()||e.recording)return "";
+  if(e.paused)return "Automatic · Paused";
+  String label=gate.active?(gate.remaining>0?"Idle · "+gate.remaining+" s remaining":"Recording automatically"):
+    gate.candidate>0?"Confirming activity":"Waiting for activity";
+  return archive.file==null?label:label+fmt(" · %.6f Wh · %.3f mAh",archive.totals.wh,archive.totals.mah);
+ }
+ File exportSession()throws IOException{
+  if(!session.temporary)return session.file;
+  String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+  File snapshot=new File(Exports.folder(this),"C2-Session-"+stamp+".csv");
+  java.nio.file.Files.copy(session.file.toPath(),snapshot.toPath());
+  return snapshot;
+ }
  Log session=new Log(),record=new Log();
  class Log {
-  File file; FileOutputStream out;
+  File file; FileOutputStream out; boolean temporary;
   void append(String kind,String row)throws IOException{
    if(out==null){
     String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
-    file=new File(Exports.folder(Monitor.this),"C2-"+kind+"-"+stamp+".csv");
-    if(!file.createNewFile()){file=null;throw new IOException();}
+    temporary=kind.equals("Session")&&armed();
+    file=temporary?new File(getCacheDir(),"latest-session.tmp"):new File(Exports.folder(Monitor.this),"C2-"+kind+"-"+stamp+".csv");
+    if(!temporary&&!file.createNewFile()){file=null;throw new IOException();}
     out=new FileOutputStream(file);out.write(HEADER.getBytes("UTF-8"));
    }
    out.write(row.getBytes("UTF-8"));
@@ -146,7 +181,7 @@ public class Monitor extends Service {
  }
  public IBinder onBind(Intent i){return new Binder();}
  public void onCreate(){
-  super.onCreate();live=this;prefs=getSharedPreferences("c2",0);rate=prefs.getInt("rate",0);
+  super.onCreate();archive=new AutomaticCsv(Exports.folder(this));live=this;prefs=getSharedPreferences("c2",0);rate=prefs.getInt("rate",0);
   nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel("meter","Live readings",NotificationManager.IMPORTANCE_LOW));
   nm.createNotificationChannel(new NotificationChannel("limits","Threshold alerts",NotificationManager.IMPORTANCE_HIGH));
@@ -159,7 +194,7 @@ public class Monitor extends Service {
   String t=fresh()?fmt("%.4f V    %.4f A    %.3f W",e.latest.v[0],e.latest.v[1],e.latest.v[2]):status();
   Totals x=e.recording?e.rec:e.all;
   return new Notification.Builder(this,"meter").setSmallIcon(R.drawable.bolt).setContentTitle(t)
-   .setContentText((e.paused?"Paused · ":"")+(e.recording?"Recording":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed)))
+   .setContentText((e.paused?"Paused · ":"")+(armed()&&!e.recording?activityStatus():(e.recording?"Manual":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed))))
    .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,e.paused?"Resume":"Pause",PendingIntent.getService(this,5,
     new Intent(this,Monitor.class).setAction(e.paused?"resume":"pause"),PendingIntent.FLAG_IMMUTABLE)).build())
    .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(MeterWidget.launch(this)).build();
@@ -190,11 +225,11 @@ public class Monitor extends Service {
  void toggleRecord(){
   if(testing)return;
   if(e.recording){record.close();e.recording=false;}
-  else{record=new Log();e.start();}
+  else{if(gate.active||gate.failed||e.paused||!arm(false))return;record=new Log();e.start();}
   remember();notifyDue=widgetDue=0;
  }
  void pause(){if(testing)return;e.pause(now());if(!e.paused)prefs.edit().putBoolean("hold",false).apply();remember();notifyDue=widgetDue=0;}
- void reset(){if(testing)return;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
+ void reset(){if(testing||!finishActivity())return;prefs.edit().putBoolean("hold",true).apply();clearSession(true);}
  void clearSession(boolean hold){session.close();record.close();session=new Log();record=new Log();e=Engine.empty(hold,now());error="";remember();notifyDue=widgetDue=0;}
  void closeGatt(){
   if(testing){trial.abort(now(),"Link closed. Transfer interrupted.");endProbe();}
@@ -205,11 +240,12 @@ public class Monitor extends Service {
  }
  void release(){h.removeCallbacksAndMessages(null);closeGatt();if(lock.isHeld())lock.release();renew=0;}
  void stop(String reason){
+  if(!finishActivity())return;
   running=false;release();state=reason;
   record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
   stopForeground(STOP_FOREGROUND_REMOVE);MeterWidget.refresh(this,null);stopSelf();
  }
- public void onDestroy(){live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
+ public void onDestroy(){finishActivity();live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
  void lost(){
   closeGatt();
   if(!known&&!e.recording&&retry>=2){stop("No response. Disconnect other clients and scan again.");return;}
@@ -262,12 +298,17 @@ public class Monitor extends Service {
     if(phase==4&&cmd==0){
      if(p.length<2||read(p,0)!=778){stop("Incompatible device · expected C2");return;}
      phase=5;state="C2 identified";next=0;
-    }else if(phase==6&&cmd==4){
+    }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
      last=now();verifiedLive=true;waiting=false;state="Live";retry=0;
      if(!known){known=true;prefs.edit().putString("last",address).apply();}
      if(e.paused)return;
+     if(e.latest!=null&&last-e.removed<=e.previous)return;
      e.accept(a,last);
+     if(armed()&&!e.recording){
+      try{gate.accept(new ActivityGate.Row(last-e.removed,a,e.all),a.split,activityPolicy(),archive);}
+      catch(IOException ex){gate.failed=true;}
+     }
      try{
       if(e.recording)record.append("Recording",e.rec.row(a));
       session.append("Session",e.all.row(a));

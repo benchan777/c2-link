@@ -29,7 +29,7 @@ final class Review {
  }
  static String name(File f){
   String n=f.getName();
-  return n.startsWith("C2-Session-")?"Session":"Recording";
+  return n.startsWith("C2-Automatic-")?"Automatic":n.startsWith("C2-Session-")?"Session":"Recording";
  }
  static Date start(File f){
   String n=f.getName();

@@ -98,8 +98,44 @@ class Routes {
     })
 }
 
+private val activityKeys=listOf("Threshold","Confirm","Timeout","Before","After")
+private val activityDefaults=listOf("0.1","3","120","5","5")
+private val activityLabels=listOf("Activity threshold (W)","Start confirmation","Idle timeout","Before activity","After activity")
+private val choices=listOf("0 .01 .05 .1 .2 .5 1","0 1 3 5 10 30","1 15 30 60 120 300 600","0 2 5 10 15","0 2 5 10 15")
+
+private fun parseSetting(i:Int,raw:String):Double?{
+    val text=raw.trim().replace(',','.')
+    if(i==0)return text.takeIf{it.matches(Regex("(?:[0-9]+(?:[.][0-9]{1,3})?|[.][0-9]{1,3})"))}
+        ?.toDoubleOrNull()?.takeIf{it in 0.0..30000.0}
+    if(!text.matches(Regex("[0-9]+(:[0-5][0-9])?")))return null
+    val n=text.substringBefore(':').toIntOrNull()?.takeIf{it<=3600}?:return null
+    val sec=if(':' in text)n*60+text.takeLast(2).toInt() else n
+    return sec.takeIf{it in (if(i==2)1 else 0)..listOf(0,300,3600,600,600)[i]}?.toDouble()
+}
+
+@Composable private fun ActivityOptions(fields:List<String>,edit:(Int,String)->Unit){
+    activityLabels.forEachIndexed{i,title->
+        var popup by remember{mutableStateOf(false)}
+        OutlinedTextField(fields[i],{edit(i,it)},Modifier.fillMaxWidth(),singleLine=true,
+            label={Text(title)},isError=parseSetting(i,fields[i])==null,
+            supportingText={Text(if(i==0)"Start above this magnitude · up to 3 decimals" else "Seconds or m:ss · max "+listOf(0,300,3600,600,600)[i]+" s")},
+            trailingIcon={Box{
+                TextButton({popup=true}){Text("Presets")}
+                DropdownMenu(expanded=popup,onDismissRequest={popup=false}){
+                    choices[i].split(" ").forEach{v->DropdownMenuItem(text={Text(v+if(i==0)" W" else " s")},onClick={edit(i,v);popup=false})}
+                }
+            }})
+    }
+    if((parseSetting(4,fields[4])?:0.0)>=(parseSetting(2,fields[2])?:3601.0))
+        Text("The idle timeout takes priority over the after buffer.")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun SettingsSheet(h:Home,close:()->Unit){
+    var armed by rememberSaveable{mutableStateOf(h.prefs.getBoolean("ActivityEnabled",false))}
+    var discard by rememberSaveable{mutableStateOf(!h.prefs.getBoolean("KeepIdle",false))}
+    val fields=remember{activityKeys.mapIndexed{i,k->if(i==0)h.prefs.getString(k,"0.1")!! else h.prefs.getInt(k,activityDefaults[i].toInt()).toString()}.toMutableStateList()}
+    val manual=h.s?.e?.recording==true
     val keys=listOf("lo","hi","w","a")
     val labels=listOf("Low battery (%)","High battery (%)","High power (W)","Low current (A)")
     val values=remember{keys.map{h.prefs.getFloat(it,0f).takeIf{v->v>0}?.toString().orEmpty()}.toMutableStateList()}
@@ -110,6 +146,18 @@ class Routes {
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.widthIn(max=640.dp).padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Settings",style=MaterialTheme.typography.headlineSmall)
+            Text("Recording activity",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("Automatic recording",Modifier.weight(1f));Switch(armed,{armed=it},enabled=!manual)
+            }
+            if(manual)Text("Stop manual CSV before arming automatic recording.")
+            if(armed){
+                Text("Shorter pauses stay in the recording. New sessions keep the full export in temporary storage and save automatic recordings in History.")
+                ActivityOptions(fields){i,v->fields[i]=v}
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("Discard idle-only recordings",Modifier.weight(1f));Switch(discard,{discard=it})
+                }
+            }
             Text("Live monitoring",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
             ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Text("Auto-connect",Modifier.weight(1f));Switch(auto,{auto=it})}
@@ -128,10 +176,17 @@ class Routes {
             fun invalid(i:Int)=!limits[i].isFinite() || limits[i]<0 || (i<2&&limits[i]>100)
             keys.indices.forEach{i->OutlinedTextField(values[i],{values[i]=it},Modifier.fillMaxWidth(),label={Text(labels[i])},singleLine=true,isError=invalid(i))}
             Button({
-                val edit=h.prefs.edit().putBoolean("auto",auto).putBoolean("awake",awake)
+                if(armed!=h.prefs.getBoolean("ActivityEnabled",false)&&h.s?.arm(armed)==false){
+                    h.say("Finish the current recording or retry saving first.")
+                    return@Button
+                }
+                val edit=h.prefs.edit().putBoolean("ActivityEnabled",armed).putBoolean("KeepIdle",!discard).putBoolean("auto",auto).putBoolean("awake",awake)
+                activityKeys.forEachIndexed{i,k->parseSetting(i,fields[i])?.let{v->
+                    if(i==0)edit.putString(k,java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()) else edit.putInt(k,v.toInt())
+                }}
                 keys.forEachIndexed{i,k->edit.putFloat(k,limits[i])}
                 edit.apply();h.s?.latched?.fill(false);close()
-            },enabled=keys.indices.none(::invalid)){Text("Save settings")}
+            },enabled=keys.indices.none(::invalid) && (!armed||fields.indices.all{parseSetting(it,fields[it])!=null})){Text("Save settings")}
             Spacer(Modifier.height(16.dp))
         }
     }
