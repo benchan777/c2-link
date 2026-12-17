@@ -1,6 +1,42 @@
 import SwiftUI
 
+private let liveUnits=["V","A","W","Wh","mAh","dBm"]
+private let liveDigits=[4,4,3,6,3,0]
+private let liveNames=["Voltage","Current","Power","Energy","Charge","Signal"]
+
 struct LiveTraces:View{
+    var pointer:CGFloat? = nil
+    private func inspection(_ x:Double?,_ start:Double,_ span:Double,_ width:Double,_ first:Int32,_ last:Int32)->Int32?{
+        guard let x, x>=58, x<=58+width, first<=last else{return nil}
+        let time=start+(x-58)*span/width
+        var a=first,b=last
+        while a<b{
+            let mid=(a+b)/2
+            if c2plot(mid,0,0)<time{a=mid+1}else{b=mid}
+        }
+        if a>first && time-c2plot(a-1,0,0)<c2plot(a,0,0)-time{a-=1}
+        let tolerance=max(span*8/width,0.55)
+        guard abs(time-c2plot(a,0,0))<=tolerance else{return nil}
+        return a
+    }
+    private func tooltip(_ context:inout GraphicsContext,_ size:CGSize,_ index:Int32,_ x:Double){
+        let rows=(0..<6).filter{bits & (1<<$0) != 0}
+        let w=196.0,h=32.0+Double(rows.count)*19
+        let left=x+w+14<size.width ? x+12:max(0,x-w-12)
+        let top=(size.height-22-h)/2
+        let box=Path(roundedRect:CGRect(x:left,y:top,width:w,height:h),cornerRadius:10)
+        context.fill(box,with:.color(surface.opacity(0.96)))
+        context.stroke(box,with:.color(.secondary.opacity(0.3)))
+        let stamp=clock(c2plot(index,0,1))
+        context.draw(Text(stamp).font(.caption.bold()),at:CGPoint(x:left+10,y:top+15),anchor:.leading)
+        for (row,k) in rows.enumerated(){
+            let v=c2plot(index,Int32(k),6)
+            let label=v.isFinite ? num(v,liveDigits[k])+" "+liveUnits[k]:"—"
+            let y=top+34+Double(row)*19
+            context.draw(Text(liveNames[k]).font(.caption).foregroundColor(inks[k]),at:CGPoint(x:left+10,y:y),anchor:.leading)
+            context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:left+w-10,y:y),anchor:.trailing)
+        }
+    }
     var bits:Int
     var seconds:Double
     private func clock(_ t:Double)->String{
@@ -15,26 +51,48 @@ struct LiveTraces:View{
             var first=Int32(0)
             while first<last && c2plot(first,0,0)<start{first+=1}
             let width=max(1,size.width-72)
-            let lanes=bits.nonzeroBitCount
+            let selected=inspection(pointer,start,span,width,first,last)
+            let cross=selected.map{58+width*(c2plot($0,0,0)-start)/span} ?? 0
+            if selected != nil{
+                var rule=Path()
+                rule.move(to:CGPoint(x:cross,y:5))
+                rule.addLine(to:CGPoint(x:cross,y:size.height-27))
+                context.stroke(rule,with:.color(.primary.opacity(0.6)),lineWidth:1)
+            }
+            let lanes=max(1,bits.nonzeroBitCount)
             let height=(size.height-22)/Double(lanes)
             var lane=0
-            for k in 0..<3 where bits & (1<<k) != 0 {
+            for k in 0..<6 where bits & (1<<k) != 0 {
                 let channel=Int32(k)
                 let y=height*Double(lane)+7,h=max(1,height-14)
                 lane+=1
-                var low=0.0,high=0.001
+                var low=0.0,high=0.0
                 for i in first..<Int32(n){
-                    low=min(low,c2plot(i,channel,2)*1.05)
-                    high=max(high,c2plot(i,channel,3)*1.05)
+                    let l=c2plot(i,channel,2),u=c2plot(i,channel,3)
+                    if l.isFinite && u.isFinite{low=min(low,l);high=max(high,u)}
                 }
+                if k==5{
+                    if low==0{
+                        context.draw(Text("Waiting for signal readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:y+h/2))
+                        continue
+                    }
+                    low=min(low,-100);high = -20
+                    for i in first..<Int32(n) where c2plot(i,channel,3)>high{high=0;break}
+                }
+                let raw=max(0.001,high-low)/4
+                let base=pow(10.0,floor(log10(raw)))
+                let step=([1.0,2,2.5,5,10].first{$0*base>=raw} ?? 10)*base
+                low=floor(low/step)*step
+                high=max(low+step,ceil(high/step)*step)
+                if low==0 && high==step && step<0.001{high=4*step}
                 func level(_ v:Double)->Double{y+h*(high-v)/(high-low)}
-                let steps=lanes==1 ? 4:1
+                let steps=lanes==1 ? Int(((high-low)/step).rounded()):1
                 for tick in 0...steps{
-                    let v=high-(high-low)*Double(tick)/Double(steps)
+                    let v=low+(high-low)*Double(tick)/Double(steps)
                     let z=level(v)
                     var line=Path()
                     line.move(to:CGPoint(x:58,y:z));line.addLine(to:CGPoint(x:58+width,y:z))
-                    context.stroke(line,with:.color(.primary.opacity(0.2)),style:StrokeStyle(lineWidth:1,dash:[2,4]))
+                    context.stroke(line,with:.color(.primary.opacity(0.13)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
                     let label=String(format:"%.5g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:51,y:z),anchor:.trailing)
                 }
@@ -42,25 +100,36 @@ struct LiveTraces:View{
                 var previousPoint:CGPoint?
                 for i in first..<Int32(n){
                     let x=58+width*(c2plot(i,channel,0)-start)/span
-                    let pt=CGPoint(x:x,y:level(c2plot(i,channel,6)))
+                    let reading=c2plot(i,channel,6)
+                    guard reading.isFinite else{previousPoint=nil;continue}
+                    let pt=CGPoint(x:x,y:level(reading))
                     if let prev=previousPoint,c2plot(i,channel,4)==0{
                         var band=Path()
                         band.move(to:prev);band.addLine(to:pt)
-                        band.addLine(to:CGPoint(x:x,y:level(0)));band.addLine(to:CGPoint(x:prev.x,y:level(0)))
-                        band.closeSubpath();context.fill(band,with:.linearGradient(Gradient(colors:[inks[k].opacity(0.22),inks[k].opacity(0.015)]),startPoint:CGPoint(x:0,y:y),endPoint:CGPoint(x:0,y:y+h)))
+                        band.addLine(to:CGPoint(x:x,y:level(min(0,high))));band.addLine(to:CGPoint(x:prev.x,y:level(min(0,high))))
+                        band.closeSubpath();context.fill(band,with:.linearGradient(Gradient(colors:[inks[k].opacity(0.19),inks[k].opacity(0.015)]),startPoint:CGPoint(x:0,y:y),endPoint:CGPoint(x:0,y:y+h)))
                     }
-                    previousPoint=pt
-                    if i==first || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
+                    if previousPoint==nil || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
                     if c2plot(i,channel,5)<c2plot(i,channel,0){
                         path.move(to:CGPoint(x:x,y:level(c2plot(i,channel,2))))
                         path.addLine(to:CGPoint(x:x,y:level(c2plot(i,channel,3))))
                         path.move(to:pt)
                     }
+                    previousPoint=pt
                     if i==last{context.fill(Path(ellipseIn:CGRect(x:x-3,y:pt.y-3,width:6,height:6)),with:.color(inks[k]))}
                 }
-                context.stroke(path,with:.color(inks[k]),lineWidth:1.5)
+                context.stroke(path,with:.color(inks[k]),lineWidth:1.7)
+                if let selected{
+                    let v=c2plot(selected,channel,6)
+                    if v.isFinite{
+                        let dot=Path(ellipseIn:CGRect(x:cross-4,y:level(v)-4,width:8,height:8))
+                        context.fill(dot,with:.color(inks[k]))
+                        context.stroke(dot,with:.color(surface),lineWidth:1.5)
+                    }
+                }
             }
             if n>0{
+                if let selected{tooltip(&context,size,selected,cross)}
                 var j=first
                 for tick in 0...4{
                     let t=start+span*Double(tick)/4
@@ -124,6 +193,7 @@ struct MonitorPage:View{
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
     @State var hover=false
+    @State private var pointer:CGFloat?
     @State var wheel:Any?
     func summary(_ title:String,_ value:String,_ ink:Color)->some View{
         VStack(alignment:.leading,spacing:5){
@@ -159,22 +229,22 @@ struct MonitorPage:View{
         }.padding(3).glassCapsule().fixedSize()
     }
     var measurement:some View{
-        let titles=["","Voltage (V)","Current (A)","Voltage + current","Power (W)","Voltage + power","Current + power","All traces"]
+        let titles=[4:"Power (W)",8:"Accumulated energy (Wh)",1:"Voltage (V)",2:"Current (A)",16:"Accumulated charge (mAh)",32:"Bluetooth signal (dBm)",3:"Voltage + current",5:"Voltage + power",6:"Current + power",7:"All traces"]
         return Menu{
             Picker("Measurement",selection:$bits){
-                ForEach(1...7,id:\.self){i in Text(titles[i]).tag(i)}
+                ForEach([4,8,1,2,16,32,3,5,6,7],id:\.self){i in Text(titles[i] ?? "").tag(i)}
             }.pickerStyle(.inline)
         }label:{
-            HStack{Text(titles.indices.contains(bits) ? titles[bits]:"Measurement").bold();Image(systemName:"chevron.down").font(.caption)}
-                .foregroundStyle(aqua).padding(.horizontal,12).frame(height:24)
+            HStack{Text(titles[bits] ?? "Measurement").bold();Spacer(minLength:10);Image(systemName:"chevron.down").font(.caption)}
+                .foregroundStyle(aqua).padding(.horizontal,12).frame(minWidth:116,minHeight:24)
                 .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Choose measurements")
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Choose measurements")
     }
     var activityBadge:some View{
         let running=flag(18) || (flag(1) && c2live() != 0)
         return HStack(spacing:5){
             Circle().fill(running ? Ink.efficiency:Color.secondary).frame(width:7,height:7)
-            Text(info(21)).foregroundStyle(running ? Ink.efficiency:Color.secondary)
+            Text(flag(1) && running ? "Recording CSV":info(21)).foregroundStyle(running ? Ink.efficiency:Color.secondary)
             if flag(15) || flag(1){
                 Text(String(clockText(c2metric(flag(1) ? 5:4,3)).prefix(8))).font(.caption).monospacedDigit().foregroundStyle(TileInk.secondary)
             }
@@ -192,8 +262,8 @@ struct MonitorPage:View{
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
                 .labelStyle(.iconOnly).help(flag(0) ? "Resume":"Pause").disabled(!flag(0) && !flag(6))
-            Button("Reset session",systemImage:"arrow.counterclockwise"){reset=true}
-                .labelStyle(.iconOnly).help("Reset session").disabled(recording || !flag(6))
+            Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60}
+                .labelStyle(.iconOnly).help("Reset zoom to 1 minute").disabled(seconds==60)
             Menu{
                 Button("Export session…"){c2action(105)}.disabled(!flag(7))
                 Button("Export graph…"){exportPNG(LiveTraces(bits:bits,seconds:seconds).padding(),size:CGSize(width:1120,height:480))}
@@ -205,17 +275,19 @@ struct MonitorPage:View{
                 }
                 Button("15 seconds"){seconds=15}
                 Button("30 seconds"){seconds=30}
-            }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:36).accessibilityLabel("Export, sampling rate and short ranges").help("Export, sampling rate and short ranges")
+                Divider()
+                Button("Reset session…",role:.destructive){reset=true}.disabled(recording || !flag(6))
+            }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:36).accessibilityLabel("Export, sampling rate, short ranges and reset session").help("Export, sampling rate, short ranges and reset session")
         }.fixedSize()
     }
     var graphTitle:some View{
         HStack(spacing:10){
             Button(curve ? "Collapse graph":"Show graph",systemImage:curve ? "chevron.down":"chevron.right"){curve.toggle()}.labelStyle(.iconOnly).buttonStyle(.plain)
             measurement
-            ForEach(0..<3,id:\.self){i in
-                if bits & (1<<i) != 0{Label(units[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
+            ForEach(0..<6,id:\.self){i in
+                if bits & (1<<i) != 0{Label(liveUnits[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
             }
-            if ![0.0,60,300,900].contains(seconds){Text(num(seconds,0)+" s").font(.caption)}
+            if ![0.0,60,300,900].contains(seconds){Text(num(seconds,seconds.rounded()==seconds ? 0:1)+" s").monospacedDigit().font(.caption)}
         }.fixedSize()
     }
     func curvePanel(_ date:Date)->some View{
@@ -228,9 +300,14 @@ struct MonitorPage:View{
                 }
             }
             if curve{
-                LiveTraces(bits:bits,seconds:seconds).id(date).frame(height:158)
+                LiveTraces(pointer:pointer,bits:bits,seconds:seconds).id(date).frame(height:158)
                     .onTapGesture(count:2){seconds=60}
-                    .onHover{hover=$0}
+                    .onContinuousHover{phase in
+                        switch phase{
+                        case .active(let location):hover=true;pointer=location.x
+                        case .ended:hover=false;pointer=nil
+                        }
+                    }
             }
         }.card()
     }

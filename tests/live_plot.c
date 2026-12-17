@@ -5,7 +5,7 @@
 int main(void){
  for(int i=0;i<100000;i++){
   double values[]={5,i==135?-1:0,i==206?42:1};
-  plotAppend(i*.1,i*.1+300,values,i==23);
+  plotAppend(i*.1,i*.1+300,values,i==23,i*.001,i*.02,i==99999?0:-75);
  }
  int plotCount=c2plotCount();
  assert(plotCount<=PLOT_CAP&&plotCount>=9001);
@@ -21,5 +21,10 @@ int main(void){
  }
  assert(spike==1&&negative==1&&gap==1);
  assert(fabs(c2plot(plotCount-1,0,1)-10299.9)<1e-6);
+ assert(c2plot(plotCount-1,3,6)==99999*.001);
+ assert(c2plot(plotCount-1,4,6)==99999*.02);
+ assert(c2plot(0,3,2)==0 && c2plot(0,3,3)>0);
+ assert(isnan(c2plot(plotCount-1,5,6)));
+ assert(c2plot(plotCount-2,5,6)==-75);
  plotReset();assert(c2plotCount()==0&&isnan(c2plot(0,0,0)));
 }

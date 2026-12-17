@@ -37,21 +37,34 @@ private struct Login:Codable {
         return !state.deleted(id) && !state.value("key."+id).isEmpty && state.number("dirty."+id)==0
     }
     private var followUp=false
+    private var completedPaths:Set<String> {
+        Set((prefs.stringArray(forKey:"C2RecentCSV") ?? []).filter{!CsvStore.active($0)})
+    }
+    private var checkedPaths=Set<String>()
+    @Published private(set) var current=false
+    private func changed(){
+        current=false
+        if busy{followUp=true}
+        else if status=="Up to date"{status="Changes pending"}
+    }
     func tick(){
+        if current && !busy && completedPaths != checkedPaths{changed()}
         if automatic && !busy && target != nil && Date()>=next {run()}
     }
     func renamed(_ path:String){
         if let id=CsvStore.id(path){ledger?.renamed(id)}
-        if busy{followUp=true}
+        changed()
         next=Date().addingTimeInterval(3)
     }
     func remove(_ path:String){
         if let id=CsvStore.id(path){ledger?.save("delete."+id,"pending")}
+        changed()
         next=Date.distantPast
     }
     func disconnect(){
         guard let d=target,!busy else{return}
         automatic=false
+        current=false
         busy=true
         Task{
             defer{busy=false}
@@ -63,7 +76,7 @@ private struct Login:Codable {
     }
     func run(setup:Destination?=nil,password:String="",otp:String="",cleanup:Bool=false){
         guard !busy,let d=setup?.cleaned() ?? target else{return}
-        busy=true;status="Connecting…"
+        busy=true;current=false;status="Connecting…"
         Task{
             var client:Station?
             defer{busy=false;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
@@ -78,23 +91,39 @@ private struct Login:Codable {
                     try await station.test{self.status=$0}
                     try await Task.detached{try Login(password:password,device:device).save(d)}.value
                     prefs.set(try JSONEncoder().encode(d),forKey:"c2nas.target")
+                    if target?.identity != d.identity{last=nil;prefs.removeObject(forKey:"c2nas.last")}
                     target=d;status="Connection verified. Choose Sync now to begin."
                 } else {
                     let local=CsvStore(),state=SyncLedger(d.identity)
-                    status="Syncing recordings…"
+                    status="Checking local recordings…"
                     try await local.scan()
+                    status="Checking Synology File Station…"
                     var report="Up to date"
+                    var transfers=Set<UUID>()
                     try await RevisionFolder(station).exchange{remote in
-                        try await state.run(remote,local,deferCompaction:cleanup)
+                        try await state.run(remote,local,deferCompaction:cleanup){id in
+                            if let id{
+                                transfers.insert(id)
+                                self.status="Syncing recording "+String(transfers.count)+"…"
+                            }else{self.status=cleanup ? "Cleaning up metadata…":"Finishing sync…"}
+                        }
                         if cleanup {report=try await state.cleanup(remote).summary}
                     }
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
-                    last=Date();prefs.set(last,forKey:"c2nas.last");status=report
+                    checkedPaths=completedPaths
+                    if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
+                        let newPaths=checkedPaths.subtracting(local.paths.values)
+                        if newPaths.contains(where:{CsvStore.id($0)==nil && CsvStore.stamp($0) != nil}){followUp=true}
+                    }
+                    last=Date();prefs.set(last,forKey:"c2nas.last")
+                    status=followUp ? "Changes pending":report
                 }
             }catch let error as Station.LoginFailure {
                 automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
             }catch{status=error.localizedDescription}
             await client?.close()
+            if followUp && status=="Up to date"{status="Changes pending"}
+            current=status=="Up to date" && !followUp
         }
     }
 }
@@ -105,26 +134,81 @@ struct NasPanel:View {
     @State private var otp=""
     @State private var preview=""
     @State private var cleanup=false
-    var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            Label("Recording sync",systemImage:"arrow.triangle.2.circlepath").font(.headline)
+    @State private var expanded=true
+    @State private var help=false
+    @State private var credentials=false
+    private func details(_ t:Destination)->some View{
+        DisclosureGroup(isExpanded:$expanded){
+            Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
+                GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
+                GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
+                GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
+                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);Text(sync.last?.formatted(date:.abbreviated,time:.standard) ?? "Never")}
+            }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
+        }label:{
+            HStack{
+                Text("Synology File Station").bold()
+                Spacer()
+                if sync.current && !sync.busy{
+                    Label("Up to date",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)
+                }
+            }
+        }
+    }
+    private func controls(_ t:Destination)->some View{
+        VStack(alignment:.leading,spacing:10){
+            details(t)
             Divider()
-            if let t=sync.target{
-                Text("Synology File Station · "+t.user+" @ "+t.ip+":"+t.port).bold()
-                Text(t.folder).textSelection(.enabled)
-                if let date=sync.last{Text("Last synced "+date.formatted())}
-                DisclosureGroup("Sign in again"){
+            HStack{
+                VStack(alignment:.leading,spacing:4){
+                    Text("Automatic sync").bold()
+                    Text("Sync completed recordings, names and deletions.").foregroundStyle(TileInk.secondary)
+                }
+                Spacer()
+                Toggle("Automatic sync",isOn:$sync.automatic).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            HStack{
+                Button("Sync now",systemImage:"arrow.triangle.2.circlepath"){sync.run()}.buttonStyle(.borderedProminent)
+                Button("Clean up NAS metadata"){cleanup=true}
+                Menu{
+                    Button("Sign in again…"){credentials=true}
+                    Divider()
+                    Button("Turn off sync",role:.destructive){sync.disconnect()}
+                }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:38).accessibilityLabel("More sync options")
+            }.disabled(sync.busy)
+            .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
+            .sheet(isPresented:$credentials,onDismiss:{password="";otp=""}){
+                VStack(alignment:.leading,spacing:14){
+                    Text("Sign in again").font(.headline)
+                    Text(t.user+" @ "+t.ip+":"+t.port)
                     SecureField("Password",text:$password)
                     SecureField("New one-time code (optional)",text:$otp)
-                    Button("Update credentials"){sync.run(setup:t,password:password,otp:otp);password="";otp=""}.disabled(sync.busy)
-                }
-                Toggle("Automatic sync",isOn:$sync.automatic).toggleStyle(.switch)
-                HStack{
-                    Button("Sync now"){sync.run()}.buttonStyle(.borderedProminent)
-                    Button("Clean up NAS metadata"){cleanup=true}
-                    Button("Turn off sync"){sync.disconnect()}
-                }.disabled(sync.busy)
-                .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
+                    HStack{
+                        Spacer()
+                        Button("Cancel"){credentials=false}.keyboardShortcut(.cancelAction)
+                        Button("Update credentials"){
+                            sync.run(setup:t,password:password,otp:otp)
+                            credentials=false
+                        }.disabled(sync.busy || password.isEmpty).keyboardShortcut(.defaultAction)
+                    }
+                }.padding(22).frame(width:390)
+            }
+        }
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:12){
+            HStack{
+                Image(systemName:"externaldrive.connected.to.line.below").foregroundStyle(aqua)
+                Text("Recording sync").font(.headline)
+                Button("About sync",systemImage:"info.circle"){help=true}
+                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
+                    .popover(isPresented:$help){
+                        Text("Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.").frame(width:280).padding()
+                    }
+            }
+            Divider()
+            if let t=sync.target{
+                controls(t)
             } else {
                 DisclosureGroup("Synology File Station") {
                     Grid(alignment:.leading,verticalSpacing:8){
@@ -140,8 +224,12 @@ struct NasPanel:View {
                     Button("Test and save account"){sync.run(setup:d,password:password,otp:otp);password="";otp=""}.disabled(sync.busy)
                 }
             }
-            Text("Use a dedicated folder. Sync shares completed recordings, names and deletions. Back up first. Meter slots are never erased.").foregroundStyle(.secondary)
-            HStack{if sync.busy{ProgressView().controlSize(.small)};Text(sync.status).foregroundStyle(aqua)}
+            if sync.busy || (!sync.current && sync.status != "Ready"){
+                HStack{
+                    if sync.busy{ProgressView().controlSize(.small)}
+                    Text(sync.status).foregroundStyle(aqua)
+                }
+            }
         }.card()
     }
 }

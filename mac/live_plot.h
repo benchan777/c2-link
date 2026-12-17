@@ -1,7 +1,7 @@
 // Display-only cache. Keep the newest 9,216 measurements at native resolution
 // and coalesce older pairs into envelopes, preserving extrema and breaks.
 typedef struct {
- double first,last,clock,lo[3],hi[3],value[3];
+ double first,last,clock,lo[6],hi[6],value[6];
  int gap;
 } PlotBucket;
 enum { PLOT_CAP=18432, PLOT_HALF=PLOT_CAP/2 };
@@ -16,13 +16,14 @@ static void plotReset(void){
 }
 static void mergeBucket(PlotBucket *a,PlotBucket b){
  a->gap|=b.gap;a->last=b.last;a->clock=b.clock;
- for(int k=0;k<3;k++){
+ for(int k=0;k<6;k++){
   a->lo[k]=fmin(a->lo[k],b.lo[k]);
   a->hi[k]=fmax(a->hi[k],b.hi[k]);
   a->value[k]=b.value[k];
  }
 }
-static void plotAppend(double t,double clock,const double v[3],int gap){
+static void plotAppend(double t,double clock,const double raw[3],int gap,double wh,double mah,int signal){
+ double v[]={raw[0],raw[1],raw[2],wh,mah,signal<0?signal:NAN};
  int next=PLOT_HALF+(tailStart+tailCount)%PLOT_HALF;
  if(tailCount==PLOT_HALF){
   if(!partial&&headCount==PLOT_HALF){
@@ -39,11 +40,11 @@ static void plotAppend(double t,double clock,const double v[3],int gap){
  }else tailCount++;
  PlotBucket *bucket=plotBuckets+next;
  bucket->first=bucket->last=t;bucket->clock=clock;bucket->gap=gap;
- for(int k=0;k<3;k++)bucket->lo[k]=bucket->hi[k]=bucket->value[k]=v[k];
+ for(int k=0;k<6;k++)bucket->lo[k]=bucket->hi[k]=bucket->value[k]=v[k];
 }
 int c2plotCount(void){return headCount+tailCount;}
 double c2plot(int i,int k,int field){
- if(i<0||i>=c2plotCount()||k<0||k>2)return NAN;
+ if(i<0||i>=c2plotCount()||k<0||k>5)return NAN;
  PlotBucket *p=plotBuckets+(i<headCount?i:PLOT_HALF+(tailStart+i-headCount)%PLOT_HALF);
  switch(field){
   case 0:return p->last;

@@ -54,7 +54,7 @@ struct ActivitySettings:View {
         VStack(alignment:.leading,spacing:12){
             HStack{Image(systemName:"waveform").foregroundStyle(aqua);Text("Recording activity").font(.headline)}
             Divider()
-            Text(enabled ? String(format:"%.2f W threshold · %.0fs idle timeout",threshold,timeout) : "Manual CSV and session export available").foregroundStyle(aqua)
+            Text(String(format:"%.3g W threshold · %.0fs idle timeout",threshold,timeout)).foregroundStyle(aqua)
             HStack{
                 VStack(alignment:.leading,spacing:4){
                     Text("Automatic recording")
@@ -63,7 +63,7 @@ struct ActivitySettings:View {
                 Spacer()
                 Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }
-            if enabled{
+            Group{
                 Divider()
                 ActivityField("Threshold","Activity threshold","Start above this power magnitude.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
                 ActivityField("Confirm","Start confirmation","Continuous activity required to start.",[0,1,2,3,5,10,30],3,300)

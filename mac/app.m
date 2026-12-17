@@ -392,7 +392,7 @@ static C2Controller *controller;
  double sampleTime=stats.points[n1].time;
  int rebuilt=0;
  if(armed()&&!recording&&!choosingCSV){
-  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split,stats.points[n1].loss,stats.points[n1].resumed};
+  Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split,stats.points[n1].loss,stats.points[n1].resumed,liveRSSI};
   if(activityInput(&gate,policy(),reading,reading.split)){
    int edge=gate.seal;
    int first=(gate.head+gate.ready)%PendingLimit,count=gate.count-gate.ready;
@@ -405,7 +405,7 @@ static C2Controller *controller;
      for(int i=0;i<count;i++){
       Reading r=gate.rows[(first+i)%PendingLimit];
       double v[]={r.v,r.a,r.w},ago=(reading.ms-r.ms)/1000.;
-      plotAppend(sampleTime-ago,[NSDate timeIntervalSinceReferenceDate]-ago,v,!i||r.split);
+      plotAppend(sampleTime-ago,[NSDate timeIntervalSinceReferenceDate]-ago,v,!i||r.split,r.wh-liveBase.wh,r.mah-liveBase.mah,r.rssi);
      }
      rebuilt=1;
      if(edge==1){
@@ -425,7 +425,7 @@ static C2Controller *controller;
    }
   }
  }
- if(!rebuilt)plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split);
+ if(!rebuilt)plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split,stats.wh,stats.mah,liveRSSI);
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
