@@ -6,8 +6,8 @@ struct LiveTraces:View{
         Canvas{context,size in
             let count=Int(c2flag(6))
             let last=count>0 ? c2point(Int32(count-1),3):0
-            let width=size.width-84
-            let height=(size.height-16)/Double(bits.nonzeroBitCount)
+            let width=Double(size.width)-84
+            let height=(Double(size.height)-16)/Double(bits.nonzeroBitCount)
             var lane=0
             for k in 0..<3 where bits & (1<<k) != 0 {
                 let y=Double(lane)*height+8,h=height-14
