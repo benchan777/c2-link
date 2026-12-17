@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify C2 recording interchange and interrupted sync
-        run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Sync.swift tests/sync.swift -o /tmp/sync-test && /tmp/sync-test
+        run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Sync.swift tests/SyncChecks.swift -o /tmp/sync-test && /tmp/sync-test
       - name: Verify automatic recording recovery
         run: xcrun clang -fno-objc-arc -I mac tests/mac_checkpoint.m -framework Foundation -o /tmp/checkpoint-test && /tmp/checkpoint-test
       - name: Identify compiler and SDK
