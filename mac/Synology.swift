@@ -94,7 +94,9 @@ private struct Login:Codable {
 struct NasPanel:View {
     @ObservedObject var sync=Synology.shared
     @State private var d=Destination(folder:"/home/C2 Link")
-    @State private var password="",otp="",preview=""
+    @State private var password=""
+    @State private var otp=""
+    @State private var preview=""
     @State private var cleanup=false
     var body:some View{
         VStack(alignment:.leading,spacing:12){
