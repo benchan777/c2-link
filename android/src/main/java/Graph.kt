@@ -348,20 +348,22 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val fields=remember{pins.map{if(it.isFinite())it.toString() else ""}.toMutableStateList()}
         val limits=DoubleArray(12){i->val t=fields[i].trim();if(t.isEmpty())Double.NaN else t.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()}?:Double.POSITIVE_INFINITY}
         ModalBottomSheet(onDismissRequest={settings=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
-            Column(Modifier.padding(horizontal=18.dp).imePadding().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("Chart settings",style=MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    FilterChip(stack,{stack=!stack;h.prefs.edit().putBoolean("graphStack",stack).apply()},{Text(if(stack)"Stacked" else "Overlay")})
-                    FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
-                }
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}
-                }
-                Text("Limits apply in Auto. Leave either side blank to follow the data.")
-                for(k in 0..5){
-                    Text(Focus.names[k]+" · "+Focus.units[k])
+            Column(Modifier.padding(horizontal=18.dp).imePadding()){
+                Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("Chart settings",style=MaterialTheme.typography.titleLarge)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        for(i in 2*k..2*k+1)OutlinedTextField(fields[i],{fields[i]=it},Modifier.weight(1f),singleLine=true,isError=!Focus.valid(limits[2*k],limits[2*k+1]),label={Text(if(i%2==0)"Min" else "Max")})
+                        FilterChip(stack,{stack=!stack;h.prefs.edit().putBoolean("graphStack",stack).apply()},{Text(if(stack)"Stacked" else "Overlay")})
+                        FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
+                    }
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}
+                    }
+                    Text("Limits apply in Auto. Leave either side blank to follow the data.")
+                    for(k in 0..5){
+                        Text(Focus.names[k]+" · "+Focus.units[k])
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            for(i in 2*k..2*k+1)OutlinedTextField(fields[i],{fields[i]=it},Modifier.weight(1f),singleLine=true,isError=!Focus.valid(limits[2*k],limits[2*k+1]),label={Text(if(i%2==0)"Min" else "Max")})
+                        }
                     }
                 }
                 Row{

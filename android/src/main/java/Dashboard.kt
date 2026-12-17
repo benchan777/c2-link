@@ -211,4 +211,3 @@ private fun entry(h:Home,f:File):Entry {
    AlertDialog(onDismissRequest={note=null},title={Text("Recording notes")},text={OutlinedTextField(text,{text=it})},confirmButton={TextButton({h.prefs.edit().putString("note:"+e.file.name,text).apply();version++;note=null}){Text("Save")}})
  }
 }
-

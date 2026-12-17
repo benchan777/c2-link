@@ -145,10 +145,12 @@ class Routes {
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Check both slots?")},text={Text("Back up both slots over USB first. Both experimental requests briefly pause polling. The short test omits the USB payload.")},confirmButton={TextButton({confirm=false;m?.probe(-1,true)}){Text("Short test")}},dismissButton={TextButton({confirm=false;m?.probe(-1,false)}){Text("v1.4 format")}})
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden || reader?.busy!=true})){
         Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
+            val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
             Text(h.routes.title,style=MaterialTheme.typography.headlineSmall)
             Text(if(usb)"Keep the PC port connected during import. Both slots stay on the meter." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
             Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
-            Text(reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" "))
+            Text(status)
             if(busy){
                 val progress=reader?.progress ?: test?.raw?.takeIf{it.isNotEmpty()}?.let{test.received.toFloat()/it.size} ?: -1f
                 if(progress<0)LinearProgressIndicator() else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)})
