@@ -6,7 +6,11 @@ struct Recording:Identifiable,Sendable {
     var watts:[Double]=[]
     var energy=0.0,seconds=0.0,peak=0.0
     var date=Date.distantPast
-    var name:String { URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent }
+    var name:String {
+        let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
+        if base.hasPrefix("USB Slot "),base.contains(" • "){return String(base.prefix(10))+" · "+date.formatted()}
+        return base
+    }
     init(_ path:String){
         id=path
         let url=URL(fileURLWithPath:path)

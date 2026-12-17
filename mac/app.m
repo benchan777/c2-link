@@ -9,6 +9,7 @@ static double now(void){return [NSDate timeIntervalSinceReferenceDate];}
 #include "library.h"
 #include "usb_panel.h"
 static NSString *sessionUID;
+static int archived;
 enum {C2_Idle,C2_Scan,C2_Connecting,C2_Discover,C2_Subscribe,C2_Identify,C2_Handshake,C2_Live,C2_Retry,C2_Radio};
 static NSWindow *win;
 static NSView *root;
@@ -135,7 +136,7 @@ static C2_Frames queues[16];
  NSAlert *alert=[NSAlert new];
  [alert setMessageText:@"Quit C2 Link?"];
  NSString *text=recording?@"Quitting will stop recording and close the CSV. Readings already written will stay in the file.":@"Quitting will end this session and disconnect the meter.";
- if(stats.count>exportedCount||phase==C2_Live)
+ if((!archived||historyError)&&stats.count>exportedCount)
   text=fmt:@"%@\n\nAny session data you haven’t saved will be lost. To keep the full session, cancel and use Export session.",text];
  if(usbBusy)text=fmt:@"%@\n\nThe current USB download will be cancelled.",text];
  [alert setInformativeText:text];
@@ -165,7 +166,7 @@ static C2_Frames queues[16];
 -(void)reset:(id)sender{
  if(recording)return;
  if(historyFile)fclose(historyFile);
- exportedCount=0;
+ exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
  resetSession(&stats,sender!=nil,now());
  [pauseButton setTitle:stats.paused?@"Resume session":@"Pause session"];
@@ -195,7 +196,7 @@ static C2_Frames queues[16];
  if(stats.paused)return;
  FILE *fp=[self destination:@"C2-Recording-ATK-C.csv"];if(!fp)return;
  if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);[fileNotice setStringValue:@"Unable to write CSV."];return;}
- [recordPath release];recordPath=[destPath retain];
+ [recordPath release];recordPath=[destPath retain];remember(recordPath);
  rec=(RecordingTotals){0};recordError=0;recording=fp;[plot setNeedsDisplay:YES];[recordButton setTitle:@"Stop recording"];[resetButton setEnabled:NO];[exportButton setEnabled:NO];
  [fileNotice setTextColor:rgb(GOLD)];[fileNotice setStringValue:@"CSV open   ·   Waiting for data"];
 }
@@ -370,10 +371,17 @@ static C2_Frames queues[16];
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){[fileNotice setStringValue:@"Unable to format CSV reading."];historyError=1;return;}
  if(!historyFile&&!historyError){
-  historyFile=tmpfile();
+  extern void *newSessionPath(void);
+  NSString *archive=off(@"SkipArchive")?nil:newSessionPath();
+  if(archive){
+    historyFile=fopen([archive fileSystemRepresentation],"w+bx");
+    if(historyFile){remember(archive);archived=1;}
+    [archive release];
+  }
+  if(!historyFile)historyFile=tmpfile();
   if(!historyFile||fputs(atkHeader,historyFile)<0)historyError=1;
  }
- if(!historyError&&fputs(row,historyFile)<0)historyError=1;
+ if(!historyError&&(fputs(row,historyFile)<0||(archived&&fflush(historyFile))))historyError=1;
  if(recording){
   if(!writeReading(recording,&rec,&stats,sampleTime)){
    [self finishRecording];recordError=1;[fileNotice setTextColor:rgb(GOLD)];[fileNotice setStringValue:@"Recording stopped. Check disk space."];

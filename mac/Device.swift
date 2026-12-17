@@ -60,6 +60,7 @@ struct DevicePage:View {
 struct Preferences:View {
     @AppStorage("limitW") var limit=0.0
     @AppStorage("DisableReconnect") var manual=false
+    @AppStorage("SkipArchive") var temporary=false
     @AppStorage("NoRetry") var noRetry=false
     @AppStorage("USBManual") var usbManual=false
     @State var rate=c2rate()
@@ -75,10 +76,27 @@ struct Preferences:View {
             Section("USB"){
                 Toggle("Detect recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
             }
+            Section("Recording recovery"){
+                Toggle("Keep a local CSV of each session",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
+                Text("Applies to new sessions. Files stay in Application Support until removed in Finder.").foregroundStyle(.secondary)
+            }
             Section("Alerts"){
                 TextField("High power (W)",value:$limit,format:.number)
                 Text("Play a sound when power reaches this limit. Set to zero to turn off.").foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).frame(minWidth:490,minHeight:350)
+        }.formStyle(.grouped).frame(minWidth:490,minHeight:440)
     }
+}
+
+@_cdecl("newSessionPath")
+public func newSessionPath()->UnsafeMutableRawPointer? {
+    do {
+        let directory=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Sessions")
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"
+        let file=directory.appendingPathComponent("Session "+formatter.string(from:Date())+".csv")
+        return Unmanaged.passRetained(file.path as NSString).toOpaque()
+    } catch {return nil}
 }
