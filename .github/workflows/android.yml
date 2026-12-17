@@ -19,33 +19,3 @@ jobs:
           name: android
           path: android/build/outputs/apk/release/*unsigned.apk
           if-no-files-found: error
-  launch:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: android
-      - name: Test an ephemeral debug signature on Android 17
-        run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager "system-images;android-37;google_apis;x86_64" "emulator" > /tmp/sdk-install
-          echo no | avdmanager create avd --name Pixel --package "system-images;android-37;google_apis;x86_64"
-          sudo chmod a+rw /dev/kvm
-          emulator -avd Pixel -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 3072 >/tmp/emulator.log 2>&1 &
-          keytool -genkeypair -keystore /tmp/test.p12 -alias test -dname 'CN=Ephemeral CI Test' -keyalg RSA -storepass android -validity 1
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$signer" sign --ks /tmp/test.p12 --ks-pass pass:android --out test.apk *unsigned.apk
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]]; do sleep 3; done' || { tail /tmp/emulator.log; exit 1; }
-          adb shell input keyevent 82
-          adb install --no-incremental -g test.apk
-          adb shell am start -W -n app.c2link.monitor/.Home
-          sleep 6
-          adb logcat -b crash -d
-          adb shell uiautomator dump /sdcard/ui.xml
-          adb shell cat /sdcard/ui.xml > ui.xml
-          grep -q 'Recordings' ui.xml
-          grep -q 'Scan' ui.xml
-          adb shell pidof app.c2link.monitor

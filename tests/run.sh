@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+temp=$(mktemp -d)
+cd "$temp"
+mkdir -p tests/out
+for name in pause reset usb_test; do
+  cc -I"$root/mac" "$root/tests/$name.c" -o "$name" -lm
+  "./$name"
+done
+cp paused.csv tests/
+java -m jdk.compiler/com.sun.tools.javac.Main -d tests/out "$root/android/src/main/java/"{Engine,UsbProtocol,BleTrial,Offline,Review,Series,Focus}.java "$root"/tests/*.java
+for test in Test ReviewTest HistoryTest OfflineTest TrialTest UsbTest UsbMacTest; do
+  java -ea -Xmx64m -cp tests/out "app.c2link.monitor.$test"
+done
+java -ea -cp tests/out app.c2link.monitor.EnergyTest tests/paused.csv
+cmp usb0.csv tests/out/usb0.csv
+cmp usb1.csv tests/out/usb1.csv
