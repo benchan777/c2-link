@@ -44,15 +44,6 @@ jobs:
           timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]]; do sleep 3; done' || { tail /tmp/emulator.log; exit 1; }
           adb shell input keyevent 82
           adb install --no-incremental -g test.apk
-          adb shell am start -W -n app.c2link.monitor/.Home
-          sleep 6
-          adb logcat -b crash -d
-          adb shell uiautomator dump /sdcard/ui.xml
-          adb shell cat /sdcard/ui.xml > ui.xml
-          head -c 1600 ui.xml
-          grep -q 'Recordings' ui.xml
-          grep -q 'Scan' ui.xml
-          adb shell pidof app.c2link.monitor
           # Seed only this disposable Google APIs emulator with a synthetic CSV.
           python3 - <<'PY' > sample.csv
           print("Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)")
@@ -67,28 +58,40 @@ jobs:
           adb push sample.csv "$dir/C2-Recording-20261216-230326-029.csv"
           adb shell chown -R "$owner:$owner" "$dir"
           adb shell restorecon -R "$dir"
+          for key in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$key" 0
+          done
+          trap 'adb logcat -b crash -d | tail -60' EXIT
+          adb shell am start -W -n app.c2link.monitor/.Home
           python3 - <<'PY'
           import re, time, subprocess, xml.etree.ElementTree as ET
           def shell(*args):
               return subprocess.check_output(['adb','shell',*args],text=True)
           def find(label, tap=True):
-              time.sleep(1)
-              shell('uiautomator','dump','/sdcard/ui.xml')
-              root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
-              texts=[node.get('text') for node in root.iter('node') if node.get('text')]
-              print(texts)
-              for node in root.iter('node'):
-                  if node.get('text')==label:
-                      x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
-                      if tap:shell('input','tap',str((x+r)//2),str((y+b)//2))
-                      return
+              for attempt in range(6):
+                  time.sleep(1.5)
+                  try:
+                      if 'dumped' not in shell('uiautomator','dump','/sdcard/ui.xml'):continue
+                      root=ET.fromstring(shell('cat','/sdcard/ui.xml'))
+                  except (ET.ParseError,subprocess.CalledProcessError):continue
+                  texts=[node.get('text') for node in root.iter('node') if node.get('text')]
+                  print(texts,flush=True)
+                  for node in root.iter('node'):
+                      if node.get('text')==label or node.get('content-desc')==label:
+                          x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+                          if tap:shell('input','tap',str((x+r)//2),str((y+b)//2))
+                          return
+                  if label=="Apply":shell('input','swipe','498','1610','498','600','350')
               raise RuntimeError(label)
+          find("Scan",False)
           find("Recordings")
           find("Recording")
+          find("›")
           find("Ref")
           find("Clear",False)
           find("Chart")
           find("Raw")
+          find("Smooth",False)
           find("Apply")
           find("Back")
           find("Device")

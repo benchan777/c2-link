@@ -1,4 +1,4 @@
-# C2 Link 2.0
+# C2 Link 2.1
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
@@ -15,8 +15,22 @@ On Android, tap a secondary value to make it the headline. Add the Quick Setting
 ## Build and checks
 
 - Run bash tests/run.sh with a C compiler and JDK 17 or later. Tests create synthetic recordings in a temporary directory.
-- Mac uses Xcode 26.1.1, SwiftUI, Charts and AppKit. Run bash mac/build.sh on an Apple Silicon Mac with this Xcode selected. The build script makes an ad hoc development ZIP targeting macOS 27.0. Release signing uses a separate local identity. No Apple notarization is provided.
-- Android uses Gradle 9.4.1, AGP 9.2.1, Kotlin, Compose Material 3 and native Android graph views. Run gradle -p android assembleRelease with Android SDK 37. The unsigned output requires the existing private update key before distribution.
+- Mac uses Xcode 26.1.1, SwiftUI with Liquid Glass, Canvas and Swift Charts. Run bash mac/build.sh on an Apple Silicon Mac with this Xcode selected. The build script makes an ad hoc development ZIP targeting macOS 27.0. Release signing uses a separate local identity. No Apple notarization is provided.
+- Android uses Gradle 9.4.1, AGP 9.2.1, Kotlin, Compose Material 3, Compose Canvas and Glance. Run gradle -p android assembleRelease with Android SDK 37. The unsigned output requires the existing private update key before distribution.
 - Both build workflows are manually dispatched. The collection workflow stages binaries for local signing. Keep all signing keys and passwords outside the repository.
 
 The CSV library and preferences remain compatible with existing installs. Graph previews are sampled. Verify meter operation on hardware before relying on a long recording.
+
+## UI architecture in 2.1
+
+The Android activity hosts Compose. Material 3 handles navigation, dialogs, settings and transfer sheets. The live and recording canvases use the existing sample engine and file index. Android renders the Glance widget on the home screen and manages the notification, file picker and Bluetooth permission prompts. The Java foreground service owns the connection and recording independently of the UI.
+
+On macOS the app scene owns the sidebar, comparison windows, settings and menu bar. SwiftUI Canvas draws the live traces and interactive viewer. Swift Charts draws comparisons. The Objective-C controller manages CoreBluetooth and USB, file access and the session. Each recorded graph owns a read-only C sample snapshot. A separate actor serializes projections and skips superseded requests. SwiftUI handles inspection, navigation and image export. System open and save panels, wheel input and application lifecycle hooks use macOS APIs.
+
+### Reading graphs
+
+- **Android** — Tap or drag to inspect. Pinch to zoom. Drag the overview to select a window, move it or adjust an edge. Long-press a trace to isolate it. Tap Ref to measure a change. Open Chart for scale, smoothing and layout.
+- **Mac** — Hover to inspect. Scroll or pinch to zoom. Drag to pan or Shift-drag to measure a time interval. Press 1–6 to toggle traces or 0 to reset the viewport. Use Limits for manual axis bounds and Inspector for raw readings and differences.
+- Axis limits and smoothing affect presentation only. The graph reads energy from the selected CSV row and compares it with the final recorded energy. The interval summary subtracts the starting reading. A meter total can differ from the integrated CSV total.
+
+The Android launch workflow uses an ephemeral test signature on a disposable emulator. It seeds only synthetic samples. Distribution uses the existing C2 Link signing identities.

@@ -4,7 +4,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 temp=$(mktemp -d)
 cd "$temp"
 mkdir -p tests/out
-for name in pause reset usb_test; do
+for name in pause reset usb_test snapshot; do
   cc -I"$root/mac" "$root/tests/$name.c" -o "$name" -lm
   "./$name"
 done
