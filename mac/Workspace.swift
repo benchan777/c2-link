@@ -87,6 +87,11 @@ func clockText(_ milliseconds:Double)->String{
                 Button("Device"){desk.go(1)}.keyboardShortcut("3")
             }
         }
+        WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
+            if let items {
+                Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)
+            }
+        }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
         Settings{Preferences()}
         MenuBarExtra{
             Button("Show C2 Link"){openWindow(id:"main");NSApp.activate()}

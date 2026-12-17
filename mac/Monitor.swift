@@ -94,7 +94,7 @@ struct MonitorPage:View{
             VStack(alignment:.leading,spacing:12){
                 connection
                 HStack{Text(info(4));Spacer();Text(info(5))}.foregroundStyle(.secondary)
-                HStack(spacing:12){ForEach(0..<3,id:\.self){tile($0)}}
+                HStack(spacing:12){ForEach(0..<3,id:\.self){tile($0)}}.id(ctx.date)
                 Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:5){
                     GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).font(.caption).foregroundStyle(.secondary)}}
                     totals(4,"Session")

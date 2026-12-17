@@ -1,7 +1,7 @@
 import SwiftUI
 import Charts
 
-struct Recording:Identifiable,Sendable {
+struct Recording:Identifiable,Sendable,Codable,Hashable {
     let id:String
     var watts:[Double]=[]
     var energy=0.0,seconds=0.0,peak=0.0
@@ -54,7 +54,7 @@ struct Library:View {
     @State var favorites=false
     @State var sort=0
     @State var reference:Recording?
-    @State var windows:[NSWindow]=[]
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("favorites") var stars=Data()
     @AppStorage("notes") var notes=Data()
     @AppStorage("labels") var labels=Data()
@@ -99,9 +99,7 @@ struct Library:View {
                         Button("Open power preview in new window"){
                             var items=[r]
                             if let other=reference,other.id != r.id{items.append(other)}
-                            let w=NSWindow(contentViewController:NSHostingController(rootView:Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)))
-                            w.title="Power • relative sample position";w.isReleasedWhenClosed=false;w.center();w.makeKeyAndOrderFront(nil)
-                            windows.removeAll{!$0.isVisible};windows.append(w)
+                            openWindow(value:items)
                         }
                         Button("Show in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
                     }.frame(width:85)
