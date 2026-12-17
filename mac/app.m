@@ -443,7 +443,9 @@ void c2layout(void){ [controller layout]; }
 void c2action(int code){
  if(modal)return;
  modal=1;
- if(code==100)[controller pauseSession:nil];
+ if(code==102)[automatic performClick:nil];
+ else if(code>=110&&code<115){[rate selectItemAtIndex:code-110];[controller setRate:nil];}
+ else if(code==100)[controller pauseSession:nil];
  else if(code==101)[controller record:nil];
  else act(code);
  modal=0;
@@ -461,6 +463,12 @@ double c2sample(int channel){
 }
 void c2open(const char *path){if(!modal)openFile([NSString stringWithUTF8String:path]);}
 const char *c2info(int field){
- NSString *v=field==0?(stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline"):field==1?chartTitle:chartMeter;
+ NSString *v=field==0?(stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline"):field==1?chartTitle:field==3?[usbStatus stringValue]:chartMeter;
  return v?[v UTF8String]:"";
 }
+double c2device(int index,int field){
+ MeterSlot s=shown[index];
+ return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
+}
+int c2busy(void){return usbBusy;}
+int c2rate(void){return (int)[rate indexOfSelectedItem];}

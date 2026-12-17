@@ -8,3 +8,6 @@ double c2power(void);
 double c2sample(int channel);
 void c2open(const char *path);
 const char *c2info(int field);
+double c2device(int index,int field);
+int c2busy(void);
+int c2rate(void);

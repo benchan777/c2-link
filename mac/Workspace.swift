@@ -54,7 +54,12 @@ struct Instruments:NSViewRepresentable {
             edit.addItem(withTitle:name,action:NSSelectorFromString(name=="Select All" ? "selectAll:" : name.lowercased()+":"),keyEquivalent:key)
         }
     }
-    @objc func settings(){go(3)}
+    var preferences:NSWindow?
+    @objc func settings(){
+        let w=NSWindow(contentViewController:NSHostingController(rootView:Preferences()))
+        preferences?.close()
+        w.title="C2 Link Settings";w.isReleasedWhenClosed=false;preferences=w;w.center();w.makeKeyAndOrderFront(nil)
+    }
     @objc func restore(){window?.makeKeyAndOrderFront(nil); NSApp.activate()}
     func go(_ n:Int32){ c2action(n); sync() }
     @objc func sync(){
@@ -121,7 +126,7 @@ struct Workspace:View {
     @AppStorage("limitW") var limit=0.0
     var body:some View {
         NavigationSplitView(columnVisibility:$visibility){
-            List(selection:Binding(get:{desk.selected},set:{if let n=$0 {desk.go(n)}})){
+            List(selection:Binding(get:{desk.selected},set:{if let n=$0 {if n==3 {desk.settings()}else{desk.go(n)}}})){
                 Section("C2 Link"){
                     Label("Monitor",systemImage:"waveform.path.ecg").tag(Int32(0))
                     Label("Recordings",systemImage:"chart.xyaxis.line").tag(Int32(2))
@@ -142,16 +147,13 @@ struct Workspace:View {
             }
         } detail:{
             ZStack {
-                Instruments(panel:desk.panel).frame(minWidth:884,minHeight:675).opacity(desk.page==2 ? 0 : 1).allowsHitTesting(desk.page != 2)
+                Instruments(panel:desk.panel).frame(minWidth:884,minHeight:675).opacity([1,2].contains(desk.page) ? 0 : 1).allowsHitTesting(![1,2].contains(desk.page))
                 if desk.page==2 {Library()}
+                if desk.page==1 {DevicePage()}
             }
             .inspector(isPresented:$desk.inspector){Inspector(v:desk.sample).inspectorColumnWidth(min:230,ideal:245,max:310)}
             .toolbar{
                 ToolbarItemGroup {
-                    if desk.page==3 {
-                        Text("Power alert (W)")
-                        TextField("Off",value:$limit,format:.number).frame(width:66).help("Set to zero to disable the sound alert")
-                    }
                     if desk.page==5 {
                         Button("Axes",systemImage:"slider.horizontal.3"){desk.go(62)}
                         Button("Reset",systemImage:"arrow.counterclockwise"){desk.go(67)}

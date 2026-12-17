@@ -83,6 +83,9 @@ static void usbTick(void){
 }
 
 static void openUSB(void){
+ extern void *archiveSlot(void *,unsigned long,int);
+ NSString *path=(NSString *)archiveSlot(usbJob->csv,usbJob->csvLength,usbJob->selected+1);
+ if(path){storeMeter(path,meterTotals());openFile(path);[path release];return;}
  queueGraph(nil,fmt:@"C2 USB • Slot %d",usbJob->selected+1],meterTotals(),[NSData dataWithBytes:usbJob->csv length:usbJob->csvLength]);
 }
 static uint64_t connectedUSB(void){

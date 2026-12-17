@@ -1,3 +1,6 @@
+@interface NSEvent (C2Clicks)
+-(NSInteger)clickCount;-(unsigned short)keyCode;
+@end
 #include "graph.h"
 @interface NSObject (Layout)
 -(void)layout;
@@ -154,6 +157,7 @@ static void act(int a){
   return;
  }
  if(page==5&&p.x>=GX&&p.x<=GX+GW&&y>=GY&&y<=GY+GH){
+  if([e clickCount]==2){act(67);return;}
   dragMode=([e modifierFlags]&(1UL<<17))?2:1;dragX=p.x;dragStart=leftT;
   cursor=nearest(series,pxTime(p.x));if(dragMode==2)selA=selB=cursor;[self setNeedsDisplay:YES];
  }
@@ -195,6 +199,7 @@ static void act(int a){
 }
 -(BOOL)acceptsFirstResponder{return YES;}
 -(void)keyDown:(NSEvent*)e{
+ if(page==5&&([e keyCode]==123||[e keyCode]==124)){cursor=fmax(0,fmin(series.n-1,cursor+([e keyCode]==123?-1:1)));double t=series.v[cursor].t;if(t<leftT||t>rightT)limitWindow(t-(rightT-leftT)*.5,rightT-leftT);[self setNeedsDisplay:YES];return;}
  const char *key=[[e charactersIgnoringModifiers]UTF8String];
  if(page==5&&key&&*key&&!key[1]){
   if(*key=='0')act(67);
