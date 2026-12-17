@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.c2link.check">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="37"/>
+    <application android:label="C2 Link CI" android:allowBackup="false"/>
+    <!-- Self-targeted so the production process can crash or restart independently. -->
+    <instrumentation android:name=".Smoke" android:targetPackage="app.c2link.check"/>
+</manifest>
