@@ -27,7 +27,8 @@ jobs:
           echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
           echo "image=$ANDROID_HOME/system-images/android-37.0/google_apis/x86_64" >> "$GITHUB_OUTPUT"
           echo "epoch=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
+        id: os
         with:
           path: ${{ steps.sdk.outputs.image }}
           key: pixel-system-37.0-google-apis-x86_64-${{ steps.sdk.outputs.epoch }}
@@ -66,6 +67,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_ID: ${{ inputs.build || github.run_id }}
         run: bash android/ci/test.sh
+      - uses: actions/cache/save@v5
+        if: always() && steps.os.outputs.cache-hit != 'true' && steps.version.outcome == 'success'
+        with:
+          path: ${{ steps.sdk.outputs.image }}
+          key: pixel-system-37.0-google-apis-x86_64-${{ steps.sdk.outputs.epoch }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

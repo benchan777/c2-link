@@ -22,12 +22,18 @@ public final class Smoke extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             ui = getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                    | android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            ui.setServiceInfo(info);
             test();
             for (Future<?> write : writes) write.get();
             if (writes.size()!=10) throw new AssertionError("Incomplete screenshot set");
             report.putString("checks","passed");
             code = Activity.RESULT_OK;
         } catch (Throwable ex) {
+            android.util.Log.e("C2Smoke","Windows "+ui.getWindows());
+            dump(ui.getRootInActiveWindow(),0);
             report.putString("failure",android.util.Log.getStackTraceString(ex));
         } finally {
             encoder.shutdown();
@@ -52,6 +58,12 @@ public final class Smoke extends Instrumentation {
         return null;
     }
 
+    private void dump(AccessibilityNodeInfo node,int depth) {
+        if (node==null || depth>14) return;
+        android.util.Log.e("C2Smoke",node.getPackageName()+" "+node.getText()+" / "+node.getContentDescription());
+        for(int i=0;i<node.getChildCount();i++)dump(node.getChild(i),depth+1);
+    }
+
     private void settle() {
         try { ui.waitForIdle(120,1200); } catch (TimeoutException busy) { /* live readings may update */ }
     }
@@ -71,7 +83,7 @@ public final class Smoke extends Instrumentation {
                     shell("input swipe 498 1610 498 600 300");
                     nextScroll=SystemClock.uptimeMillis()+900;
                 }
-            } else if (!waited && match(root,"System UI isn't responding")!=null) {
+            } else if (!waited && match(root,"Wait")!=null && "android".contentEquals(String.valueOf(root.getPackageName()))) {
                 AccessibilityNodeInfo wait = match(root,"Wait");
                 if (wait!=null) { click(wait); waited=true; }
             }

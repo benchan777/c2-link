@@ -37,8 +37,14 @@ adb push "$out/sample.csv" "$dir/C2-Recording-20261216-230326-029.csv"
 adb shell chown -R "$owner:$owner" "$dir"
 adb shell restorecon -R "$dir"
 mkdir -p screens
+adb shell 'svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; settings put system screen_off_timeout 1800000'
 adb shell am start -W -n app.c2link.monitor/.Home
 timeout 240 adb shell am instrument -w app.c2link.check/.Smoke | tee "$out/result"
+if ! grep -q 'checks=passed' "$out/result"; then
+  adb logcat -d -s C2Smoke
+  adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+  adb exec-out screencap -p >screens/failure.png
+fi
 adb pull /data/user/0/app.c2link.check/files/. screens || true
 grep -q 'INSTRUMENTATION_RESULT: checks=passed' "$out/result"
 grep -q 'INSTRUMENTATION_CODE: -1' "$out/result"
