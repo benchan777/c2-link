@@ -45,6 +45,7 @@ func clockText(_ milliseconds:Double)->String{
     @Published var opening=false
     @Published var problem=""
     @Published var graph:Snapshot?
+    var showGraph:(()->Void)?
     var serial:Int32=0
     var alarm=false
     func go(_ n:Int32){c2action(n);sync()}
@@ -53,8 +54,9 @@ func clockText(_ milliseconds:Double)->String{
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
             graph=Snapshot(handle)
+            showGraph?()
         }
-        if page != p {page=p;if p != 5{graph=nil}}
+        if page != p {page=p}
         if status != text{status=text}
         if usb != found{usb=found}
         if opening != flag(11){opening=flag(11)}
@@ -75,9 +77,12 @@ func clockText(_ milliseconds:Double)->String{
     var body:some Scene{
         Window("C2 Link",id:"main"){
             Workspace(desk:desk,lifecycle:lifecycle)
-                .onAppear{lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
+                .onAppear{desk.showGraph={openWindow(id:"viewer")};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
         }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
+            CommandGroup(replacing:.appSettings){
+                Button("Settings…"){openWindow(id:"main");desk.go(3)}.keyboardShortcut(",")
+            }
             CommandGroup(replacing:.newItem){
                 Button("Open CSV…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
             }
@@ -89,21 +94,37 @@ func clockText(_ milliseconds:Double)->String{
                 Button("Diagnostics"){desk.go(4)}
             }
         }
+        Window("Recording",id:"viewer"){
+            ViewerHost(desk:desk)
+        }.defaultSize(width:1200,height:820).restorationBehavior(.disabled)
         WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
             if let items {
                 Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
-        Settings{ScrollView{Preferences()}.frame(width:560,height:590)}.defaultPosition(.center)
+
         MenuBarExtra{
             Button("Show C2 Link"){openWindow(id:"main");NSApp.activate()}
             Text(desk.status)
-            SettingsLink()
+            Button("Settings…"){openWindow(id:"main");desk.go(3);NSApp.activate()}
             Button("Quit C2 Link"){NSApp.terminate(nil)}
         }label:{
             HStack{Image(systemName:"bolt.fill");if !desk.power.isEmpty{Text(desk.power).readingColumn(78)}}
             .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         }
+    }
+}
+struct ViewerHost:View{
+    @ObservedObject var desk:Desk
+    @Environment(\.colorScheme) var scheme
+    var body:some View{
+        Group{
+            if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
+            else{ContentUnavailableView("Open a recording",systemImage:"chart.xyaxis.line")}
+        }.frame(minWidth:860,minHeight:610)
+         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
+         .tint(aqua)
+         .onDisappear{desk.graph=nil;c2action(50)}
     }
 }
 struct Workspace:View{
@@ -147,7 +168,6 @@ struct Workspace:View{
             case 2:Library()
             case 3:ScrollView{Preferences()}
             case 4:Diagnostics()
-            case 5:if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
             default:MonitorPage()
             }
         }.frame(minWidth:860,maxWidth:.infinity,minHeight:610,maxHeight:.infinity,alignment:.top)
@@ -156,7 +176,6 @@ struct Workspace:View{
         .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
         .toolbarBackgroundVisibility(.hidden,for:.windowToolbar)
         .toolbar{
-            if desk.page != 5{
                 ToolbarItem(placement:.navigation){
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
@@ -168,7 +187,6 @@ struct Workspace:View{
                 ToolbarItem(placement:.principal){MeterNavigation(selected:navigation,compact:compact)}.sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible,placement:.primaryAction)
                 ToolbarItem(placement:.primaryAction){connection}.sharedBackgroundVisibility(.hidden)
-            }
         }.transaction{if reduceMotion{$0.disablesAnimations=true}}
         .dropDestination(for:URL.self){urls,_ in
             guard let url=urls.first,url.isFileURL,url.pathExtension.lowercased()=="csv" else{return false}

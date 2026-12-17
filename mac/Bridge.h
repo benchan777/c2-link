@@ -3,7 +3,7 @@ void c2start(void);
 void c2finish(void);
 void c2action(int code);
 int c2page(void);
-int c2origin(void);
+
 int c2usb(void);
 int c2live(void);
 double c2power(void);

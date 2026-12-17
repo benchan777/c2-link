@@ -5,7 +5,7 @@
 static int sessionKey;
 static int loadToken;
 #include <sys/stat.h>
-static int page,origin,viewUSB,modal;
+static int page,viewUSB,modal;
 
 
 static Series series;
@@ -39,8 +39,7 @@ static void remember(NSString *path){
 static void warnCSV(void){put(&problem,@"Cannot open the recording. Choose a seven-column C2 Link or ATK-C file with up to 3 million samples.");}
 static void displayGraph(NSString *title,NSData *data){
  put(&chartTitle,title);[graphBytes release];graphBytes=[data retain];
- if(page!=5)origin=page;
- sessionKey++;navigate(5);
+ sessionKey++;
 }
 typedef struct ParseTask{
  struct ParseTask *next;NSString *path,*title,*meter;NSData *bytes;

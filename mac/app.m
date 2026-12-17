@@ -41,7 +41,7 @@ static C2_Frames queues[16];
 static uint64_t usbID;
 static double lastWatch;
 static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
-static void navigate(int i){loadToken++;page=i;if(i!=5){[graphBytes release];graphBytes=nil;}}
+static void navigate(int i){loadToken++;page=i;}
 static void watch(void){
  if(!modal)pollGraph();
  double t=now();
@@ -73,7 +73,7 @@ static void act(int a){
   BOOL ok=[board setString:fmt:@"%s",usbJob->report] forType:@"public.utf8-plain-text"];
   put(&usbStatus,ok?@"USB report copied.":@"Could not copy. Use Save report.");
  }
- if(a==50)navigate(origin);
+ if(a==50){[graphBytes release];graphBytes=nil;}
  if(a==51&&graphBytes)saveGraph();
 }
 @interface C2Controller:NSObject<CBCentralManagerDelegate,CBPeripheralDelegate>
@@ -395,7 +395,7 @@ static C2Controller *controller;
 void c2start(void){if(!controller){controller=[C2Controller new];[controller start];}}
 void c2finish(void){atomic_store(&usbStop,1);[controller applicationWillTerminate:nil];}
 int c2page(void){return page;}
-int c2origin(void){return page==5?origin:page;}
+
 int c2usb(void){return usbID!=0;}
 int c2busy(void){return usbBusy;}
 int c2rate(void){return rateIndex;}

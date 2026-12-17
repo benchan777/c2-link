@@ -154,6 +154,7 @@ struct GraphViewer:View {
     @State private var drag:WindowRange?
     @State private var worker=Projector()
     @State private var wheel:Any?
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var hover:Double?
     @State private var chart:Traces?
     @State private var overview:Traces?
@@ -292,7 +293,7 @@ struct GraphViewer:View {
             .onContinuousHover{phase in
                 switch phase{
                 case .active(let p):
-                    hover=p.x/width
+                    hover=min(1,max(0,p.x/width))
                     if drag==nil{cursor=file.nearest(range.left+range.span*p.x/width)}
                 case .ended:hover=nil
                 }
@@ -301,6 +302,22 @@ struct GraphViewer:View {
             .task(id:config){
                 let result=await worker.render(file,config)
                 if !Task.isCancelled{chart=result}
+            }
+            .overlay(alignment:.topLeading){
+                if let hover,drag==nil{
+                    VStack(alignment:.leading,spacing:4){
+                        Text(clockText(file.at(cursor,7))).bold()
+                        ForEach(config.visible,id:\.self){k in
+                            HStack{
+                                Text(channels[k]);Spacer()
+                                Text(num(file.at(cursor,k),k==3 ? 6:4)+" "+units[k])
+                            }.foregroundStyle(inks[k])
+                        }
+                    }.font(.callout.monospacedDigit()).frame(width:175).padding(10)
+                     .background(surface,in:RoundedRectangle(cornerRadius:12))
+                     .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.primary.opacity(0.2)))
+                     .offset(x:hover>0.5 ? 10 : width-205,y:10).allowsHitTesting(false)
+                }
             }
             .overlay(alignment:.leading){
                 if let chart{AxisLabels(traces:chart,stacked:stacked).offset(x:-102).allowsHitTesting(false)}
@@ -320,8 +337,12 @@ struct GraphViewer:View {
             ZStack{
                 if let overview{Plot(traces:overview,stacked:false)}
                 let w=range.span*width/file.duration
-                RoundedRectangle(cornerRadius:4).fill(.mint.opacity(0.14)).stroke(.mint,lineWidth:1)
-                    .frame(width:w).offset(x:(range.left-file.start)*width/file.duration-(width-w)/2)
+                let start=(range.left-file.start)*width/file.duration
+                HStack(spacing:0){
+                    Color.black.opacity(0.4).frame(width:max(0,start))
+                    RoundedRectangle(cornerRadius:4).strokeBorder(aqua,lineWidth:2).frame(width:w)
+                    Color.black.opacity(0.4).frame(width:max(0,width-start-w))
+                }.allowsHitTesting(false)
             }.frame(maxWidth:.infinity).frame(height:52).contentShape(Rectangle())
             .gesture(overviewDrag(width)).onTapGesture(count:2){fit()}
             .task(id:nav){
@@ -379,7 +400,7 @@ struct GraphViewer:View {
             Text("Hover to inspect • Scroll or pinch to zoom • Drag to pan • Shift-drag to measure • Option-click to isolate").font(.caption).foregroundStyle(.secondary)
         }.padding().navigationTitle(info(1))
         .toolbar{
-            ToolbarItem(placement:.navigation){Button("Back",systemImage:"chevron.backward"){c2action(50)}}
+            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"xmark"){dismissWindow(id:"viewer")}}
             ToolbarItemGroup(placement:.primaryAction){
             Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}
             Button("Export PNG",systemImage:"photo"){

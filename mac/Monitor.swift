@@ -92,8 +92,7 @@ struct MonitorPage:View{
     @State var details=false
     @State var statistics=false
     @AppStorage("showCurve") var curve=true
-    @State var seconds=60.0
-    @State var zoomBase=60.0
+    @AppStorage("liveRange") var seconds=60.0
     @State var hover=false
     @State var wheel:Any?
     func totals(_ g:Int32,_ label:String)->some View{
@@ -137,7 +136,7 @@ struct MonitorPage:View{
                             }.pickerStyle(.segmented).labelsHidden().frame(width:220)
                             Button("Export graph",systemImage:"camera"){exportPNG(LiveTraces(bits:bits,seconds:seconds).padding(),size:CGSize(width:1120,height:480))}.labelStyle(.iconOnly)
                         }
-                        LiveTraces(bits:bits,seconds:seconds).id(ctx.date).frame(height:148)
+                        ZStack{LiveTraces(bits:bits,seconds:seconds).id(ctx.date)}.frame(height:148)
                             .onTapGesture(count:2){seconds=60}
                             .onHover{hover=$0}
                     }
