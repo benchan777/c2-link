@@ -23,6 +23,7 @@ static NSString *meterKey(NSString *path){
 }
 static void storeMeter(NSString *path,NSString *m){
  NSString *key=m?meterKey(path):nil;
+ if(m)[[NSUserDefaults standardUserDefaults]setBool:YES forKey:[@"C2USB." stringByAppendingString:path]];
  if(key)[[NSUserDefaults standardUserDefaults]setObject:m forKey:key];
 }
 static void navigate(int);
@@ -30,11 +31,11 @@ static void openUSB(void);
 static NSArray *recent(void){return [[NSUserDefaults standardUserDefaults]arrayForKey:@"C2RecentCSV"];}
 static void remember(NSString *path){
  if(!path)return;
- NSArray *old=recent();id paths[100]={path};int count=1;
- for(unsigned i=0;i<[old count]&&count<100;i++){
-  id v=[old objectAtIndex:i];if(![v isEqual:path])paths[count++]=v;
+ NSArray *old=recent();NSMutableArray *paths=[NSMutableArray arrayWithObject:path];
+ for(unsigned i=0;i<[old count];i++){
+  id v=[old objectAtIndex:i];if(![v isEqual:path])[paths addObject:v];
  }
- [[NSUserDefaults standardUserDefaults]setObject:[NSArray arrayWithObjects:paths count:count] forKey:@"C2RecentCSV"];
+ [[NSUserDefaults standardUserDefaults]setObject:paths forKey:@"C2RecentCSV"];
 }
 static void warnCSV(void){put(&problem,@"Cannot open the recording. Choose a seven-column C2 Link or ATK-C file with up to 3 million samples.");}
 static void displayGraph(NSString *title,NSData *data){

@@ -1,0 +1,96 @@
+import Foundation
+
+@MainActor final class CsvStore:LocalLibrary {
+    let prefs=UserDefaults.standard
+    var paths=[UUID:String]()
+    var history=[SessionHeader]()
+    var recent:[String] {
+        get {prefs.stringArray(forKey:"C2RecentCSV") ?? []}
+        set {prefs.set(newValue,forKey:"C2RecentCSV")}
+    }
+    static func key(_ p:String)->String {"c2sync.file."+Data(p.utf8).fingerprint}
+    static func id(_ path:String)->String? { UserDefaults.standard.string(forKey:key(path)) }
+    static func active(_ p:String)->Bool {p==info(16)||p==info(17)||p==info(18)}
+    nonisolated static func stamp(_ p:String)->String? {
+        guard let a=try? FileManager.default.attributesOfItem(atPath:p),let d=a[.modificationDate] as? Date,let size=a[.size] as? NSNumber,size.intValue>Wire.header.count+2 else{return nil}
+        return "\(size)-\(d.timeIntervalSince1970)"
+    }
+    func scan() async throws {
+        let files=recent
+        let stamps=await Task.detached(priority:.utility){files.map{Self.stamp($0)}}.value
+        for (p,stamp) in zip(files,stamps) {
+            guard let stamp,!Self.active(p) else{continue}
+            let k=Self.key(p)
+            var id=Self.id(p).flatMap{UUID(uuidString:$0)}
+            if id==nil || prefs.string(forKey:k+".stamp") != stamp {
+                let usb=URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") || prefs.bool(forKey:"C2USB."+p)
+                id=try await Task.detached(priority:.utility){ () throws -> UUID? in
+                    if !usb{return UUID()}
+                    return try Wire.validate(Data(contentsOf:URL(fileURLWithPath:p)),usb:true)
+                }.value
+                guard recent.contains(p),!Self.active(p),let id else{continue}
+                prefs.set(id.uuidString.lowercased(),forKey:k)
+                prefs.set(stamp,forKey:k+".stamp")
+                prefs.set(usb,forKey:k+".usb")
+                prefs.set(Int64((URL(fileURLWithPath:p).fileDate ?? Date()).timeIntervalSince1970*1000),forKey:k+".time")
+            }
+            guard let id,paths[id]==nil else{continue}
+            paths[id]=p
+            history.append(SessionHeader(id:id,revision:stamp))
+        }
+    }
+    func locked(_ id:UUID)->Bool {
+        guard let p=paths[id] else{return false}
+        return Self.active(p) || Self.id(p) != id.uuidString.lowercased()
+    }
+    func load(_ id:UUID) async throws -> Session {
+        guard let p=paths[id],!locked(id) else{throw SyncFailure("Recording is busy.")}
+        let k=Self.key(p),usb=prefs.bool(forKey:k+".usb"),time=Int64(prefs.integer(forKey:k+".time"))
+        let revision=prefs.string(forKey:k+".stamp")
+        return try await Task.detached(priority:.utility){
+            let url=URL(fileURLWithPath:p)
+            guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=Wire.limit else{throw SyncFailure("Recording exceeds 16 MiB.")}
+            let bytes=try Data(contentsOf:url)
+            try checkedSync(Self.stamp(p)==revision,"Recording changed during sync. Retry.")
+            return Session(id:id,usb:usb,time:time,csv:bytes)
+        }.value
+    }
+    func install(_ s:Session) async throws {
+        let url=try await Task.detached(priority:.utility){
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Synced")
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            let target=dir.appendingPathComponent(s.id.uuidString+".csv")
+            if FileManager.default.fileExists(atPath:target.path) {
+                try checkedSync(try Data(contentsOf:target)==s.csv,"A local copy differs. Both preserved.")
+            } else {
+                try s.csv.write(to:target,options:.atomic)
+                if s.time>0 {try FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSince1970:Double(s.time)/1000)],ofItemAtPath:target.path)}
+            }
+            return target
+        }.value
+        let p=url.path,k=Self.key(p)
+        guard let stamp=Self.stamp(p) else{throw SyncFailure("Could not install recording.")}
+        prefs.set(s.id.uuidString.lowercased(),forKey:k)
+        prefs.set(stamp,forKey:k+".stamp")
+        prefs.set(s.usb,forKey:k+".usb")
+        prefs.set(s.time,forKey:k+".time")
+        paths[s.id]=p
+        history.append(SessionHeader(id:s.id,revision:stamp))
+        if !recent.contains(p){recent=[p]+recent}
+    }
+    func erase(_ id:UUID) async throws {
+        guard let p=paths[id],!locked(id) else{return}
+        // Removing from Mac history never unlinks a user's original CSV.
+        try checkedSync(Self.stamp(p)==prefs.string(forKey:Self.key(p)+".stamp"),"Local recording changed. Retry.")
+        recent=recent.filter{$0 != p}
+    }
+    var labels:[String:String] {
+        get {(try? JSONDecoder().decode([String:String].self,from:prefs.data(forKey:"labels") ?? Data())) ?? [:]}
+        set {prefs.set(try? JSONEncoder().encode(newValue),forKey:"labels")}
+    }
+    func title(_ id:UUID)->String {labels[paths[id] ?? ""] ?? ""}
+    func setTitle(_ text:String,_ id:UUID){if let p=paths[id]{labels[p]=text}}
+}
+private extension URL {
+    var fileDate:Date? {try? resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate}
+}

@@ -50,6 +50,7 @@ func clockText(_ milliseconds:Double)->String{
     var alarm=false
     func go(_ n:Int32){c2action(n);sync()}
     func sync(){
+        Synology.shared.tick()
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
@@ -156,6 +157,7 @@ struct Workspace:View{
     }
     var connection:some View{
         TimelineView(.periodic(from:.now,by:0.5)){_ in
+            let saved=UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil
             let linked=flag(2),scanning=flag(12),live=flag(13)
             HStack(spacing:10){
                 Button{showConnection.toggle()}label:{
@@ -169,6 +171,11 @@ struct Workspace:View{
                         VStack(alignment:.leading,spacing:10){
                             Label(info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
+                            if !linked && !scanning && saved {
+                                Text(UserDefaults.standard.string(forKey:"LastWorkingName") ?? "C2 Pro").bold()
+                                Button("Reconnect"){showConnection=false;c2action(119)}.disabled(!flag(3))
+                                Button("Scan for another meter…"){showConnection=false;desk.go(0);c2action(103)}.disabled(!flag(3))
+                            }
                             if flag(13){
                                 Divider()
                                 Text(info(5))
@@ -179,10 +186,11 @@ struct Workspace:View{
                     }
                 }
                 if live{SignalMeter(db:Int(c2rssi()))}
-                Button(live ? "Disconnect":linked || scanning ? "Stop":"Scan"){
+                Button(live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (flag(20) ? "Retry":"Reconnect"):"Scan"){
                     showConnection=false
                     if linked{c2action(104)}
                     else if scanning{c2action(108)}
+                    else if saved{c2action(119)}
                     else{desk.go(0);c2action(103)}
                 }.buttonStyle(.plain).disabled(!linked && !flag(3))
             }.font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(minHeight:30).glassCapsule().fixedSize()

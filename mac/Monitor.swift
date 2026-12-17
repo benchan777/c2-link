@@ -296,7 +296,10 @@ struct MonitorPage:View{
                 let recording=flag(1)
                 VStack(alignment:.leading,spacing:16){
                     let fresh=c2live() != 0
-                    if !flag(2) && (flag(12) || flag(4)){
+                    if !flag(2) && !flag(12) && !flag(4) && UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil {
+                        HStack{Text(info(4));Spacer();Button("Scan for another meter…"){c2action(103)}.disabled(!flag(3))}
+                    }
+                    if !flag(2) && !flag(19) && (flag(12) || flag(4)){
                         VStack(alignment:.leading,spacing:10){
                             if flag(4){MeterCommands()}
                             if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}

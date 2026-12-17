@@ -19,6 +19,7 @@ static void put(NSString **target,NSString *text){
 static Session stats;
 static Base sessionBase;
 static RecordingTotals rec;
+static int suspended,reconnectTimeout;
 static int recordError,historyError,autoScan,remembered;
 static FILE *recording,*historyFile;
 static Poll pollClock;
@@ -214,6 +215,20 @@ static C2Controller *controller;
  [meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];[self clear];
  put(&status,reason);
 }
+-(void)reconnect{
+ if(meter||phase==C2_Radio||[central state]!=5||gate.failed)return;
+ NSString *saved=[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"];
+ NSUUID *uid=[[[NSUUID alloc]initWithUUIDString:saved?:@""]autorelease];
+ if(!uid)return;
+ suspended=reconnectTimeout=0;
+ [self stop:@"Finding your last C2 Pro…"];
+ CBPeripheral *known=[[central retrievePeripheralsWithIdentifiers:@[uid]] firstObject];
+ if(known && [known state]==CBPeripheralStateDisconnected && [[known identifier]isEqual:uid]){
+  [devices addObject:known];[namesList addObject:[known name]?:@"C2 Pro"];selected=0;[self toggle:nil];
+ }else{
+  [self find:nil];autoScan=1;deadline=now()+10;put(&status,@"Finding your last C2 Pro…");
+ }
+}
 -(void)centralManagerDidUpdateState:(CBCentralManager*)c{
  if((phase==C2_Radio||(remembered&&meter))&&sessionUID&&[c state]!=2&&[c state]!=3){
   [self waiting];[meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];
@@ -228,8 +243,8 @@ static C2Controller *controller;
  [self stop:@"Bluetooth state changed"];[devices removeAllObjects];[namesList removeAllObjects];selected=-1;
  switch([c state]){
  case 5:[self stop:@"Ready. Disconnect the Android app, enable Bluetooth on your C2 Pro, then scan."];
- if(!off(@"DisableReconnect")&&[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]){
-  [self find:nil];autoScan=1;put(&status,@"Looking for your last C2 Pro…");
+ if(!suspended&&!off(@"DisableReconnect")&&[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]){
+  [self reconnect];
  }
  break;
  case 3:[self stop:@"Allow C2 Link in System Settings → Privacy & Security → Bluetooth, then reopen."];break;
@@ -259,6 +274,7 @@ static C2Controller *controller;
  NSArray *ids=[ad objectForKey:CBAdvertisementDataServiceUUIDsKey];
  BOOL known=[[[p identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]];
  NSString *normalized=[[name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]uppercaseString];
+ if(autoScan&&!known)return;
  int rank=meterRank([normalized UTF8String],[ids containsObject:[CBUUID UUIDWithString:@"FFF0"]],known);
  if(!rank)return;
  int index=(int)[devices count];
@@ -274,10 +290,10 @@ static C2Controller *controller;
  put(&status,remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…");[central connectPeripheral:meter options:nil];
 }
 -(void)toggle:(id)sender{
- if(meter||phase==C2_Radio){[self stop:@"Disconnected."];return;}
+ if(meter||phase==C2_Radio){suspended=1;if(recording)[self finishRecording];[self stop:@"Disconnected."];return;}
  if(gate.failed){put(&problem,@"Retry the previous save before connecting.");return;}
  NSInteger i=selected;if(i<0)return;
- autoScan=0;remembered=0;[central stopScan];meter=[devices objectAtIndex:i];retries=0;
+ suspended=reconnectTimeout=0;autoScan=0;remembered=0;[central stopScan];meter=[devices objectAtIndex:i];retries=0;
  [self begin];
 }
 -(void)centralManager:(CBCentralManager*)c didFailToConnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase==C2_Connecting)[self lost];}
@@ -329,6 +345,7 @@ static C2Controller *controller;
  if(!remembered){
   NSString *uid=[[meter identifier]UUIDString];
   if(uid){
+   [[NSUserDefaults standardUserDefaults]setObject:[meter name]?:@"C2 Pro" forKey:@"LastWorkingName"];
    [[NSUserDefaults standardUserDefaults]setObject:uid forKey:@"LastWorkingMeter"];
    if(sessionUID&&![sessionUID isEqual:uid]){
     if(!finishActivity())return;
@@ -445,7 +462,7 @@ static C2Controller *controller;
  }
  if(t<deadline||phase==C2_Idle||phase==C2_Radio)return;
  switch(phase){
- case C2_Scan:deadline=t+12;if(![devices count])put(&status,@"Still scanning. Enable Bluetooth on your C2 Pro and close other meter apps.");break;
+ case C2_Scan:if(autoScan){reconnectTimeout=1;[self stop:@"Couldn’t find your C2 Pro. Move closer or disconnect other clients."];break;}deadline=t+12;if(![devices count])put(&status,@"Still scanning. Enable Bluetooth on your C2 Pro and close other meter apps.");break;
  case C2_Retry:
    if([central state]!=5||!meter)return;
    if([meter state]!=0){[central cancelPeripheralConnection:meter];deadline=t+1;return;}
@@ -477,11 +494,12 @@ void c2action(int code){
  case 102:
   [[NSUserDefaults standardUserDefaults]setBool:!off(@"DisableReconnect") forKey:@"DisableReconnect"];
   if(off(@"DisableReconnect"))autoScan=0;break;
+ case 119:[controller reconnect];break;
  case 103:if(!meter&&phase!=C2_Radio)[controller find:nil];break;
  case 104:[controller toggle:nil];break;
  case 105:[controller exportCSV:nil];break;
  case 106:[controller reset:controller];break;
- case 108:if(phase==C2_Scan)[controller stop:@"Scan stopped."];break;
+ case 108:if(phase==C2_Scan){suspended=1;[controller stop:@"Scan stopped."];}break;
  case 109:if(!recording)setArmed(!armed());break;
  case 115:setArmed(0);break;
  case 116:finishActivity();break;
@@ -515,6 +533,8 @@ int c2flag(int key){
  case 15:return gate.active;
  case 16:return gate.failed;
  case 17:return phase==C2_Live&&!pollClock.pending;
+ case 19:return autoScan;
+ case 20:return reconnectTimeout;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;
  }
@@ -545,7 +565,7 @@ const char *c2info(int field){
   else v=@"Live";
   break;
  case 22:v=remembered?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
- case 20:v=phase==C2_Scan?@"Scanning":phase==C2_Live?(stalled?@"Stale":!remembered?@"Waiting":@"Connected"):phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
+ case 20:v=phase==C2_Scan?(autoScan?@"Finding meter…":@"Scanning"):phase==C2_Identify||phase==C2_Handshake?@"Authenticating…":phase==C2_Live?(stalled?@"Stale":!remembered?@"Waiting for data":@"Connected"):phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
  case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
  }

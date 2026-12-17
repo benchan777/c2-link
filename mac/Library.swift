@@ -16,6 +16,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "Meter slot "+String(base.dropFirst(9).prefix(1))+" · USB"}
         if base.hasPrefix("Automatic "){return "Automatic · C2 Pro"}
         if base.hasPrefix("Session "),base.count==31{return "C2 Pro session"}
+        if id.contains("/C2 Link/Synced/"){return "Synced recording"}
         return base
     }
     init(_ path:String){
@@ -115,6 +116,7 @@ struct SessionPreview:View {
     }
 }
 struct Library:View {
+    @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
     @State var query=""
     @State var favorites=false
@@ -155,6 +157,7 @@ struct Library:View {
             if selection.isEmpty{
                 Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold()
                 Spacer()
+                if nas.target != nil {Button("Sync now"){nas.run()}.disabled(nas.busy).help(nas.status)}
                 TextField("Search",text:$query).frame(width:132)
                 Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
                 Picker("Sort",selection:$sort){
@@ -247,7 +250,7 @@ struct Library:View {
                 Button("Remove",systemImage:"trash"){removal=r}.labelStyle(.iconOnly).disabled(locked(r.id)).help("Remove from Recordings")
                 Menu{secondaryActions(r)}label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:34)
             }.buttonStyle(.bordered)
-            if editing==r.id{TextField(r.name,text:field($labels,r.id)).onSubmit{editing=nil}}
+            if editing==r.id{TextField(r.name,text:Binding(get:{dictionary(labels)[r.id] ?? ""},set:{field($labels,r.id).wrappedValue=$0;nas.renamed(r.id)})).onSubmit{editing=nil}}
             if open{
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
@@ -269,6 +272,7 @@ struct Library:View {
             Button("Cancel",role:.cancel){}
             Button("Remove",role:.destructive){
                 guard !locked(r.id) else{return}
+                nas.remove(r.id)
                 let key="C2RecentCSV"
                 let paths=UserDefaults.standard.stringArray(forKey:key) ?? []
                 UserDefaults.standard.set(paths.filter{$0 != r.id},forKey:key)
@@ -276,12 +280,14 @@ struct Library:View {
                 selection.remove(r.id)
                 if reference?.id==r.id{reference=nil}
             }
-        }message:{r in Text(r.name+" will leave the list. The original CSV stays on disk.")}
+        }message:{r in Text(r.name+(nas.target == nil ? " will leave the list." : " will be removed from synced libraries on the next sync.")+" The original CSV stays on disk.")}
         .task{
             c2action(118)
             var lastLocked=Set<String>()
             while !Task.isCancelled{
               let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
+              let visible=Set(paths)
+              rows.removeAll{!visible.contains($0.id)}
               let active=Set(paths.filter{locked($0)})
               selection.subtract(active)
               for path in paths where active.contains(path) || lastLocked.contains(path) || !rows.contains(where:{$0.id==path}){

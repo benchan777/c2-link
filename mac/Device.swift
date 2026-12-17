@@ -51,7 +51,7 @@ struct DevicePage:View {
                         }.card(tint:count>0 ? aqua:.clear).disabled(busy)
                     }
                 }
-                Text("Imports stay on this Mac. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
+                Text("Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
                 Spacer()
             }.padding(12)
         }
@@ -86,6 +86,7 @@ struct Preferences:View {
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             ActivitySettings()
+            NasPanel()
             VStack(alignment:.leading,spacing:14){
                 heading("Appearance","display")
                 HStack{
