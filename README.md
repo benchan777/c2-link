@@ -1,4 +1,4 @@
-# C2 Link 2.2
+# C2 Link 2.3
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
@@ -6,11 +6,17 @@ C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline rec
 
 - **Monitor** connects to the meter, records CSV and tracks the current session. A deliberate pause closes the time gap. A connection interruption leaves the gap in the recording. Reset leaves a fresh session paused until Resume.
 - **Recordings** opens a full graph. Select traces, zoom the plot or drag the overview. The selected sample shows accumulated energy and its percentage of calculated energy. The meter's independent total can differ. Set a reference to measure change between samples. Smoothing affects display only.
-- **Device** reads stored recordings through the meter's PC port. Use a USB data cable. On Android allow USB access and keep the transfer panel open. Reimporting the same samples from a slot reuses the local copy. The meter retains its originals.
+- **USB recordings** reads stored recordings through the meter's PC port. Use a USB data cable. On Android allow USB access and keep the transfer panel open. Reimporting the same samples from a slot reuses the local copy. The meter retains its originals.
 
-On Mac, use Command-O or drop a CSV. Select Compare on the first recording, then open a second power preview in a new window. The inspector shows the current graph sample. Use the arrow keys to move one sample, Shift-drag for interval totals, and Option-click a trace to isolate it. The menu bar shows live power. Command-comma opens Settings. Automatic session CSVs and imported slots are under ~/Library/Application Support/C2 Link. Automatic session retention can be disabled for new sessions.
+On Mac, use Command-1 for Monitor, Command-2 for Recordings and Command-3 or Command-comma for Settings. The connection menu stays in the toolbar. Use Command-O or drop a CSV. Select Compare on the first recording, then open a second power preview in a new window. The inspector shows the current graph sample. Use the arrow keys to move one sample, Shift-drag for interval totals, and Option-click a trace to isolate it. The menu bar shows live power. Command-comma opens Settings. Automatic session CSVs and imported slots are under ~/Library/Application Support/C2 Link. Automatic session retention can be disabled for new sessions.
 
-On Android, tap a secondary value to make it the headline. Add the Quick Settings tile to launch the app or use the home screen widget for live power. The connected-device foreground service records independently of the screen. Allow Nearby Devices and notifications. Battery exemption is optional. A service restart can split a recording into separate files. Library comparisons align power previews by relative position. Open the full graph for exact readings.
+On Android, open the settings drawer from the top left. Select Appearance to cycle System, Light and Dark, and choose wallpaper colors independently. In Recordings, use the USB button to read offline slots. Tap a recording to expand the power preview and choose Open graph. On Monitor, tap a secondary value to make it the headline. Add the Quick Settings tile to launch the app or use the home screen widget for live power. The connected-device foreground service records independently of the screen. Allow Nearby Devices and notifications. Battery exemption is optional. A service restart can split a recording into separate files. Library comparisons align power previews by relative position. Open the full graph for exact readings.
+
+## Display conventions
+
+Power is cyan, energy purple, voltage green and current orange. Unavailable live values use a dash. The Alientek C2 Pro measures one electrical path. Its two USB slots hold offline recordings, not simultaneous outputs. C2 Link keeps its own sampling rates, outage timing, pause semantics and independent meter and CSV energy totals. It does not estimate battery level or input losses from USB power.
+
+The monitor has a rolling 60-second buffer. Choose 15, 30 or 60 seconds for live traces. Use the recording viewer for longer intervals. Auto uses adaptive axes, Fit all includes extreme values, Zero-based includes zero, and Reset restores the time window. Open a recording in its own Mac window or a full-screen Android viewer. Expanding a recording in the list shows a sampled preview. Use the full viewer for raw data.
 
 ## Build and checks
 
@@ -21,11 +27,11 @@ On Android, tap a secondary value to make it the headline. Add the Quick Setting
 
 The CSV library and preferences remain compatible with existing installs. Graph previews are sampled. Verify meter operation on hardware before relying on a long recording.
 
-## UI architecture in 2.1
+## UI architecture in 2.3
 
 The Android activity hosts Compose. Material 3 handles navigation, dialogs, settings and transfer sheets. The live and recording canvases use the existing sample engine and file index. Android renders the Glance widget on the home screen and manages the notification, file picker and Bluetooth permission prompts. The Java foreground service owns the connection and recording independently of the UI.
 
-On macOS the app scene owns the sidebar, comparison windows, settings and menu bar. SwiftUI Canvas draws the live traces and interactive viewer. Swift Charts draws comparisons. The Objective-C controller manages CoreBluetooth and USB, file access and the session. Each recorded graph owns a read-only C sample snapshot. A separate actor serializes projections and skips superseded requests. SwiftUI handles inspection, navigation and image export. System open and save panels, wheel input and application lifecycle hooks use macOS APIs.
+On macOS the app scene owns the compact toolbar, graph and comparison windows, settings and menu bar. SwiftUI Canvas draws the live traces and interactive viewer. Swift Charts draws comparisons. The Objective-C controller manages CoreBluetooth and USB, file access and the session. Each recorded graph owns a read-only C sample snapshot. A separate actor serializes projections and skips superseded requests. SwiftUI handles inspection, navigation and image export. System open and save panels, wheel input and application lifecycle hooks use macOS APIs.
 
 ### Reading graphs
 
