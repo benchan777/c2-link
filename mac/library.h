@@ -90,13 +90,13 @@ static void pollGraph(void){
 }
 static void openFile(NSString *path){
  if(!path){
-  NSOpenPanel *op=[NSOpenPanel openPanel];[op setAllowedFileTypes:@[@"csv"]];
+  NSOpenPanel *op=[NSOpenPanel openPanel];[op setAllowedContentTypes:@[UTTypeCommaSeparatedText]];
   if([op runModal]!=1)return;path=[[op URL]path];
  }
  queueGraph(path,[[path lastPathComponent]stringByDeletingPathExtension],nil,nil);
 }
 static void saveGraph(void){
- NSSavePanel *s=[NSSavePanel savePanel];[s setAllowedFileTypes:@[@"csv"]];[s setNameFieldStringValue:fmt:@"%@.csv",chartTitle]];
+ NSSavePanel *s=[NSSavePanel savePanel];[s setAllowedContentTypes:@[UTTypeCommaSeparatedText]];[s setNameFieldStringValue:fmt:@"%@.csv",chartTitle]];
  if([s runModal]!=1)return;
  if([graphBytes writeToURL:[s URL] atomically:YES]){remember([[s URL]path]);storeMeter([[s URL]path],chartMeter);}
  else put(&problem,@"Save failed. Check the destination.");

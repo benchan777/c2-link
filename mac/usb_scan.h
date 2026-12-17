@@ -1,12 +1,12 @@
 // Registry inventory. No plug-in is created and no USB pipe is opened here.
 #pragma once
+#ifndef __APPLE__
 extern void *IORegistryEntryCreateCFProperty(U32,const void*,void*,U32);
 extern int IORegistryEntryGetRegistryEntryID(U32,uint64_t*);
 extern int IORegistryEntryGetParentEntry(U32,const char*,U32*);
 extern int IORegistryEntryGetChildIterator(U32,const char*,U32*);
 extern int IOObjectConformsTo(U32,const char*);
 extern int IOIteratorIsValid(U32);
-#ifndef __APPLE__
 extern unsigned long CFDataGetTypeID(void);
 extern long CFDataGetLength(void*);
 extern const U8 *CFDataGetBytePtr(void*);
@@ -20,7 +20,7 @@ extern const U8 *CFDataGetBytePtr(void*);
 enum { USB_SCAN_ONLY=-2, USB_LIST=-1, MAX_NODES=512 };
 typedef struct {int value; const char *kind;} Property;
 static Property usbProperty(U32 obj,const void *key,int bits){
- void *v=IORegistryEntryCreateCFProperty(obj,key,NULL,0);
+ const void *v=IORegistryEntryCreateCFProperty(obj,key,NULL,0);
  if(!v)return (Property){-1,"missing"};
  Property p={-1,"unsupported"};
  if(CFGetTypeID(v)==CFNumberGetTypeID()){

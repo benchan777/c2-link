@@ -38,13 +38,13 @@ extern void CFRelease(const void*);
 extern U8 CFNumberGetValue(const void*,long,void*);
 extern unsigned long CFNumberGetTypeID(void),CFGetTypeID(const void*);
 
-#endif
 extern void *IOServiceMatching(const char*);
 extern int IOServiceGetMatchingServices(U32,void*,U32*);
 extern U32 IOIteratorNext(U32);
 extern int IOObjectRelease(U32);
 extern int IOObjectRetain(U32);
-extern int IOCreatePlugInInterfaceForService(U32,void*,void*,Plugin***,int*);
+#endif
+extern int IOCreatePlugInInterfaceForService(U32,const void*,const void*,Plugin***,int*);
 extern int IODestroyPlugInInterface(Plugin**);
 typedef struct {USBInterface **handle;U8 in,out;uint16_t packet;void *device;} MeterPort;
 static atomic_int usbStop,usbReady,usbStage,usbRows;
@@ -54,8 +54,8 @@ static atomic_int usbStop,usbReady,usbStage,usbRows;
 #include <time.h>
 static USBInterface **usbPlugin(U32 device,USBJob *j){
  Plugin **plugin=NULL;int score=0;
- void *type=CFUUIDGetConstantUUIDWithBytes(NULL,0x2d,0x97,0x86,0xc6,0x9e,0xf3,0x11,0xd4,0xad,0x51,0,0x0a,0x27,5,0x28,0x61);
- void *pi=CFUUIDGetConstantUUIDWithBytes(NULL,0xc2,0x44,0xe8,0x58,0x10,0x9c,0x11,0xd4,0x91,0xd4,0,0x50,0xe4,0xc6,0x42,0x6f);
+ const void *type=CFUUIDGetConstantUUIDWithBytes(NULL,0x2d,0x97,0x86,0xc6,0x9e,0xf3,0x11,0xd4,0xad,0x51,0,0x0a,0x27,5,0x28,0x61);
+ const void *pi=CFUUIDGetConstantUUIDWithBytes(NULL,0xc2,0x44,0xe8,0x58,0x10,0x9c,0x11,0xd4,0x91,0xd4,0,0x50,0xe4,0xc6,0x42,0x6f);
  InterfaceID iid={{0x64,0xba,0xbd,0xd2,0x0f,0x6b,0x4b,0x4f,0x8e,0x3e,0xdc,0x36,4,0x69,0x87,0xad}};
  int result=IOCreatePlugInInterfaceForService(device,type,pi,&plugin,&score);
  usbLog(j,"IOCreatePlugInInterfaceForService 0x%08X, plug-in %s\n",result,plugin?"present":"absent");

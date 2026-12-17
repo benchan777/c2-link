@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <IOKit/IOKitLib.h>
 #define Point C2TracePoint
 #include "Bridge.h"
 #include "metrics.h"
@@ -124,7 +126,7 @@ static C2Controller *controller;
 }
 -(FILE*)destination:(NSString*)name{
  NSSavePanel *save=[NSSavePanel savePanel];
- [save setAllowedFileTypes:@[@"csv"]];[save setNameFieldStringValue:name];
+ [save setAllowedContentTypes:@[UTTypeCommaSeparatedText]];[save setNameFieldStringValue:name];
  if([save runModal]!=1)return NULL;
  [destPath release];destPath=[[[save URL]path]retain];
  const char *path=[[save URL]fileSystemRepresentation];FILE *fp=path?fopen(path,"wb"):NULL;

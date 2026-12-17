@@ -9,7 +9,7 @@ mkdir -p "$out/MacOS"
 cp Info.plist "$out/"
 cp -R Resources "$out/"
 xcrun clang -target "$target" -O2 -fno-objc-arc -fblocks -c app.m -o build/Core.o
-xcrun swiftc -parse-as-library -target "$target" -O -import-objc-header Bridge.h *.swift build/Core.o -framework IOKit -framework CoreBluetooth -framework AppKit -o "$bin"
+xcrun swiftc -parse-as-library -target "$target" -O -import-objc-header Bridge.h *.swift build/Core.o -framework UniformTypeIdentifiers -framework IOKit -framework CoreBluetooth -framework AppKit -o "$bin"
 codesign -s - --force "build/C2 Link.app"
 codesign --verify --strict --verbose=2 "build/C2 Link.app"
 xcrun lipo "$bin" -verify_arch arm64

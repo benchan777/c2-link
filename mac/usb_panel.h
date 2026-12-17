@@ -11,7 +11,7 @@ static NSString *meterTotals(void){
 static void usbSave(int report){
  if(!usbJob||usbBusy||(!report&&(!usbJob->csvLength||usbJob->error)))return;
  NSSavePanel *save=[NSSavePanel savePanel];
- [save setAllowedFileTypes:report?@[@"txt"]:@[@"csv"]];
+ [save setAllowedContentTypes:report?@[UTTypePlainText]:@[UTTypeCommaSeparatedText]];
  time_t ts=time(NULL);struct tm local;char name[68]="C2-USB-report.txt";
  if(localtime_r(&ts,&local))strftime(name,sizeof(name),"C2-USB-report-%Y%m%d-%H%M%S.txt",&local);
  [save setNameFieldStringValue:report?fmt:@"%s",name]:fmt:@"C2-USB-Slot-%d.csv",usbJob->selected+1]];
