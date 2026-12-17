@@ -16,5 +16,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: mac/build/C2-Link-Mac-2.0.zip
+          path: mac/build/C2-Link-Mac-2.1.zip
           if-no-files-found: error

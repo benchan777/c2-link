@@ -6,9 +6,12 @@ extern int IORegistryEntryGetParentEntry(U32,const char*,U32*);
 extern int IORegistryEntryGetChildIterator(U32,const char*,U32*);
 extern int IOObjectConformsTo(U32,const char*);
 extern int IOIteratorIsValid(U32);
+#ifndef __APPLE__
 extern unsigned long CFDataGetTypeID(void);
 extern long CFDataGetLength(void*);
 extern const U8 *CFDataGetBytePtr(void*);
+#endif
+
 #ifdef __OBJC__
 #define USBKEY(s) @s
 #else

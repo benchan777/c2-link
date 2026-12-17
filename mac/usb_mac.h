@@ -32,10 +32,13 @@ typedef struct {
  USBResult (*writeTO)(void*,U8,void*,U32,U32,U32);
 } USBInterface;
 _Static_assert(offsetof(USBInterface,readTO)==39*sizeof(void*),"IOUSBLib ReadPipeTO");
+#ifndef __APPLE__
 extern void *CFUUIDGetConstantUUIDWithBytes(void*,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8,U8);
 extern void CFRelease(const void*);
 extern U8 CFNumberGetValue(const void*,long,void*);
 extern unsigned long CFNumberGetTypeID(void),CFGetTypeID(const void*);
+
+#endif
 extern void *IOServiceMatching(const char*);
 extern int IOServiceGetMatchingServices(U32,void*,U32*);
 extern U32 IOIteratorNext(U32);
@@ -157,7 +160,7 @@ static void *usbWorker(void *arg){
   time_t ts=time(NULL);struct tm utc;
   if(gmtime_r(&ts,&utc))strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S UTC",&utc);
   double started=monotime();
-  usbLog(j,"C2 Link 2.0 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
+  usbLog(j,"C2 Link 2.1 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
   usbLog(j,"Action: %s\n",j->selected==USB_SCAN_ONLY?"scan only":j->selected==USB_LIST?"check slots":j->selected?"download slot 2":"download slot 1");
   if(usbOpen(j,&port)&&usbExchange(j,&port,1)&&usbExchange(j,&port,8)&&j->selected>=0){
    if(memcmp(j->wanted,j->slots[j->selected].meta,21))usbFail(j,"Recording changed. Check slots again.");

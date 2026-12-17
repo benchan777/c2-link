@@ -1,26 +1,31 @@
-extern void installC2(void *,void *);
-#import "abi.h"
+#import <AppKit/AppKit.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+#define Point C2TracePoint
+#include "Bridge.h"
 #include "metrics.h"
 #include "recovery.h"
 #define fmt [NSString stringWithFormat
-static NSColor* rgb(unsigned c){return [NSColor colorWithSRGBRed:(c>>16)/255. green:(c>>8&255)/255. blue:(c&255)/255. alpha:1];}
 static double now(void){return [NSDate timeIntervalSinceReferenceDate];}
-#include "dashboard.h"
+static NSString *problem,*status,*signalField,*fileNotice;
+static void put(NSString **target,NSString *text){
+ NSString *old=*target;*target=[text copy];[old release];
+}
+static Session stats;
+static Base sessionBase;
+static RecordingTotals rec;
+static int recordError,historyError,autoScan,remembered;
+static FILE *recording,*historyFile;
+static Poll pollClock;
+static int selected=-1,rateIndex=2;
+static unsigned long long exportedCount;
+static double signalAt,nextSignal;
+static int stalled,writeFailures;
+static NSMutableArray *namesList;
 #include "library.h"
 #include "usb_panel.h"
 static NSString *sessionUID;
 static int archived;
 enum {C2_Idle,C2_Scan,C2_Connecting,C2_Discover,C2_Subscribe,C2_Identify,C2_Handshake,C2_Live,C2_Retry,C2_Radio};
-static NSWindow *win;
-static NSView *root;
-static NSTextField *status,*signalField;
-static double signalAt,nextSignal;
-static int stalled,writeFailures;
-static NSButton *scan,*connect,*pauseButton,*quitButton;
-static BOOL asking,approved;
-static unsigned long long exportedCount;
-static NSPopUpButton *list;
-static C2_Plot *plot;
 static CBCentralManager *central;
 static NSMutableArray *devices,*notify;
 static CBPeripheral *meter;
@@ -28,83 +33,57 @@ static CBCharacteristic *tx;
 static int phase,remaining,retries;
 static double deadline,last;
 static C2_Frames queues[16];
-#include "shell.h"
-@interface C2Controller:NSObject<NSApplicationDelegate,CBCentralManagerDelegate,CBPeripheralDelegate>
+static uint64_t usbID;
+static double lastWatch,lastPaint;
+static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
+static void navigate(int i){loadToken++;page=i;}
+static void watch(void){
+ if(!modal)pollGraph();
+ double t=now();
+ if(!usbBusy&&!modal&&t-lastWatch>2&&(!off(@"USBManual")||page==1)){
+  lastWatch=t;uint64_t found=connectedUSB();
+  if(usbID!=found){
+   usbID=found;memset(shown,0,sizeof shown);
+   if(found&&!off(@"USBManual")&&page!=4)usbBegin(USB_LIST);
+   else put(&usbStatus,found?@"Meter detected. Choose Check slots.":@"Connect the C2 Pro’s PC port with a USB data cable.");
+
+  }
+ }
+ }
+static void act(int a){
+ if(a<5){navigate(a);return;}
+ if(a==10&&!usbBusy)usbBegin(USB_LIST);
+ if(a==11&&usbBusy)atomic_store(&usbStop,1);
+ if(a>=12&&a<=15&&!usbBusy&&shown[(a-12)/2].n){viewUSB=a%2;usbBegin((a-12)/2);}
+ if(a==20)openFile(nil);
+ if(a==21)offset-=6;
+ if(a==22)offset+=6;
+ if(a>=23&&a<29&&offset+a-23<(int)[recent() count])openFile([recent() objectAtIndex:offset+a-23]);
+ if(a==30||a==31){
+  NSString *key=a==30?@"USBManual":@"NoRetry";
+  [[NSUserDefaults standardUserDefaults]setBool:!off(key) forKey:key];
+  if(a==30&&!off(key)){usbID=0;lastWatch=0;}
+ }
+ if(a==40&&!usbBusy)usbBegin(USB_SCAN_ONLY);
+ if(a==41&&!usbBusy&&usbJob)usbSave(1);
+ if(a==42&&!usbBusy&&usbJob){
+  NSPasteboard *board=[NSPasteboard generalPasteboard];[board clearContents];
+  BOOL ok=[board setString:fmt:@"%s",usbJob->report] forType:@"public.utf8-plain-text"];
+  put(&usbStatus,ok?@"USB report copied.":@"Could not copy. Use Save report.");
+ }
+ if(a==50)navigate(origin);
+ if(a==51&&graphBytes)saveGraph();
+}
+@interface C2Controller:NSObject<CBCentralManagerDelegate,CBPeripheralDelegate>
 @end
+static C2Controller *controller;
 @implementation C2Controller
--(NSTextField*)label:(NSString*)s x:(double)x y:(double)y width:(double)w size:(double)sz color:(unsigned)c{
- NSTextField *l=[NSTextField labelWithString:s];
- [l setFrame:NSMakeRect(x,y,w,sz*1.4+4)];[l setTextColor:rgb(c)];
- [l setFont:sz>26?[NSFont monospacedDigitSystemFontOfSize:sz weight:0.25]:[NSFont systemFontOfSize:sz weight:0.15]];
- [root addSubview:l];return l;
-}
--(NSButton*)button:(NSString*)s action:(SEL)a x:(double)x y:(double)y width:(double)w{
- NSButton *b=[NSButton buttonWithTitle:s target:self action:a];[b setFrame:NSMakeRect(x,y,w,34)];[root addSubview:b];return b;
-}
--(void)layout{
- NSRect r=[root bounds];double w=r.size.width,h=r.size.height;
- [shell setFrame:r];[shell setNeedsDisplay:YES];
- NSView *live[]={scan,list,connect,status,pauseButton,signalField,plot,recordButton,exportButton,resetButton,fileNotice};
- for(unsigned i=0;i<sizeof live/sizeof *live;i++)[live[i] setHidden:page!=0];
- [usbStatus setHidden:page!=1&&page!=4];
- [automatic setHidden:page!=3];[autoLabel setHidden:page!=3];[labelHit setHidden:page!=3];
- [rate setHidden:page!=0&&page!=3];
- [usbStatus setFrame:NSMakeRect(X,h-95,w-X-34,24)];
- [scan setFrame:NSMakeRect(X+195,h-53,81,33)];
- [list setFrame:NSMakeRect(X+282,h-52,w-X-430,32)];
- [connect setFrame:NSMakeRect(w-141,h-53,121,33)];
- [automatic setFrame:NSMakeRect(X+20,h-177,22,28)];
- [autoLabel setFrame:NSMakeRect(X+45,h-173,420,21)];
- [labelHit setFrame:NSMakeRect(X+44,h-179,420,28)];
- [status setFrame:NSMakeRect(X,h-91,w-X-284,21)];
- [signalField setFrame:NSMakeRect(w-229,h-91,212,21)];
- [plot setFrame:NSMakeRect(X,37,w-X-24,h-197)];[plot setNeedsDisplay:YES];
- double x=w-727;
- [rate setFrame:NSMakeRect(page==3?w-207:x,page==3?h-333:h-141,140,32)];
- [pauseButton setFrame:NSMakeRect(x+143,h-142,145,34)];
- [recordButton setFrame:NSMakeRect(x+290,h-142,140,34)];
- [exportButton setFrame:NSMakeRect(x+432,h-142,143,34)];
- [resetButton setFrame:NSMakeRect(x+577,h-142,124,34)];
- [fileNotice setFrame:NSMakeRect(X,6,w-X-38,22)];
- [quitButton setFrame:NSMakeRect(16,18,150,34)];
-}
--(void)windowDidResize:(NSNotification*)n{[self layout];}
--(void)applicationDidFinishLaunching:(NSNotification*)note{
- win=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,1280,840) styleMask:15 backing:2 defer:NO];
- [win setTitle:@"C2 Link   /   Alientek C2 Pro"];[win setContentMinSize:(NSSize){1100,735}];
- [win setBackgroundColor:rgb(0x0c1726)];root=[[NSView alloc]initWithFrame:NSMakeRect(0,0,960,730)];
- controller=self;shell=[[C2Shell alloc]initWithFrame:[root bounds]];[root addSubview:shell];
- usbStatus=[self label:@"Connect the C2 Pro’s PC port using a USB data cable." x:0 y:0 width:630 size:14 color:MINT];
- scan=[self button:@"Scan" action:@selector(find:) x:0 y:0 width:80];
- list=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(0,0,300,32) pullsDown:NO];[root addSubview:list];
- connect=[self button:@"Connect" action:@selector(toggle:) x:0 y:0 width:120];
- automatic=[NSButton checkboxWithTitle:@"" target:self action:@selector(preference:)];
- [automatic setState:![[NSUserDefaults standardUserDefaults]boolForKey:@"DisableReconnect"]];
- [automatic setAccessibilityLabel:@"Auto-connect"];
- [root addSubview:automatic];
- autoLabel=[self label:@"Auto-connect to the last C2 Pro" x:0 y:0 width:118 size:13 color:LIGHT];
- [autoLabel setAccessibilityElement:NO];
- labelHit=[NSButton buttonWithTitle:@"" target:self action:@selector(clickAuto:)];
- [labelHit setTransparent:YES];[labelHit setAccessibilityElement:NO];
- [root addSubview:labelHit];
- signalField=[self label:@"Signal    —" x:0 y:0 width:216 size:13 color:MUTED];
- status=[self label:@"Waiting for Bluetooth…" x:0 y:0 width:720 size:13 color:MINT];
- [scan setEnabled:NO];[connect setEnabled:NO];
- plot=[[C2_Plot alloc]initWithFrame:NSMakeRect(20,60,980,570)];[root addSubview:plot];
- pauseButton=[self button:@"Pause session" action:@selector(pauseSession:) x:0 y:0 width:150];
- [pauseButton setEnabled:NO];
- quitButton=[self button:@"Quit" action:@selector(requestQuit:) x:0 y:0 width:80];
- recordButton=[self button:@"Record CSV…" action:@selector(record:) x:0 y:0 width:140];
- exportButton=[self button:@"Export session…" action:@selector(exportCSV:) x:0 y:0 width:142];
- resetButton=[self button:@"Reset session" action:@selector(reset:) x:0 y:0 width:123];
- rate=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(0,0,136,32) pullsDown:NO];
- [rate addItemWithTitle:@"BLE • 1 SPS"];[rate addItemWithTitle:@"BLE • 2 SPS"];[rate addItemWithTitle:@"BLE • 3.33 SPS"];[rate addItemWithTitle:@"BLE • 5 SPS"];[rate addItemWithTitle:@"BLE • 10 SPS"];
- NSInteger choice=[[NSUserDefaults standardUserDefaults]integerForKey:@"C2RateIndex"]-1;
- [rate selectItemAtIndex:choice>=0&&choice<5?choice:2];[rate setTarget:self];[rate setAction:@selector(setRate:)];[root addSubview:rate];
- fileNotice=[self label:@"Export before quitting." x:0 y:0 width:410 size:12 color:MUTED];
- [exportButton setEnabled:NO];[resetButton setEnabled:NO];
- [quitButton setHidden:YES];[win setDelegate:self]; installC2(win,root);[win center];[win setFrameAutosaveName:@"Dashboard30"];[self layout];
- [win makeKeyAndOrderFront:nil];[[NSApplication sharedApplication]activateIgnoringOtherApps:YES];
+-(void)start{
+ namesList=[NSMutableArray new];
+ put(&status,@"Waiting for Bluetooth…");
+ put(&usbStatus,@"Connect the meter’s PC port with a USB data cable.");
+ NSInteger saved=[[NSUserDefaults standardUserDefaults]integerForKey:@"C2RateIndex"]-1;
+ rateIndex=saved>=0&&saved<5?(int)saved:2;
  devices=[NSMutableArray new];notify=[NSMutableArray new];
  central=[[CBCentralManager alloc]initWithDelegate:self queue:NULL];
  NSTimer *clock=[NSTimer scheduledTimerWithTimeInterval:0.025 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
@@ -112,56 +91,24 @@ static C2_Frames queues[16];
 }
 -(void)pauseSession:(id)sender{
  setPaused(&stats,!stats.paused,now());
- [pauseButton setTitle:stats.paused?@"Resume session":@"Pause session"];
- [recordButton setEnabled:!stats.paused||recording!=NULL];
- if(phase==C2_Live&&!stalled){
-  [status setTextColor:rgb(stats.paused?GOLD:MINT)];
-  [status setStringValue:stats.paused?@"Session paused   ·   Bluetooth connected":@"Resuming   ·   Waiting for a reading…"];
- }
- if(!recording&&!stats.count&&!stats.paused)[fileNotice setStringValue:@"Waiting for data…"];
- if(recording)[fileNotice setStringValue:stats.paused?@"CSV paused   ·   File open":@"CSV open   ·   Waiting for data"];
- [plot setNeedsDisplay:YES];
-}
--(void)requestQuit:(id)sender{
- if(!asking&&!approved)[[NSApplication sharedApplication]terminate:sender];
-}
--(BOOL)windowShouldClose:(id)sender{
- if(approved)return YES;
- [self requestQuit:sender];return NO;
-}
--(NSUInteger)applicationShouldTerminate:(NSApplication*)app{
- if(approved)return 1;
- if(asking)return 0;
- asking=YES;
- NSAlert *alert=[NSAlert new];
- [alert setMessageText:@"Quit C2 Link?"];
- NSString *text=recording?@"Quitting will stop recording and close the CSV. Readings already written will stay in the file.":@"Quitting will end this session and disconnect the meter.";
- if((!archived||historyError)&&stats.count>exportedCount)
-  text=fmt:@"%@\n\nAny session data you haven’t saved will be lost. To keep the full session, cancel and use Export session.",text];
- if(usbBusy)text=fmt:@"%@\n\nThe current USB download will be cancelled.",text];
- [alert setInformativeText:text];
- [alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Quit"];
- NSInteger result=[alert runModal];[alert release];asking=NO;
- if(!confirmedQuit(result))return 0;
- if(recording){
-  [self finishRecording];
-  if(recordError){[fileNotice setStringValue:@"CSV write failed. Export session."];return 0;}
- }
- atomic_store(&usbStop,1);approved=YES;return 1;
-}
 
+
+ if(phase==C2_Live&&!stalled){
+
+  put(&status,stats.paused?@"Session paused   ·   Bluetooth connected":@"Resuming   ·   Waiting for a reading…");
+ }
+ if(!recording&&!stats.count&&!stats.paused)put(&fileNotice,@"Waiting for data…");
+ if(recording)put(&fileNotice,stats.paused?@"CSV paused   ·   File open":@"CSV open   ·   Waiting for data");
+
+}
 -(void)applicationWillTerminate:(NSNotification*)n{
  if(meter&&[central state]==5)[central cancelPeripheralConnection:meter];
  if(recording)fclose(recording);
  if(historyFile)fclose(historyFile);
 }
--(void)preference:(id)sender{
- [[NSUserDefaults standardUserDefaults]setBool:![automatic state] forKey:@"DisableReconnect"];
- if(![automatic state]&&autoScan){autoScan=0;[status setStringValue:@"Auto-connect off. Select a meter to connect."];}
-}
 -(void)clear{
  if(!stats.paused)stats.active=0;
- [plot setNeedsDisplay:YES];
+
 }
 -(void)reset:(id)sender{
  if(recording)return;
@@ -169,11 +116,11 @@ static C2_Frames queues[16];
  exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
  resetSession(&stats,sender!=nil,now());
- [pauseButton setTitle:stats.paused?@"Resume session":@"Pause session"];
- [pauseButton setEnabled:stats.paused];[recordButton setEnabled:!stats.paused];
- if(stats.paused&&phase==C2_Live){[status setTextColor:rgb(GOLD)];[status setStringValue:@"Session paused   ·   Select Resume session to begin"];}
- [plot setNeedsDisplay:YES];[resetButton setEnabled:NO];[exportButton setEnabled:NO];
- [fileNotice setStringValue:stats.paused?@"Session reset   ·   Paused":@"Session reset."];
+
+
+ if(stats.paused&&phase==C2_Live){put(&status,@"Session paused   ·   Select Resume session to begin");}
+
+ put(&fileNotice,stats.paused?@"Session reset   ·   Paused":@"Session reset.");
 }
 -(FILE*)destination:(NSString*)name{
  NSSavePanel *save=[NSSavePanel savePanel];
@@ -181,24 +128,24 @@ static C2_Frames queues[16];
  if([save runModal]!=1)return NULL;
  [destPath release];destPath=[[[save URL]path]retain];
  const char *path=[[save URL]fileSystemRepresentation];FILE *fp=path?fopen(path,"wb"):NULL;
- if(!fp)[fileNotice setStringValue:@"Cannot create file. Choose another location."];
+ if(!fp)put(&fileNotice,@"Cannot create file. Choose another location.");
  return fp;
 }
 -(void)finishRecording{
- int err=fclose(recording);recording=NULL;recordError=err!=0;[plot setNeedsDisplay:YES];
+ int err=fclose(recording);recording=NULL;recordError=err!=0;
  if(!err&&rec.rows)remember(recordPath);
- [recordButton setTitle:@"Record CSV…"];[recordButton setEnabled:!stats.paused];[resetButton setEnabled:stats.count>0];[exportButton setEnabled:stats.count&&!historyError];
- [fileNotice setTextColor:rgb(err?GOLD:MUTED)];
- [fileNotice setStringValue:err?@"Could not finish writing the recording.":@"Recording saved."];
+
+
+ put(&fileNotice,err?@"Could not finish writing the recording.":@"Recording saved.");
 }
 -(void)record:(id)sender{
  if(recording){[self finishRecording];return;}
  if(stats.paused)return;
  FILE *fp=[self destination:@"C2-Recording-ATK-C.csv"];if(!fp)return;
- if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);[fileNotice setStringValue:@"Unable to write CSV."];return;}
+ if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);put(&fileNotice,@"Unable to write CSV.");return;}
  [recordPath release];recordPath=[destPath retain];remember(recordPath);
- rec=(RecordingTotals){0};recordError=0;recording=fp;[plot setNeedsDisplay:YES];[recordButton setTitle:@"Stop recording"];[resetButton setEnabled:NO];[exportButton setEnabled:NO];
- [fileNotice setTextColor:rgb(GOLD)];[fileNotice setStringValue:@"CSV open   ·   Waiting for data"];
+ rec=(RecordingTotals){0};recordError=0;recording=fp;
+ put(&fileNotice,@"CSV open   ·   Waiting for data");
 }
 -(void)exportCSV:(id)sender{
  if(!historyFile||historyError||recording)return;
@@ -209,28 +156,23 @@ static C2_Frames queues[16];
  if(ferror(historyFile)||fseek(historyFile,0,SEEK_END))err=1;
  if(fclose(fp))err=1;
  if(!err){exportedCount=stats.count;remember(destPath);}
- [fileNotice setStringValue:err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]];
+ put(&fileNotice,err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]);
 }
--(void)setRate:(id)sender{
- [[NSUserDefaults standardUserDefaults]setInteger:[rate indexOfSelectedItem]+1 forKey:@"C2RateIndex"];
-}
-
--(void)clickAuto:(id)sender{[automatic performClick:sender];}
 -(void)noSignal{
  qualityLevel=0;signalAt=0;nextSignal=0;
- [signalField setStringValue:@"Signal    —"];[signalField setTextColor:rgb(MUTED)];
+ put(&signalField,@"Signal    —");
 }
 -(void)peripheral:(CBPeripheral*)p didReadRSSI:(NSNumber*)rssi error:(NSError*)error{
  if(p!=meter||phase!=C2_Live||error||!rssi)return;
  int db=[rssi intValue],q=quality(db);if(!q)return;
  qualityLevel=q;signalAt=now();
  NSString *names[]={@"—",@"Weak",@"Fair",@"Good",@"Strong"};
- [signalField setTextColor:rgb(q>=3?MINT:q==2?GOLD:0xff9388)];
- [signalField setStringValue:fmt:@"Signal    %d dBm    ·    %@",db,names[q]]];
+
+ put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);
 }
 -(void)waiting{
- [self clear];[self noSignal];[status setTextColor:rgb(GOLD)];
- if(recording)[fileNotice setStringValue:@"CSV open   ·   Waiting for data"];
+ [self clear];[self noSignal];
+ if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
 }
 -(void)lost{
  if(!meter||phase==C2_Retry||phase==C2_Radio)return;
@@ -238,35 +180,35 @@ static C2_Frames queues[16];
  if(off(@"NoRetry")){[self stop:@"Disconnected. Select a meter to reconnect."];return;}
  if(!retryAllowed(remembered,++retries)){[self stop:@"Could not connect. Check the meter and scan again."];return;}
  phase=C2_Retry;deadline=now()+backoff(retries);
- [status setStringValue:fmt:@"Connection lost   ·   Retrying the same meter (attempt %d)…",retries]];
+ put(&status,fmt:@"Connection lost   ·   Retrying the same meter (attempt %d)…",retries]);
  if([central state]==5&&[meter state]!=0)[central cancelPeripheralConnection:meter];
 }
 -(void)recover:(NSString*)reason{
  if(remembered&&meter)[self lost];else [self stop:reason];
 }
 -(void)stop:(NSString*)reason{
- phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];[status setTextColor:rgb(MINT)];
- if(recording)[fileNotice setStringValue:@"CSV open   ·   Waiting for data"];
+ phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
+ if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
  if([central state]==5){[central stopScan];if(meter)[central cancelPeripheralConnection:meter];}
  [meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];[self clear];
- [connect setTitle:@"Connect"];[connect setEnabled:[central state]==5&&[devices count]>0];[scan setEnabled:[central state]==5];[list setEnabled:YES];[status setStringValue:reason];
+ put(&status,reason);
 }
 -(void)centralManagerDidUpdateState:(CBCentralManager*)c{
  if((phase==C2_Radio||(remembered&&meter))&&sessionUID&&[c state]!=2&&[c state]!=3){
   [self waiting];[meter setDelegate:nil];meter=nil;tx=nil;[notify removeAllObjects];
-  [devices removeAllObjects];[list removeAllItems];phase=C2_Radio;autoScan=0;
-  [connect setEnabled:YES];[connect setTitle:@"Disconnect"];[scan setEnabled:NO];[list setEnabled:NO];
+  [devices removeAllObjects];[namesList removeAllObjects];selected=-1;phase=C2_Radio;autoScan=0;
+
   if([c state]==5){
-   [status setStringValue:@"Bluetooth restored   ·   Looking for the same meter…"];
+   put(&status,@"Bluetooth restored   ·   Looking for the same meter…");
    [c scanForPeripheralsWithServices:nil options:nil];
-  }else [status setStringValue:@"Bluetooth unavailable   ·   Waiting for Bluetooth to return…"];
+  }else put(&status,@"Bluetooth unavailable   ·   Waiting for Bluetooth to return…");
   return;
  }
- [self stop:@"Bluetooth state changed"];[devices removeAllObjects];[list removeAllItems];
+ [self stop:@"Bluetooth state changed"];[devices removeAllObjects];[namesList removeAllObjects];selected=-1;
  switch([c state]){
  case 5:[self stop:@"Ready. Disconnect the Android app, enable Bluetooth on your C2 Pro, then scan."];
- if([automatic state]&&[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]){
-  [self find:nil];autoScan=1;[status setStringValue:@"Looking for your last C2 Pro…"];
+ if(!off(@"DisableReconnect")&&[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]){
+  [self find:nil];autoScan=1;put(&status,@"Looking for your last C2 Pro…");
  }
  break;
  case 3:[self stop:@"Allow C2 Link in System Settings → Privacy & Security → Bluetooth, then reopen."];break;
@@ -276,32 +218,32 @@ static C2_Frames queues[16];
 }
 -(void)find:(id)sender{
  [self stop:@"Scanning for C2 devices and meters advertising service FFF0…"];
- [devices removeAllObjects];[list removeAllItems];[connect setEnabled:NO];phase=C2_Scan;deadline=now()+12;
+ [devices removeAllObjects];[namesList removeAllObjects];selected=-1;phase=C2_Scan;deadline=now()+12;
  [central scanForPeripheralsWithServices:nil options:nil];
 }
 -(void)centralManager:(CBCentralManager*)c didDiscoverPeripheral:(CBPeripheral*)p advertisementData:(NSDictionary*)ad RSSI:(NSNumber*)r{
  if(phase==C2_Radio){
   if([c state]!=5||![[[p identifier]UUIDString]isEqual:sessionUID])return;
-  [c stopScan];[devices addObject:p];meter=p;[list addItemWithTitle:[p name]?:@"C2 Pro"];[self begin];return;
+  [c stopScan];[devices addObject:p];meter=p;if(selected<0)selected=0;[namesList addObject:[p name]?:@"C2 Pro"];[self begin];return;
  }
  if(phase!=C2_Scan||[devices containsObject:p])return;
- NSString *name=[ad objectForKey:@"kCBAdvDataLocalName"]?:[p name];
- NSArray *ids=[ad objectForKey:@"kCBAdvDataServiceUUIDs"];
+ NSString *name=[ad objectForKey:CBAdvertisementDataLocalNameKey]?:[p name];
+ NSArray *ids=[ad objectForKey:CBAdvertisementDataServiceUUIDsKey];
  BOOL match=autoScan&&[[[p identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]];
  if(!match&&![[name uppercaseString]containsString:@"C2"]&&![ids containsObject:[CBUUID UUIDWithString:@"FFF0"]])return;
- [devices addObject:p];[list addItemWithTitle:fmt:@"%lu    %@",(unsigned long)[devices count],name?:@"FFF0 meter"]];
- [status setStringValue:@"Select your C2 Pro only, then click Connect."];[connect setEnabled:YES];
- if(match){[list selectItemAtIndex:(NSInteger)[devices count]-1];[self toggle:nil];}
+ [devices addObject:p];if(selected<0)selected=0;[namesList addObject:fmt:@"%lu    %@",(unsigned long)[devices count],name?:@"FFF0 meter"]];
+ put(&status,@"Select your C2 Pro only, then click Connect.");
+ if(match){selected=(int)[devices count]-1;[self toggle:nil];}
 }
 -(void)begin{
  writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);[notify removeAllObjects];tx=nil;
- [status setStringValue:remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…"];[central connectPeripheral:meter options:nil];
+ put(&status,remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…");[central connectPeripheral:meter options:nil];
 }
 -(void)toggle:(id)sender{
  if(meter||phase==C2_Radio){[self stop:@"Disconnected."];return;}
- NSInteger i=[list indexOfSelectedItem];if(i<0)return;
+ NSInteger i=selected;if(i<0)return;
  autoScan=0;remembered=0;[central stopScan];meter=[devices objectAtIndex:i];retries=0;
- [scan setEnabled:NO];[list setEnabled:NO];[connect setTitle:@"Disconnect"];[self begin];
+ [self begin];
 }
 -(void)centralManager:(CBCentralManager*)c didFailToConnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase==C2_Connecting)[self lost];}
 -(void)centralManager:(CBCentralManager*)c didDisconnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase!=C2_Retry)[self lost];}
@@ -334,7 +276,7 @@ static C2_Frames queues[16];
 -(void)peripheral:(CBPeripheral*)p didUpdateNotificationStateForCharacteristic:(CBCharacteristic*)ch error:(NSError*)e{
  if(p!=meter||phase!=C2_Subscribe)return;
  if(e||![ch isNotifying]){[self recover:@"The meter declined notifications. Disconnect other clients and retry."];return;}
- if(--remaining==0){phase=C2_Identify;deadline=now()+4;[status setStringValue:@"Checking C2 device type…"];[self send:0];}
+ if(--remaining==0){phase=C2_Identify;deadline=now()+4;put(&status,@"Checking C2 device type…");[self send:0];}
 }
 -(void)peripheral:(CBPeripheral*)p didWriteValueForCharacteristic:(CBCharacteristic*)ch error:(NSError*)e{
  if(p!=meter||ch!=tx||phase<C2_Identify||phase>C2_Live)return;
@@ -343,7 +285,7 @@ static C2_Frames queues[16];
  [self recover:[e localizedDescription]];
 }
 -(void)display:(C2_Sample)s payload:(const uint8_t*)p{
- last=now();retries=0;stalled=0;writeFailures=0;[status setTextColor:rgb(MINT)];pollClock.pending=0;
+ last=now();retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
  if(!remembered){
   NSString *uid=[[meter identifier]UUIDString];
   if(uid){
@@ -351,25 +293,25 @@ static C2_Frames queues[16];
    if(sessionUID&&![sessionUID isEqual:uid]){
     if(recording)[self finishRecording];
     [self reset:nil];
-    [fileNotice setStringValue:stats.paused?@"Different meter   ·   Paused":@"Different meter. Started a new session."];
+    put(&fileNotice,stats.paused?@"Different meter   ·   Paused":@"Different meter. Started a new session.");
    }
    [sessionUID release];sessionUID=[uid retain];remembered=1;
   }
  }
 
  if(!acceptSample(&stats,s,p,last)){
-  [status setTextColor:rgb(GOLD)];[status setStringValue:@"Session paused   ·   Bluetooth connected"];
-  if(recording)[fileNotice setStringValue:@"CSV paused   ·   File open"];
+  put(&status,@"Session paused   ·   Bluetooth connected");
+  if(recording)put(&fileNotice,@"CSV paused   ·   File open");
   return;
  }
- [pauseButton setEnabled:YES];
+
  int n1=stats.n-1,n0=n1;
  while(n0>0&&!stats.points[n0].split&&stats.points[n1].time-stats.points[n0-1].time<=6)n0--;
  double dt=stats.points[n1].time-stats.points[n0].time;
- [status setStringValue:dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro"];
+ put(&status,dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro");
  double sampleTime=stats.points[n1].time;
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
- if(n<=0||n>=(int)sizeof row){[fileNotice setStringValue:@"Unable to format CSV reading."];historyError=1;return;}
+ if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
   extern void *newSessionPath(void);
   NSString *archive=off(@"SkipArchive")?nil:newSessionPath();
@@ -384,11 +326,11 @@ static C2_Frames queues[16];
  if(!historyError&&(fputs(row,historyFile)<0||(archived&&fflush(historyFile))))historyError=1;
  if(recording){
   if(!writeReading(recording,&rec,&stats,sampleTime)){
-   [self finishRecording];recordError=1;[fileNotice setTextColor:rgb(GOLD)];[fileNotice setStringValue:@"Recording stopped. Check disk space."];
-  }else [fileNotice setStringValue:@"●  Recording CSV"];
- }else if(historyError)[fileNotice setStringValue:@"Session export unavailable. Use Record CSV."];
- [exportButton setEnabled:!recording&&!historyError];[resetButton setEnabled:!recording];
- [plot setNeedsDisplay:YES];
+   [self finishRecording];recordError=1;put(&fileNotice,@"Recording stopped. Check disk space.");
+  }else put(&fileNotice,@"●  Recording CSV");
+ }else if(historyError)put(&fileNotice,@"Session export unavailable. Use Record CSV.");
+
+
 }
 -(void)peripheral:(CBPeripheral*)p didUpdateValueForCharacteristic:(CBCharacteristic*)ch error:(NSError*)e{
  if(p!=meter||e||phase<C2_Identify||phase>C2_Live)return;
@@ -399,7 +341,7 @@ static C2_Frames queues[16];
   C2_feed(q,bytes[j]);if(!C2_nextFrame(q,f))continue;
   if(phase==C2_Identify&&f[3]==0){
    if(f[4]<2||f[5]!=10||f[6]!=3){[self stop:@"Device type is not C2 (778). No further requests sent."];return;}
-   phase=C2_Handshake;deadline=now()+0.35;[self send:1];[status setStringValue:@"C2 identified. Waiting for measurements…"];
+   phase=C2_Handshake;deadline=now()+0.35;[self send:1];put(&status,@"C2 identified. Waiting for measurements…");
   }else if(phase==C2_Live&&f[3]==4){
    C2_Sample s={0};if(!C2_decode(f+5,f[4],&s)){[self stop:fmt:@"Unexpected data length %u (expected 199). Check firmware compatibility.",f[4]]];return;}
    [self display:s payload:f+5];
@@ -413,19 +355,19 @@ static C2_Frames queues[16];
   int gap=silence(t-last);
   if(gap==2){[self lost];return;}
   if(gap&&!stalled){
-   stalled=1;[self clear];[status setTextColor:rgb(GOLD)];
-   [status setStringValue:@"Readings delayed   ·   Waiting for the meter…"];
-   if(recording)[fileNotice setStringValue:@"CSV open   ·   Waiting for data"];
+   stalled=1;[self clear];
+   put(&status,@"Readings delayed   ·   Waiting for the meter…");
+   if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
    memset(queues,0,sizeof queues);
   }
   if(signalAt&&t-signalAt>3.5)[self noSignal];
   if(t>=nextSignal){nextSignal=t+1;[meter readRSSI];}
-  if(pollNow(&pollClock,t,intervalFor([rate indexOfSelectedItem])))[self send:4];
+  if(pollNow(&pollClock,t,intervalFor(rateIndex)))[self send:4];
   return;
  }
  if(t<deadline||phase==C2_Idle||phase==C2_Radio)return;
  switch(phase){
- case C2_Scan:autoScan=0;[central stopScan];phase=C2_Idle;if(![devices count])[status setStringValue:@"No meter found. Enable BLE on the C2 Pro, close XTool, and scan again."];break;
+ case C2_Scan:autoScan=0;[central stopScan];phase=C2_Idle;if(![devices count])put(&status,@"No meter found. Enable BLE on the C2 Pro, close XTool, and scan again.");break;
  case C2_Retry:
    if([central state]!=5||!meter)return;
    if([meter state]!=0){[central cancelPeripheralConnection:meter];deadline=t+1;return;}
@@ -436,47 +378,88 @@ static C2_Frames queues[16];
  }
 }
 @end
-int main(void){
- @autoreleasepool{
- NSApplication *a=[NSApplication sharedApplication];[a setActivationPolicy:0];
- NSMenu *bar=[NSMenu new];NSMenuItem *item=[NSMenuItem new];[bar addItem:item];NSMenu *menu=[NSMenu new];
- [menu addItemWithTitle:@"Quit C2 Link" action:@selector(terminate:) keyEquivalent:@"q"];[item setSubmenu:menu];[a setMainMenu:bar];
- C2Controller *delegate=[C2Controller new];[a setDelegate:delegate];[a run];
- }
- return 0;
-}
 
-#import "Bridge.h"
-void c2layout(void){ [controller layout]; }
-void c2action(int code){
- if(modal)return;
- modal=1;
- if(code==102)[automatic performClick:nil];
- else if(code>=110&&code<115){[rate selectItemAtIndex:code-110];[controller setRate:nil];}
- else if(code==100)[controller pauseSession:nil];
- else if(code==101)[controller record:nil];
- else act(code);
- modal=0;
-}
+void c2start(void){if(!controller){controller=[C2Controller new];[controller start];}}
+void c2finish(void){atomic_store(&usbStop,1);[controller applicationWillTerminate:nil];}
 int c2page(void){return page;}
 int c2origin(void){return page==5?origin:page;}
 int c2usb(void){return usbID!=0;}
-int c2live(void){return phase==C2_Live&&!stalled&&!stats.paused&&stats.n>0;}
+int c2busy(void){return usbBusy;}
+int c2rate(void){return rateIndex;}
+int c2live(void){return phase==C2_Live&&!stalled&&stats.active&&!stats.paused;}
 double c2power(void){return c2live()?stats.current.watts:NAN;}
-double c2sample(int channel){
- if(page!=5||!series.n)return NAN;
- if(channel==6)return series.v[series.n-1].wh;
- if(channel==7)return series.v[cursor].raw;
- return value(series,cursor,channel);
-}
 void c2open(const char *path){if(!modal)openFile([NSString stringWithUTF8String:path]);}
+void c2select(int i){if(i>=0&&i<[devices count]&&!meter)selected=i;}
+void c2action(int code){
+ if(modal)return;
+ modal=1;
+ switch(code){
+ case 100:[controller pauseSession:nil];break;
+ case 101:[controller record:nil];break;
+ case 102:
+  [[NSUserDefaults standardUserDefaults]setBool:!off(@"DisableReconnect") forKey:@"DisableReconnect"];
+  if(off(@"DisableReconnect"))autoScan=0;break;
+ case 103:if(!meter&&phase!=C2_Radio)[controller find:nil];break;
+ case 104:[controller toggle:nil];break;
+ case 105:[controller exportCSV:nil];break;
+ case 106:[controller reset:controller];break;
+ case 107:put(&problem,nil);break;
+ default:if(code>=110&&code<115){
+  rateIndex=code-110;
+  [[NSUserDefaults standardUserDefaults]setInteger:rateIndex+1 forKey:@"C2RateIndex"];
+ }else act(code);
+ }
+ modal=0;
+}
+int c2flag(int key){
+ switch(key){
+ case 0:return stats.paused;
+ case 1:return recording!=NULL;
+ case 2:return (meter!=nil||phase==C2_Radio);
+ case 3:return [central state]==5;
+ case 4:return (int)[namesList count];
+ case 5:return selected;
+ case 6:return stats.n;
+ case 7:return historyFile&&!recording&&!historyError;
+ case 8:return sessionKey;
+ case 9:return usbJob&&!usbBusy;
+ case 10:return stats.count>exportedCount&&(!archived||historyError);
+ case 11:return pending!=NULL;
+ default:return 0;
+ }
+}
 const char *c2info(int field){
- NSString *v=field==0?(stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline"):field==1?chartTitle:field==3?[usbStatus stringValue]:chartMeter;
+ if(field>=100&&field-100<[namesList count])return [[namesList objectAtIndex:field-100] UTF8String];
+ if(field>=10&&field<16)return stats.active&&stats.field[field-10][0]?stats.field[field-10]:"—";
+ NSString *v=nil;
+ switch(field){
+ case 0:v=stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline";break;
+ case 1:v=chartTitle;break;
+ case 2:v=chartMeter;break;
+ case 3:v=usbStatus;break;
+ case 4:v=status;break;
+ case 5:v=signalField;break;
+ case 6:v=fileNotice;break;
+ case 7:v=problem;break;
+ case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
+ }
  return v?[v UTF8String]:"";
 }
-double c2device(int index,int field){
- MeterSlot s=shown[index];
- return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
+double c2device(int i,int field){
+ MeterSlot s=shown[i];return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
 }
-int c2busy(void){return usbBusy;}
-int c2rate(void){return (int)[rate indexOfSelectedItem];}
+double c2metric(int group,int k){
+ if(group<4){
+  if(!stats.count)return NAN;
+  if(group==0)return stats.active&&stats.n?stats.points[stats.n-1].v[k]:NAN;
+  return group==1?stats.low[k]:group==2?stats.mean[k]:stats.high[k];
+ }
+ if(group==6)return stats.active?stats.current.lines[k]:NAN;
+ int r=group==5;
+ double v[]={r?rec.mah:stats.mah,r?rec.wh:stats.wh,r?rec.active:stats.seconds,r?rec.base.previous:sessionBase.previous,r?rec.rows:stats.count};
+ return v[k];
+}
+double c2point(int i,int k){
+ Point p=stats.points[i];return k==3?p.time:k==4?p.split:p.v[k];
+}
+#include "Snapshot.h"

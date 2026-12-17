@@ -1,13 +1,31 @@
-void c2layout(void);
+#pragma once
+void c2start(void);
+void c2finish(void);
 void c2action(int code);
 int c2page(void);
 int c2origin(void);
 int c2usb(void);
 int c2live(void);
 double c2power(void);
-double c2sample(int channel);
 void c2open(const char *path);
 const char *c2info(int field);
 double c2device(int index,int field);
 int c2busy(void);
 int c2rate(void);
+int c2flag(int flag);
+void c2select(int i);
+double c2metric(int group,int k);
+double c2point(int index,int k);
+
+typedef struct {double min,max;int present,active;} C2Axis;
+typedef struct {double wh,peak,avg,mah;} C2Totals;
+typedef void (*C2Emit)(void *,int,int,double,double);
+void *c2snapshot(void);
+void c2free(void *);
+int c2count(void *);
+int c2peak(void *);
+double c2at(void *,int index,int field);
+int c2nearest(void *,double);
+double c2step(void *);
+C2Totals c2totals(void *,int,int);
+int c2render(void *,int mask,int mode,const double *pins,int smooth,double left,double span,int width,C2Axis *axes,C2Emit callback,void *ctx);

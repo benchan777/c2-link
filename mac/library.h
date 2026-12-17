@@ -2,13 +2,13 @@
 #include "focus.h"
 #include <pthread.h>
 #include <stdatomic.h>
-static int axisMode,stacked,smoothing,priorMask,sessionKey,graphRevision;
+static int sessionKey;
 static double pins[12];
 static int loadToken;
 #include <sys/stat.h>
 static int page,origin,offset,viewUSB,qualityLevel,modal;
-static NSView *shell;
-static id controller;
+
+
 static Series series;
 static NSString *chartTitle,*recordPath,*destPath;
 static NSData *graphBytes;
@@ -40,25 +40,12 @@ static void remember(NSString *path){
  }
  [[NSUserDefaults standardUserDefaults]setObject:[NSArray arrayWithObjects:paths count:count] forKey:@"C2RecentCSV"];offset=0;
 }
-static void warnCSV(void){
- NSAlert *a=[NSAlert new];[a setMessageText:@"Cannot open recording"];
- [a setInformativeText:@"Choose an accessible C2 Link or ATK-C CSV with at most 3 million samples, the seven standard columns and timestamps in order."];
- [a addButtonWithTitle:@"OK"];[a runModal];[a release];
-}
-static void fit(void){
- leftT=series.v[0].t;rightT=fmax(leftT+1,series.v[series.n-1].t);
- selA=selB=-1;cursor=series.peak;
-}
+static void warnCSV(void){put(&problem,@"Cannot open the recording. Choose a seven-column C2 Link or ATK-C file with up to 3 million samples.");}
 static void displayGraph(NSString *title,NSData *data){
- [chartTitle release];chartTitle=[title retain];[graphBytes release];graphBytes=[data retain];
+ put(&chartTitle,title);[graphBytes release];graphBytes=[data retain];
  if(page!=5)origin=page;
- mask=(int)[[NSUserDefaults standardUserDefaults]integerForKey:@"GraphMask"]&63;if(!mask)mask=7;
- stacked=[[NSUserDefaults standardUserDefaults]boolForKey:@"GraphStacked"];
- for(int i=0;i<12;i++)pins[i]=NAN;
- sessionKey++;graphRevision++;priorMask=smoothing=axisMode=0;
- fit();full=measures(series,0,series.n-1);navigate(5);
+ sessionKey++;navigate(5);
 }
-
 typedef struct ParseTask{
  struct ParseTask *next;NSString *path,*title,*meter;NSData *bytes;
  Series result;int token;atomic_int ready;
@@ -68,7 +55,7 @@ static void *readSnapshot(void *arg){
  @autoreleasepool{
   ParseTask *j=arg;
   if(j->path){
-   FILE *fp=fopen([j->path fileSystemRepresentation],"rb");
+   j->bytes=[[NSData alloc]initWithContentsOfFile:j->path]; FILE *fp=j->bytes?fmemopen((void *)[j->bytes bytes],[j->bytes length],"r"):NULL;
    if(fp){if(parseCSV(fp,NULL,&j->result)){
     NSString *key=meterKey(j->path);if(key)j->meter=[[[NSUserDefaults standardUserDefaults]stringForKey:key]retain];
    }fclose(fp);}
@@ -112,5 +99,5 @@ static void saveGraph(void){
  NSSavePanel *s=[NSSavePanel savePanel];[s setAllowedFileTypes:@[@"csv"]];[s setNameFieldStringValue:fmt:@"%@.csv",chartTitle]];
  if([s runModal]!=1)return;
  if([graphBytes writeToURL:[s URL] atomically:YES]){remember([[s URL]path]);storeMeter([[s URL]path],chartMeter);}
- else {NSAlert *a=[NSAlert new];[a setMessageText:@"Save failed. Check the destination."];[a runModal];[a release];}
+ else put(&problem,@"Save failed. Check the destination.");
 }
