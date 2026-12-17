@@ -61,7 +61,7 @@ struct MergeSheet:View{
     private func editor(_ item:Binding<MergeSource>)->some View{
         let source=item.wrappedValue
         let date=Binding<Date>(get:{Date(timeIntervalSince1970:Double(source.start)/1000)},set:{d in
-            item.start.wrappedValue=Int64(floor(d.timeIntervalSince1970))*1000+source.start%1000
+            item.start.wrappedValue=Int64(floor(d.timeIntervalSince1970/60))*60000+source.start%60000
         })
         let seconds=Binding<Int>(get:{Int(source.start/1000%60)},set:{item.start.wrappedValue=source.start/60000*60000+Int64(min(59,max(0,$0)))*1000+source.start%1000})
         let ms=Binding<Int>(get:{Int(source.start%1000)},set:{item.start.wrappedValue=source.start/1000*1000+Int64(min(999,max(0,$0)))})

@@ -40,6 +40,18 @@ enum MergeStore {
     @MainActor static func recover(){
         guard let root=try? root(),let dirs=try? FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) else{return}
         for dir in dirs{
+            // Only discard old app-owned, unpublished transaction directories.
+            if dir.lastPathComponent.hasPrefix(".prepare-"),
+               let id=UUID(uuidString:String(dir.lastPathComponent.dropFirst(9))),
+               let attrs=try? dir.resourceValues(forKeys:[.creationDateKey,.isSymbolicLinkKey]),
+               attrs.isSymbolicLink==false,let date=attrs.creationDate,date.timeIntervalSinceNow < -86400,
+               let data=try? Data(contentsOf:dir.appendingPathComponent("map.json")),
+               let journal=try? JSONDecoder().decode(MergeMap.self,from:data),journal.id==id,
+               let files=try? FileManager.default.contentsOfDirectory(atPath:dir.path),
+               Set(files).isSubset(of:["map.json","Merged.csv",".pending"]){
+                try? FileManager.default.removeItem(at:dir)
+                continue
+            }
             let p=dir.appendingPathComponent("Merged.csv")
             guard UUID(uuidString:dir.lastPathComponent) != nil,FileManager.default.fileExists(atPath:dir.appendingPathComponent(".pending").path),
                 let map=MergeMap.read(p.path),(try? Data(contentsOf:p).fingerprint)==map.digest else{continue}

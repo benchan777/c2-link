@@ -71,9 +71,11 @@ enum MeterMerge{
             let prior=MergeMap.read(part.id)
             if let prior{try checkedSync(prior.digest==hash,"A merged source was edited outside C2 Link.")}
             let internalBreaks=Set(prior?.breaks ?? [])
-            key+="|\(part.identity.utf8.count):\(part.identity)|\(hash)|\(part.start)"
+            // A first NAS scan may assign a sync UUID after a local merge.
+            // Keep retry detection stable across that transition.
+            key+="|"+Data(part.id.utf8).fingerprint+"|"+hash+"|"+String(part.start)
             let join=index==0 ? 0:part.start-wallEnd
-            try checkedSync(join>=0,"Recordings overlap. Check the start times.")
+            try checkedSync(join>=0 && (index==0 || part.start>parts[index-1].start),"Recordings overlap. Check the start times.")
             let shared=index>0 && join==0
             if !compact{elapsed+=join}
             let offset=elapsed,baseRow=rows
@@ -98,6 +100,9 @@ enum MeterMerge{
                     }else if index>0{breaks.append(rows)}
                 }else{
                     let dt=t-last
+                    if dt==0 && (wh != lastWh || ah != lastAh){
+                        throw SyncFailure("Counters changed at an identical timestamp. Check "+part.name+".")
+                    }
                     elapsed+=dt
                     if internalBreaks.contains(count) || dt==0 || dt>1500{
                         breaks.append(rows)
@@ -112,6 +117,7 @@ enum MeterMerge{
                 last=t;lastWh=wh;lastAh=ah;previous=values;count+=1
                 if count==1 && shared{return}
                 try checkedSync(elapsed<=100_000_000_000_000 && count<=part.samples,"Source count or duration changed.")
+                try checkedSync(!energy.isNaN && !capacity.isNaN,"Counter precision exceeded.")
                 let row=c.prefix(4).joined(separator:",")+","+formatted(energy)+","+formatted(capacity)+",\(elapsed)\r\n"
                 result.append(contentsOf:row.utf8)
                 try checkedSync(result.count<=Wire.limit,"Merged recording exceeds 16 MiB.")

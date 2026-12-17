@@ -55,6 +55,16 @@ import Foundation
         let nested=MergeSource(id:url.path,revision:MeterMerge.stamp(url.path)!,name:"Merged",samples:5,start:0,uncertain:false,wallSpan:4000,identity:"nested")
         let again=try MeterMerge.prepare([nested,zero],compact:false)
         precondition(again.map.breaks==[3,5] && again.elapsed==8000 && again.wh==r.wh)
+        let many=(0..<18000).map{"5,1,5,5,\(Double($0)*5/3600),\(Double($0)/3600),\($0*1000)"}
+        let longA=try source("longA",0,many)
+        let longB=try source("longB",18000000,many)
+        let long=try MeterMerge.prepare([longB,longA],compact:false)
+        precondition(long.map.rows==36000 && long.elapsed==35999000 && long.map.breaks==[18000])
+        precondition(abs(long.wh-35998.0*5/3600)<1e-9)
+        var huge=longA;huge.samples=100000
+        try reject([huge,longB])
+        var uncertain=longB;uncertain.uncertain=true
+        try reject([longA,uncertain])
         let original=try Data(contentsOf:URL(fileURLWithPath:a.id))
         precondition(original==left)
         try Data("changed".utf8).write(to:URL(fileURLWithPath:a.id))

@@ -104,7 +104,7 @@ struct Comparison:View {
         Chart {
             ForEach(rows){r in
                 ForEach(r.watts.indices,id:\.self){i in
-                    LineMark(x:.value("Progress (%)",Double(i)*100/Double(max(1,r.watts.count-1))),y:.value("W",r.watts[i]),series:.value("File",r.id))
+                    LineMark(x:.value("Progress (%)",r.ticks[i]*100/max(0.001,r.seconds)),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
                         .foregroundStyle(by:.value("Recording",rows.count==1 ? r.name : r.name+" · "+r.date.formatted(date:.numeric,time:.standard)))
                 }
             }
@@ -144,8 +144,8 @@ struct SessionPreview:View {
                 let points=values
                 Chart{
                     ForEach(r.ticks.indices.filter{r.ticks[$0]>=start},id:\.self){i in
-                        AreaMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i])).foregroundStyle(inks[channel].opacity(0.09))
-                        LineMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i])).foregroundStyle(inks[channel]).lineStyle(StrokeStyle(lineWidth:1.3))
+                        AreaMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel].opacity(0.09))
+                        LineMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel]).lineStyle(StrokeStyle(lineWidth:1.3))
                     }
                 }.chartXAxis{
                     AxisMarks(values:.automatic(desiredCount:5)){axis in
@@ -160,6 +160,21 @@ struct SessionPreview:View {
             Text(label).foregroundStyle(TileInk.secondary)
             Text(value).foregroundStyle(color).bold().monospacedDigit()
         }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+// Bounded in-memory summaries. Never cache a growing or recovering file.
+private actor PreviewCache{
+    static let shared=PreviewCache()
+    private var entries=[String:Recording]()
+    private var order=[String]()
+    func read(_ path:String,revision:String?,live:Bool)->Recording{
+        if !live,let cached=entries[path],cached.revision==revision{return cached}
+        let row=Recording(path)
+        if !live && revision != nil && row.revision==revision{
+            entries[path]=row;order.removeAll{$0==path};order.append(path)
+            if order.count>64{entries.removeValue(forKey:order.removeFirst())}
+        }
+        return row
     }
 }
 struct Library:View {
@@ -181,8 +196,10 @@ struct Library:View {
         })
     }
     func ordered()->[Recording]{
-        rows.filter{r in (!favorites || dictionary(stars)[r.id]=="1") && (query.isEmpty || [r.name,dictionary(labels)[r.id] ?? "",dictionary(notes)[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
-        .sorted{a,b in if locked(a.id) != locked(b.id){return locked(a.id)};switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
+        let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
+        let active=Set([info(16),info(17),info(18)])
+        return rows.filter{r in (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,names[r.id] ?? "",memo[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
+        .sorted{a,b in if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)};switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
     }
     @State private var expanded:String?
     @State private var selection=Set<String>()
@@ -205,9 +222,30 @@ struct Library:View {
     @State private var merging=false
     @State private var targets:[Recording]=[]
     @State private var deleting=false
+    @State private var removalTask:Task<Void,Never>?
+    @State private var countdown=0
+    @State private var removalScope:String?
+    private func cancelRemoval(){
+        removalTask?.cancel()
+        removalTask=nil;countdown=0
+    }
+    private func scheduleRemoval(){
+        guard !disabled else{notice="Wait for sync or USB to finish.";return}
+        countdown=6
+        removalTask=Task{
+            while countdown>0{
+                do{try await Task.sleep(for:.seconds(1))}catch{return}
+                if Task.isCancelled{return}
+                countdown-=1
+            }
+            removalTask=nil
+            guard nas.target?.identity==removalScope else{notice="Sync account changed. Nothing removed.";return}
+            remove()
+        }
+    }
     @State private var notice=""
     @State private var scrollTo:String?
-    private var disabled:Bool{nas.busy || nas.editingLibrary || flag(9)}
+    private var disabled:Bool{removalTask != nil || nas.busy || nas.editingLibrary || flag(9)}
     private func protected(_ id:String)->Bool{locked(id) || reference?.id==id}
     private func title(_ r:Recording)->String{dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name}
     private func rename(_ r:Recording){
@@ -241,6 +279,7 @@ struct Library:View {
         commit()
         targets=rows.filter{ids.contains($0.id)}
         guard !targets.isEmpty,targets.allSatisfy({!protected($0.id)}) else{notice="Clear the comparison reference or deselect protected recordings.";return}
+        removalScope=nas.target?.identity
         deleting=true
     }
     private var warning:String{
@@ -254,7 +293,10 @@ struct Library:View {
         var removed=Set<String>()
         for r in targets{
             guard recent.contains(r.id),!protected(r.id),r.revision==MeterMerge.stamp(r.id) else{selection.insert(r.id);continue}
-            if nas.target != nil{nas.remove(r.id)}
+            if nas.target != nil, CsvStore.id(r.id) != nil{
+                guard UserDefaults.standard.string(forKey:CsvStore.key(r.id)+".stamp")==r.revision else{selection.insert(r.id);continue}
+                nas.remove(r.id)
+            }
             removed.insert(r.id)
         }
         recent.removeAll{removed.contains($0)}
@@ -348,7 +390,7 @@ struct Library:View {
                     }
                     if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
                 }
-                Text(r.date.formatted(date:.abbreviated,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).foregroundStyle(TileInk.secondary)
+                Text(r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).foregroundStyle(TileInk.secondary)
                 HStack{
                     Button{expanded=expanded==r.id ? nil:r.id}label:{
                         Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
@@ -415,7 +457,13 @@ struct Library:View {
         VStack(spacing:8){
             actions
             if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
-            if !notice.isEmpty{
+            if countdown>0{
+                HStack{
+                    Text("Removing \(targets.count) recording(s) in \(countdown) seconds…").monospacedDigit()
+                    Spacer()
+                    Button("Undo"){cancelRemoval()}.buttonStyle(.borderedProminent)
+                }
+            }else if !notice.isEmpty{
                 HStack{Text(notice);Spacer();Button("Dismiss",systemImage:"xmark"){notice=""}.labelStyle(.iconOnly)}
             }
             ScrollViewReader{proxy in
@@ -426,7 +474,7 @@ struct Library:View {
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
-        .onDisappear{commit()}
+        .onDisappear{commit();cancelRemoval()}
         .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
         .sheet(isPresented:$merging){
             MergeSheet(sources:mergeInputs){path in
@@ -440,7 +488,7 @@ struct Library:View {
             }
         }
         .confirmationDialog("Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
-            Button("Delete",role:.destructive){remove()}
+            Button("Delete",role:.destructive){scheduleRemoval()}
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
         .task{
@@ -459,7 +507,7 @@ struct Library:View {
               let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
               for (i,path) in paths.enumerated() where active.contains(path) || lastLocked.contains(path) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
-                let result=await Task.detached(priority:.utility){Recording(path)}.value
+                let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path))
                 guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
                 if let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
               }
