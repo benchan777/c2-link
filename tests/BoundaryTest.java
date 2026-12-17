@@ -42,6 +42,21 @@ class BoundaryTest {
   assert writer(dir).restore(170000,cache)==null;
   Files.writeString(file.toPath(),"partial",StandardOpenOption.APPEND);
   assert writer(dir).restore(170000,cache)==null;
+  // Verify that a failed seal does not reset the displayed engine or totals.
+  ActivityGate broken=new ActivityGate();
+  ActivityGate.Policy quick=new ActivityGate.Policy();
+  quick.confirm=0;quick.timeout=1000;
+  Engine display=new Engine();
+  for(int i=1;i<=3;i++){
+   display.accept(new Engine.Sample(5,i==1?2:0),1000*i);
+   final int at=i;
+   try{
+    display=broken.update(display,1000*i,quick,r->{if(at==3&&r==null)throw new IOException("disk full");});
+   }catch(IOException ex){assert at==3;}
+  }
+  assert broken.failed&&display.all.count==3&&display.all.wh>0;
+  int[] retries={0};broken.flush(r->{assert r==null;retries[0]++;});
+  assert retries[0]==1&&!broken.failed;
   System.out.println("Android live/committed, timeout, recovery, owner, boot, CRC and truncated write passed");
  }
 }

@@ -23,11 +23,22 @@ Custom durations accept seconds or m:ss. A decimal comma or point works for thre
 
 ## Measurements and storage
 
-Session totals and the live graph continue through standby. The automatic readout reports the committed recording. It can pause after the after-activity buffer. If power returns before timeout, deferred samples are included once in their original order. On timeout the file ends at the last committed reading.
+While waiting for activity, the monitor displays incoming measurements. When a start is confirmed, the live graph, elapsed time, charge and energy rebase to the first retained pre-roll sample. They continue through a short pause in charging. The automatic readout reports the committed recording. It can pause after the after-activity buffer. If power returns before timeout, deferred samples are included once in their original order. On timeout the file ends at the last committed reading. After a successful save, the current sample becomes the first reading of a new waiting session. The graph starts over with zero Wh and mAh. This automatic boundary never pauses monitoring. A failed save leaves the previous display in place.
+
+For example, at one sample per second, feed 10 W from 0 through 10 seconds and 0.09 W through 131 seconds. At 130 seconds, the live total is 0.032154 Wh and the saved total is 0.029279 Wh. At 131 seconds, the saved file has 16 readings and the monitor has one reading at 0 Wh.
 
 C2 Link retains its single-channel voltage and current decoder. There is no new reverse-flow decoding or device counter command. The existing host integrators sum signed trapezoids for current and power. For elapsed seconds d, the contributions are (A0 + A1) × d / 7.2 mAh and (W0 + W1) × d / 7200 Wh. The first retained reading rebases both integrals and time to zero. Interruptions and gaps longer than 1.5 seconds contribute neither quantity and restart evidence. There is no estimated gap energy. CSV capacity is in Ah. Original USB totals are independent.
 
-The recorder uses the existing serialized Objective-C/C callback on Mac and the Java foreground service handler on Android. SwiftUI and Compose observe those owners. The pending queue is capped at 40,000 readings. Committed rows stream to one ATK-C CSV per recording. On timeout or stop the writer syncs the file. A service or process restart can split recordings. Committed files remain in history. Unconfirmed activity and deferred idle readings are memory-only. New automatic sessions use temporary storage for full-session export. Export it before resetting or quitting. Changing the setting mid-session preserves the current session's storage choice until reset.
+The recorder uses the existing serialized Objective-C/C callback on Mac and the Java foreground service handler on Android. SwiftUI and Compose observe those owners. The pending queue is capped at 40,000 readings. Committed rows stream to one ATK-C CSV per recording. On timeout or stop the writer syncs the file.
+
+## Interrupted automatic recordings
+
+A private checkpoint identifies the meter and file and tracks its byte count, checksum, unrounded totals and time. History protects open and pending recordings. Opening Recordings requests a checkpoint. An explicit stop closes the file. The original CSV remains readable independently of the checkpoint.
+
+- On Mac, connect to the same verified meter after an interruption. The app checks the saved identity and file before appending.
+- On Android, continuation requires the OS to restart the foreground service on the same boot with the same verified meter. A normal relaunch starts a new capture. The OS can decline to restart the service.
+- Downtime contributes no Wh or mAh. An unconfirmed start, the deferred idle tail and the countdown are memory-only. Recovery resumes from committed data. A checksum, length or identity mismatch leaves the old file alone. Manual CSV files retain their previous lifecycle and may split after a process restart.
+- Automatic sessions use a temporary copy for full live-session export. Confirmation and timeout replace that copy with the new live session. Export before the boundary if you need standby readings. Completed automatic CSVs remain in Recordings.
 
 ## Hardware checks for the preview
 
