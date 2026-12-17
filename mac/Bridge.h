@@ -1,0 +1,10 @@
+void c2layout(void);
+void c2action(int code);
+int c2page(void);
+int c2origin(void);
+int c2usb(void);
+int c2live(void);
+double c2power(void);
+double c2sample(int channel);
+void c2open(const char *path);
+const char *c2info(int field);

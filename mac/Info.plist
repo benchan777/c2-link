@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>C2 Link</string>
+	<key>CFBundleIconFile</key>
+	<string>C2Link.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.c2link.monitor</string>
+	<key>CFBundleName</key>
+	<string>C2 Link</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.0</string>
+	<key>CFBundleVersion</key>
+	<string>20</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>27.0</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Scan for your C2 Pro and display its live USB power readings.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Read live C2 Pro power measurements.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
