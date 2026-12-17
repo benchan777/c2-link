@@ -46,7 +46,7 @@ class Routes {
     val title=r.title
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
-    if(title=="Settings"){SettingsSheet(h,::close);return}
+    if(title in listOf("Settings","Connection","Background recording","Alerts")){SettingsSheet(h,::close);return}
     if(title=="USB recordings"||title=="Bluetooth experiment"){
         Transfer(h,title=="USB recordings",::close);return
     }
@@ -103,7 +103,7 @@ class Routes {
     })
 }
 
-@Composable private fun SettingSwitch(label:String,checked:Boolean,enabled:Boolean=true,change:(Boolean)->Unit){
+@Composable internal fun SettingSwitch(label:String,checked:Boolean,enabled:Boolean=true,change:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=checked,enabled=enabled,role=Role.Switch,onValueChange=change),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         Text(label,Modifier.weight(1f));Switch(checked,null,enabled=enabled)
@@ -112,7 +112,7 @@ class Routes {
 private val activityKeys=listOf("Threshold","Confirm","Timeout","Before","After")
 private val activityDefaults=listOf("0.1","3","120","5","5")
 private val activityLabels=listOf("Activity threshold (W)","Start confirmation","Idle timeout","Before activity","After activity")
-private val choices=listOf("0 .01 .05 .1 .2 .5 1","0 1 3 5 10 30","1 15 30 60 120 300 600","0 2 5 10 15","0 2 5 10 15")
+private val choices=listOf("0 .01 .05 .1 .2 .5 1","0 1 2 3 5 10 30","1 15 30 60 120 300 600","0 2 5 10 15","0 2 5 10 15")
 
 private fun parseSetting(i:Int,raw:String):Double?{
     val text=raw.trim().replace(',','.')
@@ -124,8 +124,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
     return sec.takeIf{it in (if(i==2)1 else 0)..listOf(0,300,3600,600,600)[i]}?.toDouble()
 }
 
-@Composable private fun ActivityOptions(fields:List<String>,edit:(Int,String)->Unit){
-    activityLabels.forEachIndexed{i,title->
+@Composable private fun ActivityOptions(range:IntRange,fields:List<String>,edit:(Int,String)->Unit){
+    for(i in range){
+        val title=activityLabels[i]
         var popup by remember{mutableStateOf(false)}
         OutlinedTextField(fields[i],{edit(i,it)},Modifier.fillMaxWidth(),singleLine=true,
             label={Text(title)},isError=parseSetting(i,fields[i])==null,
@@ -134,10 +135,11 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 TextButton({popup=true}){Text("Presets")}
                 DropdownMenu(expanded=popup,onDismissRequest={popup=false}){
                     choices[i].split(" ").forEach{v->DropdownMenuItem(text={Text(v+if(i==0)" W" else " s")},onClick={edit(i,v);popup=false})}
+                    DropdownMenuItem(text={Text("Custom…")},onClick={edit(i,"");popup=false})
                 }
             }})
     }
-    if((parseSetting(4,fields[4])?:0.0)>=(parseSetting(2,fields[2])?:3601.0))
+    if(4 in range&&(parseSetting(4,fields[4])?:0.0)>=(parseSetting(2,fields[2])?:3601.0))
         Text("The idle timeout takes priority over the after buffer.")
 }
 
@@ -156,44 +158,60 @@ private fun parseSetting(i:Int,raw:String):Double?{
     val uri=Uri.parse("package:"+h.packageName)
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.widthIn(max=640.dp).padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text("Settings",style=MaterialTheme.typography.headlineSmall)
-            Text("Recording activity",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
-            SettingSwitch("Automatic recording",armed,!manual){armed=it}
-            if(manual)Text("Stop manual CSV before arming automatic recording.")
-            if(armed){
-                Text("Shorter pauses stay in the recording. Confirmation restarts the graph at the first buffered reading. Timeout saves to Recordings and clears live totals.")
-                ActivityOptions(fields){i,v->fields[i]=v}
+            val section=h.routes.title
+            Text(if(section=="Settings")"Recording activity" else section,style=MaterialTheme.typography.headlineSmall)
+            if(section=="Settings"){
+              Panel{
+                SettingSwitch("Automatic recording",armed,!manual){armed=it}
+                Small(if(manual)"Stop manual CSV before arming." else "Start and stop recordings based on power use.")
+                ActivityOptions(0..0,fields){i,v->fields[i]=v}
+              }
+              Panel{
+                Title("Timing")
+                Small("Short pauses stay in the recording. Timeout saves the recording and clears live totals.")
+                ActivityOptions(1..2,fields){i,v->fields[i]=v}
+              }
+              Panel{
+                Title("Recording buffers")
+                ActivityOptions(3..4,fields){i,v->fields[i]=v}
                 SettingSwitch("Discard idle-only recordings",discard){discard=it}
+              }
             }
-            Text("Live monitoring",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+            if(section=="Connection"){
             ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
             SettingSwitch("Auto-connect",auto){auto=it}
             SettingSwitch("Keep screen on",awake){awake=it}
             }}
-            Text("Background recording",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+            }
+            if(section=="Background recording"){
             if(!pm.isIgnoringBatteryOptimizations(h.packageName)){
                 Text("For long screen-off sessions, optionally allow unrestricted background use. This may increase battery use.")
                 OutlinedButton({runCatching{h.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,uri))}.onFailure{h.say("Open App permissions & battery instead.")}}){Text("Request battery exemption")}
             }else Text("Battery exemption active")
             TextButton({h.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,uri))}){Text("App permissions & battery")}
-            HorizontalDivider()
-            Text("Threshold alerts",style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
-            Text("Leave a field blank to disable its alert.",style=MaterialTheme.typography.bodyMedium)
+            }
             val limits=values.map{if(it.isBlank())0f else it.trim().replace(',','.').toFloatOrNull()?:Float.NaN}
             fun invalid(i:Int)=!limits[i].isFinite() || limits[i]<0 || (i<2&&limits[i]>100)
+            if(section=="Alerts"){
+            Small("Leave a field blank to disable its alert.")
             keys.indices.forEach{i->OutlinedTextField(values[i],{values[i]=it},Modifier.fillMaxWidth(),label={Text(labels[i])},singleLine=true,isError=invalid(i))}
+            }
             Button({
-                if(armed!=h.prefs.getBoolean("ActivityEnabled",false)&&h.s?.arm(armed)==false){
+                if(section=="Settings"&&armed!=h.prefs.getBoolean("ActivityEnabled",false)&&h.s?.arm(armed)==false){
                     h.say("Finish the current recording or retry saving first.")
                     return@Button
                 }
-                val edit=h.prefs.edit().putBoolean("ActivityEnabled",armed).putBoolean("KeepIdle",!discard).putBoolean("auto",auto).putBoolean("awake",awake)
+                val edit=h.prefs.edit()
+                if(section=="Connection")edit.putBoolean("auto",auto).putBoolean("awake",awake)
+                if(section=="Settings"){
+                edit.putBoolean("ActivityEnabled",armed).putBoolean("KeepIdle",!discard)
                 activityKeys.forEachIndexed{i,k->parseSetting(i,fields[i])?.let{v->
                     if(i==0)edit.putString(k,java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()) else edit.putInt(k,v.toInt())
                 }}
-                keys.forEachIndexed{i,k->edit.putFloat(k,limits[i])}
-                edit.apply();h.s?.latched?.fill(false);close()
-            },enabled=keys.indices.none(::invalid) && (!armed||fields.indices.all{parseSetting(it,fields[it])!=null})){Text("Save settings")}
+                }
+                if(section=="Alerts")keys.forEachIndexed{i,k->edit.putFloat(k,limits[i])}
+                edit.apply();if(section=="Alerts")h.s?.latched?.fill(false);close()
+            },enabled=keys.indices.none(::invalid) && (section!="Settings"||fields.indices.all{parseSetting(it,fields[it])!=null})){Text("Save settings")}
             Spacer(Modifier.height(16.dp))
         }
     }

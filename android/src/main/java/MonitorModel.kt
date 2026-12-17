@@ -34,7 +34,7 @@ class MonitorModel:ViewModel(){
         }
         fun number(i:Int,n:Double)=Engine.fmt(if(i==2)"%.3f" else "%.4f",n)
         state.value=MonitorState(
-            chip=when{!s.running||s.phase!=6->"";e.paused->"Paused";fresh->"Connected";s.lastReading==0L||e.cut->"Waiting";else->"Stale"},
+            chip=when{!s.running->"";s.phase!=6->if(s.retry>0)"Reconnecting" else "Connecting";e.paused->"Paused";fresh->"Connected";s.lastReading==0L||e.cut->"Waiting";else->"Stale"},
             fresh=fresh,receiving=s.gate.active&&s.gate.remaining==0L&&fresh&&!s.gate.failed,
             lastOutput=if(s.lastReading==0L)"No reading yet" else "Last response · "+((Monitor.now()-s.lastReading)/1000)+" s ago",
             activity=s.activityStatus(),failed=s.gate.failed,

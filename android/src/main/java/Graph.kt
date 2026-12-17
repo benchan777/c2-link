@@ -24,7 +24,7 @@ import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.*
 
-@Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),if(LocalDark.current)Color(0xffff93b1) else Color(0xff992752),inputInk())
+@Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),currentInk(),inputInk())
 private fun number(v:Double)=if(v.isFinite())java.math.BigDecimal.valueOf(v).round(java.math.MathContext(6)).stripTrailingZeros().toPlainString() else "—"
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
 private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){

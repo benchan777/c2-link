@@ -130,8 +130,40 @@ public class Home extends androidx.activity.ComponentActivity {
     Uri u=Exports.uri(f);Intent i=new Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM,u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     i.setClipData(ClipData.newRawUri("CSV",u));startActivity(Intent.createChooser(i,"Share CSV"));
  }
+ void openCsv(){
+  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),18);
+ }
  public void onActivityResult(int request,int code,Intent data){
   super.onActivityResult(request,code,data);
+  if(request==18&&code==RESULT_OK&&data!=null&&data.getData()!=null){
+   Uri uri=data.getData();
+   new Thread(()->{
+    File tmp=null;
+    try(InputStream in=getContentResolver().openInputStream(uri)){
+     if(in==null)throw new IOException();
+     tmp=File.createTempFile("import-", ".tmp",Exports.folder(this));
+     try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){
+      byte[] buf=new byte[65536];long total=0;
+      for(int n;(n=in.read(buf))!=-1;){
+       if((total+=n)>256L*1024*1024)throw new IOException();
+       out.write(buf,0,n);
+      }
+      out.write(10);
+     }
+     try(BufferedReader r=new BufferedReader(new FileReader(tmp))){
+      String header=r.readLine();
+      if(header==null||!HEADER.trim().equals(header.replace("\uFEFF","").trim()))throw new IOException();
+     }
+     Series.load(tmp,getCacheDir(),tmp.length());
+     String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+     File dest=new File(Exports.folder(this),"C2-Import-"+stamp+".csv");
+     java.nio.file.Files.move(tmp.toPath(),dest.toPath());
+     runOnUiThread(()->{history();routes.graph(dest);});
+    }catch(IOException|RuntimeException ex){runOnUiThread(()->say("Choose a C2 Link or compatible ATK-C CSV up to 256 MB. Check free storage."));}
+    finally{if(tmp!=null)tmp.delete();}
+   }).start();
+   return;
+  }
   if(request==17&&code==RESULT_OK&&data!=null){
    new Thread(()->{
     try(InputStream in=new FileInputStream(new File(getCacheDir(),"chart.png"));OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){

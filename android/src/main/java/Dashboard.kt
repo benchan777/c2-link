@@ -67,23 +67,49 @@ fun mount(h:Home){
             Line{Text("Settings",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);IconButton({action{}}){Icon(Icons.Default.Close,"Close settings")}}
             Title("Recording")
             Panel{
-                Line{Column(Modifier.weight(1f)){Text("Recording activity");Small(if(ui.recording)ui.recTitle else ui.status)}
-                    TextButton({action{try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}}}){Text("Export session")}}
+              Line{
+                Column(Modifier.weight(1f)){
+                  Text("Background recording")
+                  Small(if(ui.recording)ui.recTitle else ui.activity.ifBlank{ui.status})
+                }
+                TextButton({action{h.routes.show("Background recording")}}){Text("Battery")}
+              }
+              if(ui.recording||h.s?.gate?.active==true)
+                Button({if(ui.recording)h.s?.toggleRecord() else h.s?.arm(false);h.refresh()},full,colors=ButtonDefaults.buttonColors(containerColor=c.error,contentColor=c.onError)){Text("Stop recording")}
+              Line{
+                TextButton({action{try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}}}){Text("Export session")}
                 TextButton({action{h.routes.show("Reset session")}}){Text("Reset session")}
+              }
             }
+            DrawerCard("Recording activity",Icons.Default.PlayArrow,h.prefs.getString("Threshold","0.1")+" W · "+h.prefs.getInt("Timeout",120)+" s idle",{action{h.settings()}})
             Title("Preferences")
-            Panel{
-              Line{Text("Appearance",Modifier.weight(1f));TextButton({theme=(theme+1)%3;h.prefs.edit().putInt("theme",theme).apply()}){Text(listOf("System","Light","Dark")[theme])}}
-              Row(full.clickable{wallpaper=!wallpaper;h.prefs.edit().putBoolean("wallpaper",wallpaper).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Wallpaper colors",Modifier.weight(1f));Switch(wallpaper,null)}
-              HorizontalDivider()
-              TextButton({action{h.settings()}}){Text("Monitoring settings")}
-              Small("Automatic recording, Bluetooth and alerts")
+            DrawerCard("Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+if(wallpaper)" · Wallpaper colors" else ""){
+              Line{
+                listOf("System","Light","Dark").forEachIndexed{i,t->
+                  FilterChip(theme==i,{theme=i;h.prefs.edit().putInt("theme",i).apply()},{Text(t)})
+                }
+              }
+              SettingSwitch("Wallpaper colors",wallpaper){wallpaper=it;h.prefs.edit().putBoolean("wallpaper",it).apply()}
             }
-            Title("Alientek C2 Pro")
-            Panel{
-              TextButton({action{h.routes.show("USB recordings")}}){Text("USB recordings & diagnostics")}
-              Small("Connect the meter’s PC port to read its two offline slots.")
+            DrawerCard("Connection",Icons.Default.Refresh,if(h.prefs.getBoolean("auto",false))"Auto-connect on" else "Auto-connect off",{action{h.routes.show("Connection")}})
+            DrawerCard("Device",Icons.Default.Phone,"Alientek C2 Pro · "+ui.rate.removeSuffix(" ▾")){
+              Small(ui.signal)
+              TextButton({action{h.chooseRate()}}){Text("Sample rate")}
+            }
+            DrawerCard("Alerts",Icons.Default.Notifications,"Power, current and battery",{action{h.routes.show("Alerts")}})
+            DrawerCard("Storage",Icons.Default.List,"Local recordings"){
+              TextButton({action{recordings()}}){Text("View recordings")}
+              TextButton({action{h.openCsv()}}){Text("Open CSV")}
+            }
+            Title("Hardware")
+            DrawerCard("USB recordings",Icons.Default.Build,"Two offline slots",{action{h.routes.show("USB recordings")}})
+            Title("Help")
+            DrawerCard("Diagnostics",Icons.Default.Info,"Bluetooth and USB reports"){
+              TextButton({action{h.routes.show("USB recordings")}}){Text("USB diagnostics")}
               TextButton({action{h.s?.let{h.routes.show("Bluetooth experiment")}}}){Text("Bluetooth experiment")}
+            }
+            DrawerCard("About",Icons.Default.Info,"C2 Link · "+h.packageManager.getPackageInfo(h.packageName,0).versionName){
+              Small("Alientek C2 Pro · Bluetooth monitoring and USB recordings")
             }
             TextButton({action{h.quit()}}){Text("Quit")}
           }
@@ -92,7 +118,7 @@ fun mount(h:Home){
         Scaffold(containerColor=c.surface,topBar={
           Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
             TopAppBar(expandedHeight=56.dp,navigationIcon={IconButton({scope.launch{drawer.open()}}){Icon(Icons.Default.Menu,"Settings")}},
-              title={Column{Text("C2 Link",fontWeight=FontWeight.Bold);Text(ui.status,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)}},
+              title={Text("C2 Link",fontWeight=FontWeight.Bold,maxLines=1)},
               actions={ConnectionActions(h,ui)})
             Row(Modifier.widthIn(max=840.dp).fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
               listOf("Monitor","Recordings").forEachIndexed{i,label->
@@ -133,12 +159,12 @@ fun mount(h:Home){
        Text(ui.chip)
      }
      if(wide&&ui.signal.contains("dBm"))Reading(ui.signal.substringBefore(" ·"),Modifier.width(scaled(56)))
-     Text(" ⌄")
+     Icon(Icons.Default.KeyboardArrowDown,null)
    }
    DropdownMenu(expanded,onDismissRequest={expanded=false}){
      Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
        Text("Alientek C2 Pro",style=MaterialTheme.typography.titleMedium)
-       Small(ui.signal);Small(ui.lastOutput)
+       Small(ui.signal);Small(ui.lastOutput);Small("Sampling · "+ui.rate.removeSuffix(" ▾"))
        if(ui.fresh)Text(ui.readings[2]+" W")
      }
      HorizontalDivider()
@@ -152,22 +178,20 @@ fun mount(h:Home){
  val ink=listOf(voltageInk(),currentInk(),outputInk())
  var main by rememberSaveable{mutableIntStateOf(2)}
  var details by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
- var graph by rememberSaveable{mutableStateOf(h.prefs.getBoolean("liveChart",true))}
- var stats by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showStats",false))}
+
+ val engine=h.s?.e
+ val points=remember(engine,ui.count){engine?.preview?.snapshot(true).orEmpty()}
+ val origin=remember(engine,ui.count){System.currentTimeMillis()-(engine?.all?.elapsed?:0L)}
  val live=ui.readings[2]!="—"
  Column(Modifier.verticalScroll(rememberScrollState()).padding(start=14.dp,end=14.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
    if(ui.warning.isNotBlank())Text(ui.warning,color=MaterialTheme.colorScheme.error)
    Panel{
-     Line{
-       Small(if(live)"Alientek C2 Pro" else if(ui.count>0)"Last session · no live data" else "Alientek C2 Pro",Modifier.weight(1f))
-       if(ui.signal.contains("dBm"))Small(ui.signal) else Small("Bluetooth")
-     }
      Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
        Column(Modifier.weight(1.1f)){
          Small(h.names[main])
          Reading(ui.readings[main]+" "+h.units[main],full,MaterialTheme.typography.headlineMedium,ink[main],androidx.compose.ui.text.style.TextAlign.Start)
          Small("Session energy")
-         Reading(ui.energy,full,MaterialTheme.typography.titleMedium,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
+         Reading(ui.energy,full,MaterialTheme.typography.titleLarge,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
        }
        Column(Modifier.weight(1f)){
          for(i in 0..2)if(i!=main)Column(full.clickable{main=i}.heightIn(min=48.dp),horizontalAlignment=Alignment.End){
@@ -183,12 +207,19 @@ fun mount(h:Home){
      }
      if(ui.recording)Text(ui.recTitle+"\n"+ui.rec,color=if(LocalDark.current)Color(0xff51e6ad) else Color(0xff197344))
    }
+   Panel(outputInk().copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surfaceContainer)){
+     Line{Text("Alientek C2 Pro",Modifier.weight(1f),color=outputInk(),style=MaterialTheme.typography.titleSmall)
+       Small(if(live&&engine!=null)Engine.fmt("%.2f SPS received",engine.sps()) else ui.status)}
+     if(live)Small(ui.details.substringBefore("\n"))
+   }
    Panel{
-     Line{
-       TextButton({graph=!graph;h.prefs.edit().putBoolean("liveChart",graph).apply()},Modifier.weight(1f)){Text((if(graph)"⌃ " else "⌄ ")+(if(live)"Live graph" else "Session graph"))}
-       TextButton({h.routes.show("Reset session")}){Text("Reset session")}
+     key(engine){
+      Overview(h,points,origin,true,when{
+       ui.recording->ui.recTitle.removePrefix("● ")+" · "+Engine.duration(engine?.rec?.elapsed?:0L)
+       ui.activity.isNotEmpty()->ui.activity.substringBefore(" · Saved")
+       else->ui.status
+      },ui.receiving||ui.recording&&live)
      }
-     if(graph)LiveGraph(h)
    }
    Line{
      Button({h.s?.toggleRecord();h.refresh()},Modifier.weight(1.15f),enabled=ui.recordEnabled,contentPadding=PaddingValues(4.dp)){Text(ui.record)}
@@ -200,16 +231,14 @@ fun mount(h:Home){
      if(details)Text(ui.details)
    }
    Panel{
-     TextButton({stats=!stats;h.prefs.edit().putBoolean("showStats",stats).apply()},full){Text("Session statistics",Modifier.weight(1f));Text(if(stats)"⌃" else "⌄")}
-     if(ui.count>0)Text(ui.session,style=MaterialTheme.typography.bodyMedium)
-     if(stats){
+     Summary(points,ui.count.toLong(),engine?.all?.active?:0L,engine?.high?.get(2)?:0.0,live){
        for(i in 0..2)Text(h.names[i]+" · "+ui.stats[i].replace("\n","   "),color=ink[i],style=MaterialTheme.typography.bodySmall)
-       if(!ui.recording)Text(ui.recTitle+"\n"+ui.rec)
+       if(!ui.recording)Small(ui.recTitle+"\n"+ui.rec)
      }
    }
  }
 }
-private data class Entry(val file:File,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long,val mah:Double)
+private data class Entry(val file:File,val bytes:Long,val name:String,val note:String,val favorite:Boolean,val watts:List<Float>,val wh:Double,val duration:Long,val mah:Double)
 private fun entry(h:Home,f:File):Entry {
  val samples=mutableListOf<Float>()
  var wh=0.0
@@ -230,7 +259,7 @@ private fun entry(h:Home,f:File):Entry {
      wh=c[4].toDouble();mah=c[5].toDouble()*1000;duration=c[6].toLong()
    }
  }
- return Entry(f,h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration,mah)
+ return Entry(f,f.length(),h.title(f),h.prefs.getString("note:"+f.name,"").orEmpty(),h.prefs.getBoolean("star:"+f.name,false),samples,wh,duration,mah)
 }
 
 @Composable private fun Library(h:Home){
@@ -272,6 +301,7 @@ private fun entry(h:Home,f:File):Entry {
       },enabled=selected.isNotEmpty()){Icon(Icons.Default.Star,"Toggle favorites")}
    } else Line{
       Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+      TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Text("Open CSV")}
       IconButton({h.routes.show("USB recordings")}){Icon(Icons.Default.Refresh,"USB recordings & diagnostics",Modifier.size(18.dp))}
       IconButton({search=!search}){Icon(Icons.Default.Search,"Search and sort")}
       FilledTonalButton({selecting=true}){Text("Select")}
@@ -307,28 +337,27 @@ private fun entry(h:Home,f:File):Entry {
             Column(Modifier.weight(1f)){
               Text(e.name,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
               Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))
-              Small(if(active)"● Active" else Engine.duration(e.duration))
+              if(active)Line{Icon(Icons.Default.Lock,null,Modifier.size(14.dp),tint=voltageInk());Text("Recording",color=voltageInk(),style=MaterialTheme.typography.labelSmall)}
             }
-            if(!selecting)Spark(e,a,power,blue,Modifier.weight(.56f).height(34.dp).padding(horizontal=5.dp))
+            if(!selecting)Spark(e,a,power,blue,Modifier.weight(.68f).height(36.dp).padding(horizontal=5.dp))
             Column(horizontalAlignment=Alignment.End){
               Text(Engine.fmt("%.6f Wh",e.wh),style=MaterialTheme.typography.labelLarge,color=energyInk())
-              if(!selecting)Small((if(e.favorite)"★  " else "")+if(open)"⌃" else "⌄")
+              Small(Engine.duration(e.duration)+(if(e.favorite)"★  " else "")+if(open)"⌃" else "⌄")
             }
           }
           if(open){
-            Text("Session summary",style=MaterialTheme.typography.titleSmall)
-            Reading(Engine.fmt("%.6f Wh   ·   %.3f mAh   ·   %s",e.wh,e.mah,Engine.duration(e.duration)),full,MaterialTheme.typography.bodyMedium)
-            Spark(e,a,power,blue,full.height(154.dp).padding(vertical=12.dp))
+            Line{
+              FilledTonalButton({h.routes.graph(f)},contentPadding=PaddingValues(8.dp)){Text("Open graph")}
+              TextButton({h.saveCSV(f)},contentPadding=PaddingValues(4.dp)){Text("Export CSV")}
+              TextButton({h.routes.current=f;h.routes.show("Edit label")},contentPadding=PaddingValues(4.dp)){Text("Rename")}
+            }
+            RecordingPreview(h,f,e.bytes)
+            if(a!=null&&a!=e)Spark(e,a,power,blue,full.height(110.dp))
             Small(h.stamp(f))
             if(a!=null&&a!=e)Small(Engine.fmt("Δ %+.6f Wh · blue reference · relative time",e.wh-a.wh))
             if(e.note.isNotBlank())Text(e.note)
             Line{
-              FilledTonalButton({h.routes.graph(f)}){Text("Open graph")}
-              TextButton({h.saveCSV(f)}){Text("CSV")}
-              Spacer(Modifier.weight(1f))
               IconButton({h.fileMenu(f)}){Icon(Icons.Default.MoreVert,"Share, rename or delete")}
-            }
-            Line{
               TextButton({note=e}){Text("Notes")}
               TextButton({marked=if(a==e)null else e}){Text(if(a==e)"Clear" else "Compare")}
               IconButton({h.prefs.edit().putBoolean("star:"+f.name,!e.favorite).apply();version++}){Text(if(e.favorite)"★" else "☆",fontSize=24.sp)}
@@ -371,4 +400,59 @@ private fun entry(h:Home,f:File):Entry {
             line(4,5,4,10);line(4,10,9,10);line(12,8,12,12);line(12,12,16,14)
         }
     }
+}
+
+@Composable private fun DrawerCard(title:String,icon:androidx.compose.ui.graphics.vector.ImageVector,subtitle:String,go:(()->Unit)?=null,body:@Composable ColumnScope.()->Unit={}){
+ var open by rememberSaveable{mutableStateOf(false)}
+ Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh){
+  Column(full){
+   Row(full.clickable{if(go!=null)go() else open=!open}.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Icon(icon,null,tint=MaterialTheme.colorScheme.primary)
+    Column(Modifier.weight(1f)){Text(title);Small(subtitle)}
+    Icon(if(go!=null)Icons.Default.KeyboardArrowRight else if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+   }
+   if(open)Column(full.padding(horizontal=14.dp,vertical=6.dp),content=body)
+  }
+ }
+}
+
+private class Snapshot(val preview:Engine.Preview,val count:Int,val active:Long,val peak:Double,val stats:List<String>)
+private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
+ val s=Series.load(f,h.cacheDir,length)
+ val preview=Engine.Preview()
+ var active=0L
+ val min=DoubleArray(3){Double.POSITIVE_INFINITY}
+ val max=DoubleArray(3){Double.NEGATIVE_INFINITY}
+ val sum=DoubleArray(3)
+ for(i in 0 until s.size){
+  if(i%1024==0&&Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException()
+  val dt=if(i==0)0L else s.raw(i)-s.raw(i-1)
+  if(dt in 1..1500)active+=dt
+  for(k in 0..2){
+   val v=s.value(i,k)
+   min[k]=minOf(min[k],v);max[k]=maxOf(max[k],v);sum[k]+=v
+  }
+  preview.add(Engine.Point(s.raw(i)-s.first,s.value(i,0),s.value(i,1),s.value(i,2),s.value(i,3),s.value(i,4),dt>1500))
+ }
+ return Snapshot(preview,s.size,active,s.maxPower,List(3){k->h.names[k]+Engine.fmt(" · Min %.4f   Avg %.4f   Max %.4f",min[k],sum[k]/s.size,max[k])})
+}
+
+@Composable private fun RecordingPreview(h:Home,f:File,length:Long){
+ var snapshot by remember(f){mutableStateOf<Snapshot?>(null)}
+ var failed by remember(f){mutableStateOf(false)}
+ LaunchedEffect(f,length){
+  try{snapshot=runInterruptible(Dispatchers.IO){loadSummary(f,h,length)};failed=false}
+  catch(ex:java.io.IOException){failed=true}
+ }
+ val s=snapshot
+ if(failed)Small("Could not read samples.")
+ else if(s==null)LinearProgressIndicator(full)
+ else{
+  val points=remember(s){s.preview.snapshot(true)}
+  Overview(h,points,if(f.name.startsWith("C2-USB")||f.name.startsWith("C2-Import"))0L else Review.start(f).time,false)
+  Summary(points,s.count.toLong(),s.active,s.peak,false){
+   s.stats.forEach{Small(it)}
+   Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
+  }
+ }
 }

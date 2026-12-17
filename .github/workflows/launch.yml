@@ -14,12 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: android
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ inputs.build || github.run_id }}
       - name: Test an ephemeral debug signature on the newest available Pixel image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.build || github.run_id }}
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -41,6 +39,12 @@ jobs:
           kill -0 "$pid" || { tail -35 /tmp/emulator.log; exit 1; }
           keytool -genkeypair -keystore /tmp/test.p12 -alias test -dname 'CN=Ephemeral CI Test' -keyalg RSA -storepass android -validity 1
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          # Boot in parallel with Gradle. Only install the APK from this exact run.
+          for attempt in {1..100}; do
+            if gh run download "$BUILD_ID" -R "$GITHUB_REPOSITORY" -n android; then break; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID/jobs" --jq '.jobs[] | select(.name=="android / build") | .conclusion' | grep -Eq 'failure|cancelled|timed_out'; then exit 1; fi
+            sleep 5
+          done
           "$signer" sign --ks /tmp/test.p12 --ks-pass pass:android --out test.apk *unsigned.apk
           timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]]; do sleep 3; done' || { tail /tmp/emulator.log; exit 1; }
           adb shell input keyevent 82
@@ -99,13 +103,14 @@ jobs:
           capture("monitor")
           find("Settings")
           capture("drawer")
+          find("Appearance")
           find("Wallpaper colors")
           find("Close settings")
           shell("cmd","uimode","night","yes")
           shell("wm","size","1080x2340")
           shell("wm","density","480")
           find("Scan",False)
-          find("30s")
+          find("5m")
           capture("compact")
           find("Recordings")
           find("Select")

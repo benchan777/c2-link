@@ -67,6 +67,43 @@ final class Engine {
    return fmt("%s,%s,%s,%s,%.6f,%.6f,%d\r\n",num(v[0]),num(v[1]),num(v[2]),num(ohms),wh,mah/1000,elapsed);
   }
  }
+ // Bounded display history, independent of the CSV and full-resolution totals.
+ static final class Point {
+  final long t; final double[] v; boolean split;
+  Point(long t,double volts,double amps,double watts,double wh,double mah,boolean split){
+   this.t=t;v=new double[]{volts,amps,watts,wh,mah};this.split=split;
+  }
+ }
+ static final class Preview {
+  final ArrayDeque<Point> recent=new ArrayDeque<>();
+  final ArrayList<Point> past=new ArrayList<>();
+  long stride=1,seen;
+  void add(Point p){
+   recent.addLast(p);
+   while(recent.size()>10000||p.t-recent.getFirst().t>900000){
+    Point old=recent.removeFirst();
+    if(seen++%stride==0)past.add(old);
+    else if(old.split)pending=true;
+    if(pending&&past.get(past.size()-1)==old){old.split=true;pending=false;}
+    if(past.size()>=4096){
+     for(int i=0;i<2048;i++){
+      Point keep=past.get(i*2);
+      if(i>0&&past.get(i*2-1).split)keep.split=true;
+      past.set(i,keep);
+     }
+     pending|=past.get(4095).split;
+     past.subList(2048,4096).clear();stride*=2;
+    }
+   }
+  }
+  boolean pending;
+  ArrayList<Point> snapshot(boolean all){
+   ArrayList<Point> out=new ArrayList<>(all?past.size()+recent.size():recent.size());
+   if(all)out.addAll(past);
+   out.addAll(recent);return out;
+  }
+ }
+ final Preview preview=new Preview();
  Totals all=new Totals(),rec=new Totals();
  boolean recording,paused,cut=true;
  long pauseStart,removed,previous;
@@ -93,6 +130,7 @@ final class Engine {
    mean[i]+=(a.v[i]-mean[i])/all.count;
   }
   a.time=all.elapsed;a.split=good==0;previous=t;latest=a;cut=false;
+  preview.add(new Point(a.time,a.v[0],a.v[1],a.v[2],all.wh,all.mah,a.split));
   graph.addLast(a);while(graph.size()>800||a.time-graph.peekFirst().time>60000)graph.removeFirst();
  }
  double sps(){

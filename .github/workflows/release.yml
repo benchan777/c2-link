@@ -59,8 +59,8 @@ jobs:
     if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/android.yml
   emulator:
-    needs: android
-    if: "!cancelled() && needs.android.result == 'success'"
+    needs: select
+    if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/launch.yml
   stage:
     needs: [checks, mac, android, emulator]
