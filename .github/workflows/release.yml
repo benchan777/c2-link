@@ -31,7 +31,13 @@ jobs:
             changed=true
             while read -r run sha; do
               if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[].name' | grep -qx "$app"; then
-                if git diff --quiet "$sha" HEAD -- "$app/" tests/ signing/ .github/workflows/; then changed=false; fi
+                paths=("$app/" ".github/workflows/$app.yml" .github/workflows/release.yml)
+                if [[ $app == mac ]]; then
+                  paths+=(tests/mac_checkpoint.m signing/verify.py)
+                else
+                  paths+=(.github/workflows/launch.yml)
+                fi
+                if git diff --quiet "$sha" HEAD -- "${paths[@]}"; then changed=false; fi
                 break
               fi
             done < /tmp/runs
