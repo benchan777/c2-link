@@ -16,7 +16,7 @@ On Android, open the settings drawer from the top left. Select Appearance to cyc
 
 Power is cyan, energy purple, voltage green and current orange. Unavailable live values use a dash. The Alientek C2 Pro measures one electrical path. Its two USB slots hold offline recordings, not simultaneous outputs. C2 Link keeps its own sampling rates, outage timing, pause semantics and independent meter and CSV energy totals. It does not estimate battery level or input losses from USB power.
 
-The monitor has a rolling 60-second buffer. Choose 15, 30 or 60 seconds for live traces. Use the recording viewer for longer intervals. Auto uses adaptive axes, Fit all includes extreme values, Zero-based includes zero, and Reset restores the time window. Open a recording in its own Mac window or a full-screen Android viewer. Expanding a recording in the list shows a sampled preview. Use the full viewer for raw data.
+On Android choose 15, 30 or 60 seconds for live traces. Mac 2.3.1 defaults to power and offers 1, 5 and 15 minutes or All. The graph menu also offers 15 and 30 seconds. All uses a display-only overview that retains peaks and gaps from older readings. Removing a row from Mac Recordings leaves its CSV on disk. Use the recording viewer for longer intervals. Auto uses adaptive axes, Fit all includes extreme values, Zero-based includes zero, and Reset restores the time window. Open a recording in its own Mac window or a full-screen Android viewer. Expanding a recording in the list shows a sampled preview. Use the full viewer for raw data.
 
 ## Build and checks
 

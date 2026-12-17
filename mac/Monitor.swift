@@ -198,7 +198,8 @@ struct MonitorPage:View{
             TimelineView(.periodic(from:.now,by:0.25)){ctx in
                 let recording=flag(1)
                 VStack(alignment:.leading,spacing:16){
-                    MeterMetricStrip(watts:c2metric(0,2),wh:flag(6) ? c2metric(4,1):nil,volts:c2metric(0,0),amps:c2metric(0,1))
+                    let fresh=c2live() != 0
+                    MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                     instrument
                     curvePanel(ctx.date)
                     HStack{
@@ -222,8 +223,8 @@ struct MonitorPage:View{
                     VStack(alignment:.leading,spacing:12){
                         Text("Session summary").font(.headline)
                         HStack(spacing:16){
-                            summary("Charge",num(c2metric(4,0),3)+" mAh",Ink.current)
-                            summary("Energy",num(c2metric(4,1),6)+" Wh",Ink.energy)
+                            summary("Charge",flag(6) ? num(c2metric(4,0),3)+" mAh":"—",Ink.current)
+                            summary("Energy",flag(6) ? num(c2metric(4,1),6)+" Wh":"—",Ink.energy)
                             summary("Active",String(clockText(c2metric(4,2)*1000).prefix(8)),.primary)
                             summary("Elapsed",String(clockText(c2metric(4,3)).prefix(8)),.primary)
                             summary("Samples",num(c2metric(4,4),0),aqua)
@@ -232,19 +233,19 @@ struct MonitorPage:View{
                         DisclosureGroup("Sampling",isExpanded:$statistics){
                             VStack(alignment:.leading,spacing:10){
 
-                        Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
-                            GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
-                            totals(4,"Session")
-                            if recording || c2metric(5,4)>0{totals(5,recording ? "Recording":"Last CSV")}
-                        }.monospacedDigit()
-                        ForEach(0..<3,id:\.self){k in
-                            HStack{
-                                Text(channels[k]).foregroundStyle(inks[k]).frame(width:84,alignment:.leading)
-                                ForEach(1...3,id:\.self){i in
-                                    Text(["Min ","Avg ","Max "][i-1]+num(c2metric(Int32(i),Int32(k)),k==2 ? 3:4)+" "+units[k]).readingColumn(160)
+                                Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
+                                    GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
+                                    totals(4,"Session")
+                                    if recording || c2metric(5,4)>0{totals(5,recording ? "Recording":"Last CSV")}
+                                }.monospacedDigit()
+                                ForEach(0..<3,id:\.self){k in
+                                    HStack{
+                                        Text(channels[k]).foregroundStyle(inks[k]).frame(width:84,alignment:.leading)
+                                        ForEach(1...3,id:\.self){i in
+                                            Text(["Min ","Avg ","Max "][i-1]+num(c2metric(Int32(i),Int32(k)),k==2 ? 3:4)+" "+units[k]).readingColumn(160)
+                                        }
+                                    }
                                 }
-                            }
-                        }
                             }.padding(.top,8)
                         }
                     }.card()

@@ -7,10 +7,12 @@ int main(void){
   double values[]={5,i==135?-1:0,i==206?42:1};
   plotAppend(i*.1,i*.1+300,values,i==23);
  }
+ int plotCount=c2plotCount();
  assert(plotCount<=PLOT_CAP&&plotCount>=9001);
  assert(c2plot(0,0,5)==0);
  int spike=0,negative=0,gap=0;
  for(int i=0;i<plotCount;i++){
+  assert(c2plot(i,0,0)-c2plot(i,0,5)<2);
   if(i)assert(c2plot(i,0,5)>c2plot(i-1,0,0));
   spike+=c2plot(i,2,3)==42;
   negative+=c2plot(i,1,2)==-1;
@@ -19,4 +21,5 @@ int main(void){
  }
  assert(spike==1&&negative==1&&gap==1);
  assert(fabs(c2plot(plotCount-1,0,1)-10299.9)<1e-6);
+ plotReset();assert(c2plotCount()==0&&isnan(c2plot(0,0,0)));
 }

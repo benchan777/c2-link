@@ -120,7 +120,7 @@ static C2Controller *controller;
  if(historyFile)fclose(historyFile);
  exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
- plotCount=0;
+ plotReset();
  resetSession(&stats,sender!=nil,now());
 
 

@@ -6,26 +6,45 @@ typedef struct {
 } PlotBucket;
 enum { PLOT_CAP=18432, PLOT_HALF=PLOT_CAP/2 };
 static PlotBucket plotBuckets[PLOT_CAP];
-static int plotCount;
-static void plotAppend(double t,double clock,const double v[3],int gap){
- if(plotCount==PLOT_CAP){
-  for(int i=0;i<PLOT_HALF/2;i++){
-   PlotBucket a=plotBuckets[2*i],b=plotBuckets[2*i+1];
-   b.first=a.first;b.gap|=a.gap;
-   for(int k=0;k<3;k++){b.lo[k]=fmin(a.lo[k],b.lo[k]);b.hi[k]=fmax(a.hi[k],b.hi[k]);}
-   plotBuckets[i]=b;
-  }
-  memmove(plotBuckets+PLOT_HALF/2,plotBuckets+PLOT_HALF,PLOT_HALF*sizeof(PlotBucket));
-  plotCount=PLOT_HALF+PLOT_HALF/2;
+// A rolling tail feeds a uniformly sampled prefix. Doubling the prefix
+// bucket width only when full keeps old events in their original time span.
+static int headCount,tailCount,tailStart;
+static unsigned long long stride=1,partial;
+static void plotReset(void){
+ headCount=tailCount=tailStart=0;
+ stride=1;partial=0;
+}
+static void mergeBucket(PlotBucket *a,PlotBucket b){
+ a->gap|=b.gap;a->last=b.last;a->clock=b.clock;
+ for(int k=0;k<3;k++){
+  a->lo[k]=fmin(a->lo[k],b.lo[k]);
+  a->hi[k]=fmax(a->hi[k],b.hi[k]);
+  a->value[k]=b.value[k];
  }
- PlotBucket *bucket=plotBuckets+plotCount++;
+}
+static void plotAppend(double t,double clock,const double v[3],int gap){
+ int next=PLOT_HALF+(tailStart+tailCount)%PLOT_HALF;
+ if(tailCount==PLOT_HALF){
+  if(!partial&&headCount==PLOT_HALF){
+   for(int i=0;i<PLOT_HALF/2;i++){
+    plotBuckets[i]=plotBuckets[2*i];
+    mergeBucket(&plotBuckets[i],plotBuckets[2*i+1]);
+   }
+   headCount/=2;stride*=2;
+  }
+  if(!partial)plotBuckets[headCount++]=plotBuckets[next];
+  else mergeBucket(&plotBuckets[headCount-1],plotBuckets[next]);
+  partial=(partial+1)%stride;
+  tailStart=(tailStart+1)%PLOT_HALF;
+ }else tailCount++;
+ PlotBucket *bucket=plotBuckets+next;
  bucket->first=bucket->last=t;bucket->clock=clock;bucket->gap=gap;
  for(int k=0;k<3;k++)bucket->lo[k]=bucket->hi[k]=bucket->value[k]=v[k];
 }
-int c2plotCount(void){return plotCount;}
+int c2plotCount(void){return headCount+tailCount;}
 double c2plot(int i,int k,int field){
- if(i<0||i>=plotCount||k<0||k>2)return NAN;
- PlotBucket *p=plotBuckets+i;
+ if(i<0||i>=c2plotCount()||k<0||k>2)return NAN;
+ PlotBucket *p=plotBuckets+(i<headCount?i:PLOT_HALF+(tailStart+i-headCount)%PLOT_HALF);
  switch(field){
   case 0:return p->last;
   case 1:return p->clock;
