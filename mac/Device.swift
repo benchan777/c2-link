@@ -63,47 +63,82 @@ struct Preferences:View {
     @AppStorage("SkipArchive") var temporary=false
     @AppStorage("NoRetry") var noRetry=false
     @AppStorage("USBManual") var usbManual=false
-    func preference(_ title:String,isOn:Binding<Bool>)->some View{
-        HStack{
+    @AppStorage("Appearance") var appearance=0
+    func heading(_ title:String,_ symbol:String)->some View{
+        VStack(alignment:.leading,spacing:12){
+            HStack{Image(systemName:symbol).foregroundStyle(aqua);Text(title).font(.headline)}
+            Divider()
+        }
+    }
+    func descriptionRow(_ title:String,_ detail:String)->some View{
+        VStack(alignment:.leading,spacing:4){
             Text(title)
+            Text(detail).font(.callout).foregroundStyle(TileInk.secondary)
+        }
+    }
+    func preference(_ title:String,_ detail:String,isOn:Binding<Bool>)->some View{
+        HStack{
+            descriptionRow(title,detail)
             Spacer()
-            Toggle(title,isOn:isOn).labelsHidden().accessibilityLabel(title)
+            Toggle(title,isOn:isOn).labelsHidden().accessibilityLabel(title).controlSize(.small)
         }
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             VStack(alignment:.leading,spacing:14){
-                Label("Bluetooth",systemImage:"antenna.radiowaves.left.and.right").font(.headline)
-                preference("Auto-connect to the last meter",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
-                preference("Retry after signal loss and keep recording",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
+                heading("Appearance","display")
                 HStack{
-                    Text("Sample rate");Spacer()
+                    descriptionRow("Theme","Contrast, transparency and motion follow macOS.")
+                    Spacer()
+                    Picker("Theme",selection:$appearance){
+                        Text("System").tag(0);Text("Light").tag(1);Text("Dark").tag(2)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width:204)
+                }
+            }.card()
+            VStack(alignment:.leading,spacing:14){
+                heading("Storage","internaldrive")
+                preference("Keep a local CSV of each session","Applies to new sessions. Manual CSV recordings are saved separately.",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
+                HStack{
+                    descriptionRow("Local recordings","View sessions and imported USB files in Finder.")
+                    Spacer()
+                    Button("Show in Finder"){
+                        let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+                        let folder=root.appendingPathComponent("C2 Link")
+                        NSWorkspace.shared.open(FileManager.default.fileExists(atPath:folder.path) ? folder:root)
+                    }
+                }
+            }.card()
+            VStack(alignment:.leading,spacing:14){
+                heading("Connection","antenna.radiowaves.left.and.right")
+                preference("Auto-connect to the last meter","Look for the last working C2 Pro when Bluetooth becomes available.",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
+                preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
+                HStack{
+                    descriptionRow("Sample rate","Requested Bluetooth readings per second.")
+                    Spacer()
                     RatePicker()
                 }
             }.card()
             VStack(alignment:.leading,spacing:14){
-                Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline)
-                preference("Detect USB recordings automatically",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
+                heading("Alientek C2 Pro","cable.connector")
+                preference("Detect USB recordings automatically","Read the two offline slots when the meter’s PC port connects.",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
                 HStack{
-                    Text("Both offline slots stay on the meter.").foregroundStyle(TileInk.secondary)
+                    Text("Imports leave both originals on the meter.").foregroundStyle(TileInk.secondary)
                     Spacer()
                     Button("USB recordings"){c2action(1)}
                     Button("Diagnostics"){c2action(4)}
                 }
             }.card()
             VStack(alignment:.leading,spacing:12){
-                Label("Session recovery",systemImage:"internaldrive").font(.headline)
-                preference("Keep a local CSV of each session",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
-                Text("Applies to new sessions. Files stay in Application Support until removed in Finder.").foregroundStyle(TileInk.secondary)
-            }.card()
-            VStack(alignment:.leading,spacing:12){
-                Label("Alerts",systemImage:"bell").font(.headline)
-                HStack{Text("High power (W)");Spacer();TextField("Watts",value:$limit,format:.number).frame(width:110)}
-                Text("Play a sound when power reaches this limit. Set to zero to turn off.").foregroundStyle(TileInk.secondary)
+                heading("Alerts","bell")
+                HStack{
+                    descriptionRow("High power (W)","Play a sound at this limit. Set to zero to turn off.")
+                    Spacer()
+                    TextField("Watts",value:$limit,format:.number).frame(width:110)
+                }
             }.card()
         }.toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
-
     }
+
 }
 
 @_cdecl("newSessionPath")

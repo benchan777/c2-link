@@ -176,11 +176,11 @@ struct MeterMetricStrip: View {
   func metric(_ label:String,_ value:String,_ color:Color,_ unit:String) -> some View {
     VStack(alignment:.leading,spacing:5) {
       Text(label).font(.headline).foregroundStyle(TileInk.secondary)
-        .frame(width:unit=="Wh" ? 132:110,alignment:.trailing)
+        .frame(maxWidth:.infinity,alignment:.leading)
         .lineLimit(1).minimumScaleFactor(0.7)
       HStack(alignment:.firstTextBaseline,spacing:4) {
         Text(value).font(.system(size:26,weight:.semibold,design:.rounded))
-          .frame(width:unit=="Wh" ? 132:110,alignment:.trailing)
+
         Text(unit).font(.system(size:18,weight:.semibold,design:.rounded))
       }.foregroundStyle(color)
     }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)

@@ -2,45 +2,68 @@ import SwiftUI
 
 struct LiveTraces:View{
     var bits:Int
-    var seconds:Double=60
+    var seconds:Double
+    private func clock(_ t:Double)->String{
+        Date(timeIntervalSinceReferenceDate:t).formatted(date:.omitted,time:.standard)
+    }
     var body:some View {
         Canvas{context,size in
-            let count=Int(c2flag(6))
-            let last=count>0 ? c2point(Int32(count-1),3):0
-            let width=Double(size.width)-84
-            let height=(Double(size.height)-16)/Double(bits.nonzeroBitCount)
+            let n=c2plotCount(),last=Int32(n-1)
+            let end=n>0 ? c2plot(last,0,0):0
+            let span=seconds>0 ? seconds:max(1,n>0 ? end-c2plot(0,0,5):1)
+            let start=end-span
+            var first=Int32(0)
+            while first<last && c2plot(first,0,0)<start{first+=1}
+            let width=max(1,size.width-92)
+            let lanes=bits.nonzeroBitCount
+            let height=(size.height-22)/Double(lanes)
             var lane=0
             for k in 0..<3 where bits & (1<<k) != 0 {
-                let y=Double(lane)*height+8,h=height-14
+                let channel=Int32(k)
+                let y=height*Double(lane)+7,h=max(1,height-14)
                 lane+=1
-                var path=Path(),grid=Path()
-                var peak=0.001
-                for n in 0..<count where c2point(Int32(n),3)>=last-seconds{peak=max(peak,c2point(Int32(n),Int32(k))*1.05)}
-                for i in 0...4{
-                    let x=76+width*Double(i)/4
-                    grid.move(to:CGPoint(x:x,y:y));grid.addLine(to:CGPoint(x:x,y:y+h))
-                    if lane==bits.nonzeroBitCount{
-                        context.draw(Text(i==4 ? "Now":"−\(Int(Double(4-i)*seconds/4))s").font(.callout).foregroundColor(.secondary),at:CGPoint(x:x,y:size.height-8),anchor:i==4 ? .trailing:.center)
+                var low=0.0,high=0.001
+                for i in first..<Int32(n){
+                    low=min(low,c2plot(i,channel,2)*1.05)
+                    high=max(high,c2plot(i,channel,3)*1.05)
+                }
+                func level(_ v:Double)->Double{y+h*(high-v)/(high-low)}
+                let steps=lanes==1 ? 4:1
+                for tick in 0...steps{
+                    let v=high-(high-low)*Double(tick)/Double(steps)
+                    let z=level(v)
+                    var line=Path()
+                    line.move(to:CGPoint(x:78,y:z));line.addLine(to:CGPoint(x:78+width,y:z))
+                    context.stroke(line,with:.color(.primary.opacity(0.2)),style:StrokeStyle(lineWidth:1,dash:[2,4]))
+                    let label=num(v,high-low<0.01 ? 4:3)+" "+units[k]
+                    context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:71,y:z),anchor:.trailing)
+                }
+                var path=Path()
+                for i in first..<Int32(n){
+                    let x=78+width*(c2plot(i,channel,0)-start)/span
+                    let pt=CGPoint(x:x,y:level(c2plot(i,channel,6)))
+                    if i==first || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
+                    if c2plot(i,channel,5)<c2plot(i,channel,0){
+                        path.move(to:CGPoint(x:x,y:level(c2plot(i,channel,2))))
+                        path.addLine(to:CGPoint(x:x,y:level(c2plot(i,channel,3))))
+                        path.move(to:pt)
                     }
+                    if i==last{context.fill(Path(ellipseIn:CGRect(x:x-3,y:pt.y-3,width:6,height:6)),with:.color(inks[k]))}
                 }
-                for i in 0...2{
-                    let z=y+h*Double(i)/2
-                    grid.move(to:CGPoint(x:76,y:z));grid.addLine(to:CGPoint(x:76+width,y:z))
-                }
-                context.stroke(grid,with:.color(.primary.opacity(0.14)))
-                context.draw(Text(num(peak,3)+" "+units[k]).font(.callout.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:70,y:y+6),anchor:.trailing)
-                var first=true
-                for n in 0..<count{
-                    let i=Int32(n),t=c2point(i,3)
-                    guard last-t<=seconds else{continue}
-                    let point=CGPoint(x:76+width*(1-(last-t)/seconds),y:y+h*(1-c2point(i,Int32(k))/peak))
-                    if first || c2point(i,4)>0{path.move(to:point);first=false}
-                    path.addLine(to:point)
-                    if n==count-1 {context.fill(Path(ellipseIn:CGRect(x:point.x-2,y:point.y-2,width:4,height:4)),with:.color(inks[k]))}
-                }
-                context.stroke(path,with:.color(inks[k]),lineWidth:1.6)
+                context.stroke(path,with:.color(inks[k]),lineWidth:1.5)
             }
-        }.accessibilityLabel("Live measurements over the selected range")
+            if n>0{
+                var j=first
+                for tick in 0...4{
+                    let t=start+span*Double(tick)/4
+                    while j<last && c2plot(j,0,0)<t{j+=1}
+                    let stamp=c2plot(j,0,1)+t-c2plot(j,0,0)
+                    context.draw(Text(clock(stamp)).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:78+width*Double(tick)/4,y:size.height-7),anchor:tick==4 ? .trailing:.center)
+                }
+            }else{
+                context.draw(Text("Waiting for readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:size.height/2))
+            }
+        }.accessibilityLabel("Session measurements over the selected time range")
     }
 }
 struct RatePicker:View{
@@ -87,7 +110,7 @@ struct Fold<Content:View>:View{
     }
 }
 struct MonitorPage:View{
-    @State var bits=7
+    @AppStorage("liveChannels") var bits=4
     @State var reset=false
     @State var details=false
     @State var statistics=false
@@ -95,6 +118,71 @@ struct MonitorPage:View{
     @AppStorage("liveRange") var seconds=60.0
     @State var hover=false
     @State var wheel:Any?
+    func summary(_ title:String,_ value:String,_ ink:Color)->some View{
+        VStack(alignment:.leading,spacing:5){
+            Text(title).foregroundStyle(TileInk.secondary)
+            Text(value).font(.headline).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    var instrument:some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack{
+                Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
+                Divider().frame(height:14)
+                Text(info(4)).lineLimit(2).foregroundStyle(TileInk.secondary)
+                Spacer()
+                if c2usb() != 0{Button("USB recordings"){c2action(1)}}
+            }
+            if flag(2){
+                HStack{
+                    summary("Protocol",info(10),aqua)
+                    summary("PD power",info(11),Ink.output)
+                    summary("Source",info(12),.primary)
+                    summary("PD voltage",info(14),Ink.voltage)
+                    summary("PD current",info(15),Ink.current)
+                }
+            }else{MeterCommands()}
+        }.card(tint:aqua,verticalPadding:12)
+    }
+    func curvePanel(_ date:Date)->some View{
+        VStack(alignment:.leading,spacing:10){
+            if curve{
+                HStack(spacing:10){
+                    Button("Collapse graph",systemImage:"chevron.down"){curve=false}.labelStyle(.iconOnly).buttonStyle(.plain)
+                    Picker("Measurement",selection:$bits){
+                        Text("Power (W)").tag(4)
+                        Text("Voltage (V)").tag(1)
+                        Text("Current (A)").tag(2)
+                        Text("Voltage + current").tag(3)
+                        Text("Voltage + power").tag(5)
+                        Text("Current + power").tag(6)
+                        Text("All traces").tag(7)
+                    }.labelsHidden().frame(width:148)
+                    ForEach(0..<3,id:\.self){i in
+                        if bits & (1<<i) != 0{Label(units[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
+                    }
+                    Spacer()
+                    Text(flag(0) ? "Paused":c2live() != 0 ? "Live":flag(6) ? "Last sample":"Waiting for data").foregroundStyle(TileInk.secondary)
+                    Picker("Range",selection:$seconds){
+                        Text("1 min").tag(60.0);Text("5 min").tag(300.0);Text("15 min").tag(900.0);Text("All").tag(0.0)
+                        if ![0.0,60,300,900].contains(seconds){Text(num(seconds,0)+"s").tag(seconds)}
+                    }.pickerStyle(.segmented).labelsHidden().frame(width:264)
+                    Menu{
+                        Button("15 seconds"){seconds=15}
+                        Button("30 seconds"){seconds=30}
+                        Button("Export graph…"){exportPNG(LiveTraces(bits:bits,seconds:seconds).padding(),size:CGSize(width:1120,height:480))}
+                    }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:36).help("Short ranges and graph export")
+                }
+                ZStack{LiveTraces(bits:bits,seconds:seconds).id(date)}.frame(height:148)
+                    .onTapGesture(count:2){seconds=60}
+                    .onHover{hover=$0}
+            }else{
+                Button{curve=true}label:{
+                    HStack{Image(systemName:"chevron.right");Text("Session graph").bold();Spacer()}.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }.card()
+    }
     func totals(_ g:Int32,_ label:String)->some View{
         GridRow{
             Text(label).fontWeight(.medium)
@@ -111,35 +199,8 @@ struct MonitorPage:View{
                 let recording=flag(1)
                 VStack(alignment:.leading,spacing:16){
                     MeterMetricStrip(watts:c2metric(0,2),wh:flag(6) ? c2metric(4,1):nil,volts:c2metric(0,0),amps:c2metric(0,1))
-                    VStack(alignment:.leading,spacing:8){
-                        HStack{
-                            Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
-                            Text(info(4)).lineLimit(2).foregroundStyle(TileInk.secondary)
-                            Spacer()
-                            if flag(0){Text("Paused").bold()}
-                            Text(info(10)).bold()
-                            if c2usb() != 0{Button("USB recordings"){c2action(1)}}
-                        }
-                        if !flag(2){MeterCommands()}
-                    }.card(tint:aqua,verticalPadding:12)
-                    Fold(label:flag(0) ? "Paused graph" : c2live() != 0 ? "Live graph":"Session graph",open:$curve){
-                        HStack{
-                            ForEach(0..<3,id:\.self){i in
-                                Button{if bits != 1<<i{bits ^= 1<<i}}label:{
-                                    Label(channels[i],systemImage:bits & (1<<i)==0 ? "circle":"circle.fill")
-                                }.buttonStyle(.plain).foregroundStyle(bits & (1<<i)==0 ? Color.secondary:inks[i])
-                            }
-                            Spacer()
-                            Picker("Range",selection:$seconds){
-                                ForEach([15.0,30.0,60.0],id:\.self){n in Text("\(Int(n))s").tag(n)}
-                                if ![15.0,30.0,60.0].contains(seconds){Text(num(seconds,1)+"s").tag(seconds)}
-                            }.pickerStyle(.segmented).labelsHidden().frame(width:220)
-                            Button("Export graph",systemImage:"camera"){exportPNG(LiveTraces(bits:bits,seconds:seconds).padding(),size:CGSize(width:1120,height:480))}.labelStyle(.iconOnly)
-                        }
-                        ZStack{LiveTraces(bits:bits,seconds:seconds).id(ctx.date)}.frame(height:148)
-                            .onTapGesture(count:2){seconds=60}
-                            .onHover{hover=$0}
-                    }
+                    instrument
+                    curvePanel(ctx.date)
                     HStack{
                         Button(recording ? "Stop CSV":"Record CSV…"){c2action(101)}.buttonStyle(.borderedProminent).disabled(flag(0) && !recording)
                         Button(flag(0) ? "Resume":"Pause"){c2action(100)}.disabled(!flag(0) && !flag(6))
@@ -158,7 +219,19 @@ struct MonitorPage:View{
                         }
                         HStack{ForEach(0..<4,id:\.self){i in Text(["D+","D−","CC1","CC2"][i]+" "+num(c2metric(6,Int32(i)),3)+" V")}}
                     }
-                    Fold(label:"Session statistics",open:$statistics){
+                    VStack(alignment:.leading,spacing:12){
+                        Text("Session summary").font(.headline)
+                        HStack(spacing:16){
+                            summary("Charge",num(c2metric(4,0),3)+" mAh",Ink.current)
+                            summary("Energy",num(c2metric(4,1),6)+" Wh",Ink.energy)
+                            summary("Active",String(clockText(c2metric(4,2)*1000).prefix(8)),.primary)
+                            summary("Elapsed",String(clockText(c2metric(4,3)).prefix(8)),.primary)
+                            summary("Samples",num(c2metric(4,4),0),aqua)
+                        }.monospacedDigit()
+                        Divider()
+                        DisclosureGroup("Sampling",isExpanded:$statistics){
+                            VStack(alignment:.leading,spacing:10){
+
                         Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
                             GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
                             totals(4,"Session")
@@ -172,13 +245,16 @@ struct MonitorPage:View{
                                 }
                             }
                         }
-                    }
+                            }.padding(.top,8)
+                        }
+                    }.card()
                 }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
             }
         }.onAppear{
             wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){e in
                 guard hover,curve,e.window==NSApp.keyWindow else{return e}
-                seconds=min(60,max(2,seconds*exp(-e.scrollingDeltaY*0.015)));return nil
+                let duration=c2plotCount()>1 ? c2plot(c2plotCount()-1,0,0)-c2plot(0,0,5):60
+                seconds=min(max(900,duration),max(2,(seconds==0 ? duration:seconds)*exp(-e.scrollingDeltaY*0.015)));return nil
             }
         }.onDisappear{if let wheel{NSEvent.removeMonitor(wheel);self.wheel=nil}}
         .alert("Reset session?",isPresented:$reset){

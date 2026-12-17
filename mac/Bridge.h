@@ -29,3 +29,7 @@ int c2nearest(void *,double);
 double c2step(void *);
 C2Totals c2totals(void *,int,int);
 int c2render(void *,int mask,int mode,const double *pins,int smooth,double left,double span,int width,C2Axis *axes,C2Emit callback,void *ctx);
+
+int c2plotCount(void);
+double c2plot(int i,int k,int field);
+int c2rssi(void);

@@ -71,12 +71,14 @@ func clockText(_ milliseconds:Double)->String{
     }
 }
 @main struct C2App:App{
+    @AppStorage("Appearance") var appearance=0
+    var theme:ColorScheme?{appearance==1 ? .light:appearance==2 ? .dark:nil}
     @NSApplicationDelegateAdaptor(Lifecycle.self) var lifecycle
     @StateObject var desk=Desk()
     @Environment(\.openWindow) var openWindow
     var body:some Scene{
         Window("C2 Link",id:"main"){
-            Workspace(desk:desk,lifecycle:lifecycle)
+            Workspace(desk:desk,lifecycle:lifecycle).preferredColorScheme(theme)
                 .onAppear{desk.showGraph={openWindow(id:"viewer")};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
         }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
@@ -95,11 +97,11 @@ func clockText(_ milliseconds:Double)->String{
             }
         }
         Window("Recording",id:"viewer"){
-            ViewerHost(desk:desk)
+            ViewerHost(desk:desk).preferredColorScheme(theme)
         }.defaultSize(width:1200,height:820).restorationBehavior(.disabled)
         WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
             if let items {
-                Comparison(rows:items).padding().frame(minWidth:700,minHeight:380)
+                Comparison(rows:items).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
 
@@ -127,6 +129,20 @@ struct ViewerHost:View{
          .onDisappear{desk.graph=nil;c2action(50)}
     }
 }
+struct SignalMeter:View{
+    let db:Int
+    var bars:Int{db==0 ? 0:db >= -60 ? 4:db >= -70 ? 3:db >= -80 ? 2:1}
+    var body:some View{
+        HStack(spacing:5){
+            HStack(alignment:.bottom,spacing:2){
+                ForEach(1...4,id:\.self){i in
+                    RoundedRectangle(cornerRadius:1).fill(Color.primary.opacity(i<=bars ? 0.9:0.22)).frame(width:3,height:CGFloat(i*3))
+                }
+            }
+            Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:66,alignment:.leading)
+        }.foregroundStyle(TileInk.secondary).fixedSize().help(info(5))
+    }
+}
 struct Workspace:View{
     @ObservedObject var desk:Desk
     @ObservedObject var lifecycle:Lifecycle
@@ -143,9 +159,9 @@ struct Workspace:View{
             HStack(spacing:6){
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(flag(1) ? Ink.efficiency : flag(2) ? aqua : Color.secondary).frame(width:8,height:8)
+                        Circle().fill(c2live() != 0 ? Ink.efficiency : flag(2) ? Color.orange : Color.secondary).frame(width:8,height:8)
                         Text(flag(2) ? desk.status : "Connect").lineLimit(1)
-                        if flag(2){Text(info(5)).monospacedDigit().frame(width:96).lineLimit(1).minimumScaleFactor(0.7)}
+                        if flag(2){SignalMeter(db:Int(c2rssi()))}
                         Image(systemName:"chevron.down")
                     }
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
@@ -180,7 +196,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        Text("C2 Pro · v2.3").font(.system(size:11)).foregroundStyle(TileInk.secondary)
+                        Text("C2 Pro · v2.3.1").font(.system(size:11)).foregroundStyle(TileInk.secondary)
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

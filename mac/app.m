@@ -6,6 +6,9 @@
 #define Point C2TracePoint
 #include "Bridge.h"
 #include "metrics.h"
+#include "live_plot.h"
+static int liveRSSI;
+int c2rssi(void){return liveRSSI;}
 #include "recovery.h"
 #define fmt [NSString stringWithFormat
 static double now(void){return [NSDate timeIntervalSinceReferenceDate];}
@@ -117,6 +120,7 @@ static C2Controller *controller;
  if(historyFile)fclose(historyFile);
  exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
+ plotCount=0;
  resetSession(&stats,sender!=nil,now());
 
 
@@ -161,13 +165,13 @@ static C2Controller *controller;
  put(&fileNotice,err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]);
 }
 -(void)noSignal{
- signalAt=0;nextSignal=0;
+ signalAt=0;nextSignal=0;liveRSSI=0;
  put(&signalField,@"Signal    —");
 }
 -(void)peripheral:(CBPeripheral*)p didReadRSSI:(NSNumber*)rssi error:(NSError*)error{
  if(p!=meter||phase!=C2_Live||error||!rssi)return;
  int db=[rssi intValue],q=quality(db);if(!q)return;
- signalAt=now();
+ signalAt=now();liveRSSI=db;
  NSString *names[]={@"—",@"Weak",@"Fair",@"Good",@"Strong"};
 
  put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);
@@ -323,6 +327,7 @@ static C2Controller *controller;
  double dt=stats.points[n1].time-stats.points[n0].time;
  put(&status,dt>0?fmt:@"●  Live    /    C2 Pro     ·     %.2f SPS received",(n1-n0)/dt]:@"●  Live    /    Bluetooth     ·     C2 Pro");
  double sampleTime=stats.points[n1].time;
+ plotAppend(sampleTime,last,stats.points[n1].v,stats.points[n1].split);
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
