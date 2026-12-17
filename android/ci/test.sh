@@ -3,6 +3,22 @@ set -euo pipefail
 out="$RUNNER_TEMP/c2check"
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 [[ "$BUILD_ID" =~ ^[0-9]+$ ]]
+trap 'adb logcat -b crash -d | tail -60' EXIT
+adb shell "svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
+timeout 45 adb shell am wait-for-broadcast-idle || true
+adb root
+timeout 40 adb wait-for-device
+adb shell 'for key in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global "$key" 0; done'
+install_apk() {
+  local file=$1
+  if ! adb install --no-incremental -g "$file" >"$out/install" 2>&1; then
+    cat "$out/install"
+    grep -Eqi 'device offline|transport error|device not found|broken pipe' "$out/install" || exit 1
+    timeout 30 adb wait-for-device
+    adb install --no-incremental -r -g "$file"
+  fi
+}
+install_apk "$out/runner.apk"
 for attempt in {1..100}; do
   if gh run download "$BUILD_ID" -R "$GITHUB_REPOSITORY" -n android -D "$out/apk-$attempt" 2>/dev/null; then
     apk=("$out/apk-$attempt"/*unsigned.apk)
@@ -13,20 +29,7 @@ for attempt in {1..100}; do
 done
 "$signer" sign --ks "$out/test.p12" --ks-pass pass:android --out "$out/test.apk" "${apk[@]}"
 "$signer" verify "$out/test.apk"
-trap 'adb logcat -b crash -d | tail -60' EXIT
-adb shell "svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
-timeout 45 adb shell am wait-for-broadcast-idle || true
-adb root
-timeout 40 adb wait-for-device
-adb shell 'for key in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global "$key" 0; done'
-for file in "$out"/{runner,test}.apk; do
-  if ! adb install --no-incremental -g "$file" >"$out/install" 2>&1; then
-    cat "$out/install"
-    grep -Eqi 'device offline|transport error|device not found|broken pipe' "$out/install" || exit 1
-    timeout 30 adb wait-for-device
-    adb install --no-incremental -r -g "$file"
-  fi
-done
+install_apk "$out/test.apk"
 python3 - <<'PY' > "$out/sample.csv"
 print("Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)")
 for i in range(601):
