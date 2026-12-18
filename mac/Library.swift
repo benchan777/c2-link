@@ -352,42 +352,56 @@ struct Library:View {
         let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync · "+(nas.last?.formatted() ?? ""):"Sync pending or unverified. Choose Sync now."
         return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:sent && !sending && !locked(r.id) ? Ink.efficiency:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
+    private func recordingHeading(_ r:Recording)->some View{
+        HStack(spacing:7){
+            if nas.target != nil{badge(r)}
+            if editing==r.id{
+                TextField("Recording name",text:$draft).textFieldStyle(.roundedBorder).frame(minWidth:140,maxWidth:305).focused($focus,equals:r.id).onSubmit{commit()}.onExitCommand{editing=nil}
+                Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
+                Button("Cancel",systemImage:"xmark"){editing=nil}.labelStyle(.iconOnly)
+            }else{
+                Text(title(r)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
+                Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
+            }
+            if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
+            if locked(r.id){
+                Spacer()
+                Text(r.id==info(16)||r.id==info(18) && flag(15) ? "● Recording":"● Session").foregroundStyle(Ink.efficiency).font(.caption)
+            }
+            if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
+        }
+    }
+    private func recordingStats(_ r:Recording)->some View{
+        HStack{
+            Button{expanded=expanded==r.id ? nil:r.id}label:{
+                Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
+            }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
+            Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
+            Text(num(r.charge,3)+" mAh").foregroundStyle(Ink.current)
+            Spacer()
+            Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
+        }
+    }
+    private func recordingTime(_ r:Recording)->String{
+        let day=r.date.formatted(date:.abbreviated,time:.omitted)
+        let time=r.date.formatted(date:.omitted,time:.shortened)
+        return (r.estimated ? "≈ ":"")+[day,time,duration(r.seconds)].joined(separator:" · ")
+    }
+    private func previewHelp(_ r:Recording)->String{
+        [duration(r.seconds),num(r.peak,2)+" W peak",num(r.energy,6)+" Wh",num(r.charge,3)+" mAh"].joined(separator:" · ")
+    }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:6){
-                HStack(spacing:7){
-                    if nas.target != nil{badge(r)}
-                    if editing==r.id{
-                        TextField("Recording name",text:$draft).textFieldStyle(.roundedBorder).frame(minWidth:140,maxWidth:305).focused($focus,equals:r.id).onSubmit{commit()}.onExitCommand{editing=nil}
-                        Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
-                        Button("Cancel",systemImage:"xmark"){editing=nil}.labelStyle(.iconOnly)
-                    }else{
-                        Text(title(r)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
-                        Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
-                    }
-                    if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
-                    if locked(r.id){
-                        Spacer()
-                        Text(r.id==info(16)||r.id==info(18) && flag(15) ? "● Recording":"● Session").foregroundStyle(Ink.efficiency).font(.caption)
-                    }
-                    if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
-                }
+                recordingHeading(r)
                 HStack(spacing:8){
                     sourceBadge(r)
-                    Text((r.estimated ? "≈ ":"")+r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
+                    Text(recordingTime(r)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
                 }
-                HStack{
-                    Button{expanded=expanded==r.id ? nil:r.id}label:{
-                        Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
-                    }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
-                    Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
-                    Text(num(r.charge,3)+" mAh").foregroundStyle(Ink.current)
-                    Spacer()
-                    Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
-                }
+                recordingStats(r)
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
             Sparkline(r:r).frame(width:preview,height:42)
-                .help(duration(r.seconds)+" · "+num(r.peak,2)+" W peak · "+num(r.energy,6)+" Wh · "+num(r.charge,3)+" mAh")
+                .help(previewHelp(r))
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
                 Text(num(r.energy,6)+" Wh").bold().foregroundStyle(aqua).readingColumn(104)
