@@ -178,6 +178,12 @@ private struct Login:Codable {
         }
     }
 }
+func syncTimestamp(_ date:Date)->String{
+    let calendar=Calendar.current
+    let day=calendar.isDateInToday(date) ? "Today":calendar.isDateInYesterday(date) ? "Yesterday":date.formatted(date:.abbreviated,time:.omitted)
+    return day+" at "+date.formatted(date:.omitted,time:.shortened)
+}
+
 struct NasPanel:View {
     @ObservedObject var sync=Synology.shared
     @State private var d=Destination(folder:"/home/C2 Link")
@@ -197,7 +203,7 @@ struct NasPanel:View {
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
-                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);if let last=sync.last{Text("\(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}else{Text("Never")}}
+                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);if let last=sync.last{Text(syncTimestamp(last)).help(last.formatted(date:.abbreviated,time:.standard))}else{Text("Never")}}
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
             if !sync.recent.isEmpty{
                 DisclosureGroup("Recent syncs on this Mac"){

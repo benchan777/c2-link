@@ -50,6 +50,9 @@ int main(void){
    [controller stop:@"Already stopped"];
    assert(destroyed==1 && phase==C2_Idle);
   }
+  bleClear();bleEvent(1,-80,0.4,"EXCLUDED 2000 ms");
+  assert(strstr(c2info(27),"EXCLUDED") && strstr(c2info(28),"-80 dBm"));
+  c2action(120);assert(!strlen(c2info(27)));
   reportLinkLoss();assert(losses==1);
   linkHadReading=YES;
   reportLinkLoss();reportLinkLoss();assert(losses==2);

@@ -210,7 +210,7 @@ struct Workspace:View{
             case 1:ScrollView{DevicePage{desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:ScrollView{Preferences()}.scrollPosition($settingsPosition)
-            case 4:Diagnostics()
+            case 4:ScrollView{Diagnostics().padding(12)}
             default:MonitorPage()
             }
         }.frame(minWidth:860,maxWidth:.infinity,minHeight:610,maxHeight:.infinity,alignment:.top)
@@ -248,22 +248,76 @@ struct Workspace:View{
     }
 }
 struct Diagnostics:View{
+    @State private var feedback=""
+    @State private var expanded=true
+    @State private var frozen:String?
+    private func saveReport(){
+        let snapshot=info(28)
+        let panel=NSSavePanel()
+        panel.allowedContentTypes=[.plainText]
+        panel.nameFieldStringValue="C2-Link-Bluetooth.txt"
+        panel.begin{result in
+            guard result == .OK,let url=panel.url else{return}
+            do{try snapshot.write(to:url,atomically:true,encoding:.utf8);feedback="Report saved"}
+            catch{feedback="Could not save the report. Check the destination."}
+        }
+    }
     var body:some View{
-        TimelineView(.periodic(from:.now,by:0.4)){_ in
-            let busy=c2busy() != 0
-            Form{
-                Section("USB connection"){
-                    Text(info(3))
-                    if !busy && flag(9){Text(info(8)).monospacedDigit()}
-                    HStack{
-                        Button(busy ? "Cancel transfer":"Scan USB only"){c2action(busy ? 11:40)}
-                        Button("Copy report"){c2action(42)}.disabled(!flag(9))
-                        Button("Save report…"){c2action(41)}.disabled(!flag(9))
-                    }
-                    Text("Save the current report before scanning. Reports include USB identifiers and omit sample values.").foregroundStyle(.secondary)
+        SettingsSection(title:"Diagnostics",icon:"wrench.and.screwdriver"){
+            DisclosureGroup("Connection log and checks",isExpanded:$expanded){
+                TimelineView(.periodic(from:.now,by:1)){_ in
+                    VStack(alignment:.leading,spacing:10){
+                        HStack{
+                            Text(info(20)).bold()
+                            Text(info(5)).foregroundStyle(TileInk.secondary)
+                            Spacer()
+                            Button("Copy report"){
+                                let report=info(28)
+                                NSPasteboard.general.clearContents()
+                                feedback=NSPasteboard.general.setString(report,forType:.string) ? "Report copied":"Copy failed"
+                            }.buttonStyle(.borderedProminent)
+                            Button("Save report…"){saveReport()}
+                        }
+                        Text(info(4))
+                        Text(info(25)).foregroundStyle(TileInk.secondary)
+                        VStack(alignment:.leading,spacing:8){
+                            HStack{
+                                Text("Bluetooth log").bold()
+                                Spacer()
+                                Button(frozen == nil ? "Freeze view":"Resume view"){
+                                    frozen=frozen == nil ? info(27):nil
+                                }.help("Only freezes the preview. Logging and exports continue.")
+                                Button("Clear log"){c2action(120);frozen=nil;feedback="Log cleared"}
+                            }
+                            Text(info(26)).monospacedDigit()
+                            let lines=frozen ?? info(27)
+                            ScrollView([.horizontal,.vertical]){
+                                Text(lines.isEmpty ? "Waiting for Bluetooth events…":lines)
+                                    .font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize()
+                            }.frame(maxWidth:.infinity,minHeight:160,maxHeight:190,alignment:.topLeading)
+                        }.card(verticalPadding:12)
+                        if !feedback.isEmpty{Text(feedback).foregroundStyle(aqua)}
+                        Text("Newest first · Preview shows 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
+                            .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
+                    }.padding(.top,8)
                 }
-                Section("Bluetooth"){Text(info(4));Text(info(5))}
-            }.formStyle(.grouped)
-        }.navigationTitle("Diagnostics")
+            }
+            Divider()
+            DisclosureGroup("USB connection"){
+                TimelineView(.periodic(from:.now,by:0.5)){_ in
+                    let busy=c2busy() != 0
+                    VStack(alignment:.leading,spacing:10){
+                        Text(info(3))
+                        if !busy && flag(9){Text(info(8)).monospacedDigit()}
+                        HStack{
+                            Button(busy ? "Cancel transfer":"Scan USB only"){c2action(busy ? 11:40)}
+                            Button("Copy USB report"){c2action(42)}.disabled(!flag(9))
+                            Button("Save USB report…"){c2action(41)}.disabled(!flag(9))
+                        }
+                        Text("Save before scanning. USB reports include USB identifiers and omit sample values.").foregroundStyle(TileInk.secondary)
+                    }.padding(.top,8)
+                }
+            }
+        }
     }
 }

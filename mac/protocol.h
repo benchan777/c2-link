@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
-typedef struct {uint8_t buf[512]; int n;} C2_Frames;
+typedef struct {uint8_t buf[512]; int n;unsigned badChecksums;} C2_Frames;
 typedef struct {double volts,amps,watts,lines[4];char protocol[11];} C2_Sample;
 static uint8_t C2_check(const uint8_t *p,int n){
  uint8_t sum=0; while(n--) sum+=*p++; return (uint8_t)(-sum);
@@ -21,7 +21,7 @@ static int C2_nextFrame(C2_Frames *q,uint8_t *out){
   if(q->n<5)return 0;
   int n=q->buf[4]+6;
   if(q->n<n)return 0;
-  if(C2_check(q->buf,n)){C2_drop(q,1);continue;}
+  if(C2_check(q->buf,n)){q->badChecksums++;C2_drop(q,1);continue;}
   memcpy(out,q->buf,n);C2_drop(q,n);return 1;
  }
  return 0;

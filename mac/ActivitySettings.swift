@@ -84,7 +84,7 @@ struct ActivitySettings:View {
     var body:some View{
         SettingsSection(title:"Recording activity",icon:"waveform"){
             HStack{
-                Text(thresholdText(threshold)+" threshold · "+num(confirm,0)+"s confirmation · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
+                Text(thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
                 Spacer()
                 if let old=previous{
                     Button("Undo reset"){
@@ -92,6 +92,7 @@ struct ActivitySettings:View {
                         previous=nil
                     }
                 }
+                Menu("Presets"){
                 Button("Short sessions"){
                     previous=(threshold,confirm,timeout,before,after,keep)
                     confirm=2;timeout=15
@@ -100,6 +101,7 @@ struct ActivitySettings:View {
                     previous=(threshold,confirm,timeout,before,after,keep)
                     threshold=0.1;confirm=3;timeout=120;before=5;after=5;keep=false
                 }.help("Restore timing, activity threshold, buffers and idle filtering. Automatic recording stays unchanged.")
+                }.fixedSize()
             }
             HStack{
                 SettingTitle("Automatic recording",flag(1) ? "Stop manual recording to enable this option." : "Record charging activity and skip long idle periods.")

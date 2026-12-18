@@ -22,8 +22,9 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
 }
 
 struct MeterImportButton:View {
+    var compact=false
     var body:some View{
-        Button("Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
+        Button(compact ? "USB import…":"Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
             .fixedSize()
             .help("Retrieve recordings made and saved on the C2 Pro itself. Connect via USB to copy them to this Mac. Both originals stay on the meter.")
     }
@@ -150,20 +151,20 @@ struct Preferences:View {
         }
     }
     private var connection:some View{
-        SettingsSection(title:"Connection",icon:"antenna.radiowaves.left.and.right"){
-            preference("Connect to the saved meter on launch","Look for the last working C2 Pro when Bluetooth becomes available.",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
-            Divider()
-            preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
-            Divider()
-            HStack{
+        SettingsSection(title:"Connection",icon:"antenna.radiowaves.left.and.right",options:{
+                MoreActions(title:"Connection options"){
                 Button("Restore connection defaults"){
                     previousConnection=(manual,noRetry)
                     connectionPolicy(false,false)
                 }.help("Enable automatic connection and reconnection. Leave notifications and sample rate unchanged.")
                 if let old=previousConnection{
-                    Button("Undo"){connectionPolicy(old.0,old.1);previousConnection=nil}
+                    Button("Undo connection reset"){connectionPolicy(old.0,old.1);previousConnection=nil}
                 }
             }
+            }){
+            preference("Connect to the saved meter on launch","Look for the last working C2 Pro when Bluetooth becomes available.",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
+            Divider()
+            preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
             Divider()
             DisconnectPreference()
             Divider()
@@ -197,10 +198,14 @@ struct Preferences:View {
                     Text("Imports leave both originals on the meter.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
                     Spacer()
                     MeterImportButton()
-                    Button("Diagnostics"){c2action(4)}
                 }
             }
-            SettingsSection(title:"Alerts",icon:"bell"){
+            SettingsSection(title:"Alerts",icon:"bell",options:{
+                    MoreActions(title:"Alert options"){
+                    Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
+                    if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent)=old;previousAlerts=nil}}
+                }
+            }){
                 HStack{
                     SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
                     Spacer()
@@ -214,11 +219,8 @@ struct Preferences:View {
                     TextField("Amps",value:$lowCurrent,format:.number).frame(width:116)
                         .onChange(of:lowCurrent){_,v in if !v.isFinite || v<0{lowCurrent=0}}
                 }
-                HStack{
-                    Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
-                    if let old=previousAlerts{Button("Undo"){(limit,lowCurrent)=old;previousAlerts=nil}}
-                }
             }
+            Diagnostics()
             SettingsSection(title:"About",icon:"info.circle"){
                 HStack{
                     SettingTitle("C2 Link","Bluetooth monitor and USB recording importer for the Alientek C2 Pro.")

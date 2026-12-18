@@ -96,7 +96,7 @@ struct LiveTraces:View{
             var lane=0
             for k in 0..<6 where bits & (1<<k) != 0 {
                 let channel=Int32(k)
-                let y=height*Double(lane)+7,h=max(1,height-14)
+                let y=height*Double(lane)+9,h=max(1,height-18)
                 lane+=1
                 var low=Double.infinity,high = -Double.infinity
                 for i in first..<(last+1){
@@ -118,7 +118,7 @@ struct LiveTraces:View{
                     let z=level(v)
                     var line=Path()
                     line.move(to:CGPoint(x:inset,y:z));line.addLine(to:CGPoint(x:inset+width,y:z))
-                    context.stroke(line,with:.color(.primary.opacity(0.18)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
+                    context.stroke(line,with:.color(.secondary.opacity(0.30)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
                     let label=abs(v)<step*1e-7 ? "0":milli ? String(format:"%.4g mW",v*1000):String(format:"%.6g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset-7,y:z),anchor:.trailing)
                 }
@@ -201,7 +201,7 @@ struct RatePicker:View{
                     }
                 }
             }label:{Text(choices.indices.contains(rate) ? choices[rate]+" SPS":"—")}
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle(width:compact ? 94:116))
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle(width:compact ? 88:116))
             .accessibilityLabel("Bluetooth sample rate")
             .accessibilityValue(choices.indices.contains(rate) ? choices[rate]+" samples per second":"Unavailable")
             .help("Bluetooth sample rate")
@@ -400,11 +400,10 @@ struct MonitorPage:View{
         let (label,color)=activity
         return HStack(spacing:5){
             Circle().fill(color).frame(width:7,height:7)
-            Text(label).fontWeight(.semibold).foregroundStyle(color)
+            Text(label).font(.callout.weight(.medium)).foregroundStyle(color)
             if flag(15) || flag(1){
                 let elapsed=flag(1) ? c2metric(5,3):c2metric(8,0)
-                let saved=flag(1) ? c2metric(5,1):c2metric(8,1)
-                Text(String(clockText(elapsed).prefix(8))+" · "+value(saved,6,"Wh")).monospacedDigit().bold().foregroundStyle(Ink.efficiency)
+                Text(String(clockText(elapsed).prefix(8))).font(.caption.monospacedDigit()).foregroundStyle(TileInk.secondary)
             }
         }.fixedSize()
     }
@@ -465,14 +464,14 @@ struct MonitorPage:View{
                 }
             }else{
             ViewThatFits(in:.horizontal){
-                HStack(spacing:12){graphTitle;Spacer();activityBadge;actions;timeRanges}
+                HStack(spacing:8){graphTitle;Spacer(minLength:0);activityBadge;actions;timeRanges}
                 VStack(spacing:10){
                     HStack{graphTitle;Spacer();timeRanges}
                     ViewThatFits(in:.horizontal){HStack{activityBadge;Spacer();actions};VStack(alignment:.leading){activityBadge;actions}}
                 }
             }
                 interactiveGraph(date)
-                    .frame(height:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 255:158,min(480,height-(details ? 870:760))))
+                    .frame(height:expanded ? max(320,height-155):bits.nonzeroBitCount>1 ? max(255,min(380,height*0.33)):max(158,min(212,height*0.18)))
             }
         }.card()
     }
@@ -510,13 +509,14 @@ struct MonitorPage:View{
             HStack{
                 summary("Active",clockText(duration*1000),.primary)
                 summary("Elapsed",clockText(c2metric(4,3)),.primary)
-                if c2metric(7,5)>0{summary("Total excluded",clockText(c2metric(7,5)*1000),aqua)}
+                summary("Excluded",clockText(c2metric(7,5)*1000),aqua)
+                summary("Estimated energy","None",.secondary)
                 if c2metric(7,8)>0{summary("Bluetooth interruptions",clockText(c2metric(7,8)*1000),Ink.input)}
                 if c2metric(7,5)>c2metric(7,8){summary("Other gaps",clockText(max(0,c2metric(7,5)-c2metric(7,8))*1000),Ink.loss)}
                 Button("About timing",systemImage:"info.circle"){gapHelp.toggle()}
                     .labelStyle(.iconOnly).buttonStyle(.plain).help("How timing and coverage work")
                     .popover(isPresented:$gapHelp){
-                        Text("Coverage excludes manual pauses. Gaps over 1.5 seconds and connection breaks contribute no energy or charge. Bluetooth interruptions are included in excluded time. Gap durations update when readings resume.")
+                        Text("Coverage is active time divided by active plus excluded time. Manual pauses are omitted. Intervals over 1.5 seconds and connection breaks add no Wh or charge. The app does not estimate missing energy, so lower coverage can understate the total. Excluded time includes Bluetooth interruptions and updates when readings resume.")
                             .frame(width:280,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding()
                     }
             }
@@ -527,9 +527,9 @@ struct MonitorPage:View{
             summary("Requested",value(c2metric(7,9),2,"SPS"),.primary)
             summary("Received · 5 s",value(c2metric(7,3),2,"SPS"),aqua)
             summary("Samples",num(c2metric(4,4),0),.primary)
-            summary("Missed intervals",num(c2metric(7,6),0),Ink.loss)
-            summary("Interruptions",num(c2metric(7,7),0),Ink.input)
-        }.monospacedDigit().help("Each excluded interval between readings counts once, regardless of the number of missing samples.")
+            summary("Excluded intervals",num(c2metric(7,6),0),Ink.loss)
+            summary("Link losses",num(c2metric(7,7),0),Ink.input)
+        }.font(.callout).monospacedDigit().help("Each excluded interval between readings counts once, regardless of the number of missing samples.")
     }
     func totals(_ g:Int32,_ label:String)->some View{
         GridRow{
@@ -583,6 +583,8 @@ struct MonitorPage:View{
                                     VStack(alignment:.leading,spacing:10){
 
                                         sampling
+                                        DisclosureGroup("Advanced electrical statistics"){
+                                        VStack(alignment:.leading,spacing:8){
                                         let amps=c2metric(0,1)
                                         let resistance=fresh && amps != 0 ? c2metric(0,0)/amps:Double.nan
                                         Text("Resistance  "+(resistance.isFinite ? value(resistance,4,"Ω"):"—"))
@@ -601,7 +603,9 @@ struct MonitorPage:View{
                                                 }
                                             }
                                         }
-                                    }.padding(.top,8)
+                                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                                        }
+                                    }.padding(.top,6)
                                 }
                                 }
                             }.card()

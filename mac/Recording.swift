@@ -28,7 +28,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "C2 Pro storage · Slot "+String(base.dropFirst(9).prefix(1))}
         if base=="Merged"{return "Merged · C2 Pro"}
-        if base.hasPrefix("Automatic "){return "Automatic · "+suggestedName}
+        if base.hasPrefix("Automatic "){return suggestedName}
         if base.hasPrefix("Session "),base.count==31{return suggestedName}
         if id.contains("/C2 Link/Synced/"){return origin=="USB" ? "C2 Pro storage · USB":origin=="Merged" ? "Merged · C2 Pro":suggestedName}
         return base

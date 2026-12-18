@@ -14,6 +14,9 @@ private struct Sparkline:View{
                 let y=1+(size.height-2)*(high-r.watts[i])/(high-low)
                 let point=CGPoint(x:x,y:y)
                 if i==0 || r.segments[i] != r.segments[i-1]{
+                    if i+1==r.ticks.count || r.segments[i+1] != r.segments[i]{
+                        context.fill(Path(ellipseIn:CGRect(x:x-1,y:y-1,width:2,height:2)),with:.color(aqua))
+                    }
                     path.move(to:point);area.move(to:CGPoint(x:x,y:zero))
                 }else{path.addLine(to:point)}
                 area.addLine(to:point)
@@ -21,8 +24,8 @@ private struct Sparkline:View{
                     area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
                 }
             }
-            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.24),aqua.opacity(0.02)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
-            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.5)
+            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.10),aqua.opacity(0.005)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.2)
         }.accessibilityLabel("Power preview")
     }
 }
@@ -148,6 +151,8 @@ struct Library:View {
     @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
     @State var query=""
+    @State private var searching=false
+    @FocusState private var searchFocus:Bool
     @State var favorites=false
     @State var sort=0
     @State var reference:Recording?
@@ -198,32 +203,12 @@ struct Library:View {
     @State private var mergeRequest:MergeRequest?
     @State private var targets:[Recording]=[]
     @State private var deleting=false
-    @State private var removalTask:Task<Void,Never>?
-    @State private var countdown=0
     @State private var removalScope:String?
-    private func cancelRemoval(){
-        removalTask?.cancel()
-        removalTask=nil;countdown=0
-    }
-    private func scheduleRemoval(){
-        guard !disabled else{notice="Wait for sync or USB to finish.";return}
-        countdown=6
-        removalTask=Task{
-            while countdown>0{
-                do{try await Task.sleep(for:.seconds(1))}catch{return}
-                if Task.isCancelled{return}
-                countdown-=1
-            }
-            removalTask=nil
-            guard nas.target?.identity==removalScope else{notice="Sync account changed. Nothing removed.";return}
-            remove()
-        }
-    }
+    @State private var removalNotice=UUID()
     @State private var notice=""
     @State private var scrollTo:String?
     @State private var usbWorking=false
     private var blockReason:String?{
-        if removalTask != nil{return "A deletion is pending."}
         if nas.busy{return "Waiting for sync to finish."}
         if nas.editingLibrary{return "Updating recordings…"}
         if usbWorking || c2busy() != 0{return "Waiting for USB transfer to finish."}
@@ -276,6 +261,7 @@ struct Library:View {
         return scope+" \(marked) with favorites or notes. Original CSV files remain on disk. Meter memory will not change."+(nas.target==nil ? "":" Verify that any merged copy has synced first.")
     }
     private func remove(){
+        guard nas.target?.identity==removalScope else{notice="Sync account changed. Nothing removed.";return}
         guard !disabled else{notice="Wait for sync or USB to finish.";return}
         var recent=CsvStore().recent
         var removed=Set<String>()
@@ -291,6 +277,7 @@ struct Library:View {
         CsvStore().recent=recent
         selection.subtract(removed);rows.removeAll{removed.contains($0.id)}
         anchor=nil
+        removalNotice=UUID()
         notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."+(removed.count<targets.count ? " Changed or protected recordings were skipped.":"")
     }
     @ViewBuilder private var fileActions:some View{
@@ -309,22 +296,49 @@ struct Library:View {
         return Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
     }
     @ViewBuilder private var filters:some View{
-                TextField("Search",text:$query).frame(width:122)
-                Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
-                Picker("Sort",selection:$sort){
-                    Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
-                }.labelsHidden().frame(width:105)
+        Button(searching ? "Close search":"Search",systemImage:searching ? "xmark":"magnifyingglass"){
+            searching.toggle()
+            if !searching{query=""}
+        }.labelStyle(.iconOnly).help(searching ? "Close and clear search":"Search recordings").keyboardShortcut("f")
+        if searching{
+            TextField("Search",text:$query).frame(width:130).focused($searchFocus)
+                .onAppear{searchFocus=true}
+                .onExitCommand{query="";searching=false}
+        }
+        Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
+        Menu{
+            Picker("Sort",selection:$sort){
+                Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
+            }.pickerStyle(.inline)
+        }label:{Image(systemName:"arrow.up.arrow.down")}
+            .menuStyle(.button).menuIndicator(.hidden)
+            .help("Sort by "+["newest","energy","duration","peak"][sort])
+            .accessibilityLabel("Sort recordings")
+    }
+    @ViewBuilder private var syncBadge:some View{
+        if nas.target != nil{
+            let pending=rows.filter{!locked($0.id) && $0.samples>0 && !$0.localOnly && !nas.synced($0.id,revision:$0.revision)}.count
+            let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
+            let last=nas.last.map{syncTimestamp($0)} ?? "Never"
+            let detail=[status,nas.completion,"Last sync "+last].filter{!$0.isEmpty}.joined(separator:" · ")
+            HStack(spacing:5){
+                if nas.busy{ProgressView().controlSize(.small)}
+                Text(status).lineLimit(1).truncationMode(.tail)
+                if pending>0{Text("\(pending) unverified").foregroundStyle(Ink.loss).fixedSize()}
+            }.frame(maxWidth:205,alignment:.leading).font(.callout).foregroundStyle(TileInk.secondary)
+             .help(detail).accessibilityLabel(detail)
+        }
     }
     private var actions:some View{
         VStack(spacing:10){
             if selection.isEmpty{
                 ViewThatFits(in:.horizontal){
                     HStack(spacing:10){
-                        recordingCount;Spacer();filters;MeterImportButton();fileActions;selectAll
+                        recordingCount;syncBadge;Spacer();filters;MeterImportButton(compact:true);fileActions;selectAll
                     }
                     VStack(spacing:10){
-                        HStack(spacing:10){recordingCount;Spacer();filters}
-                        HStack(spacing:10){MeterImportButton();Spacer();fileActions;selectAll}
+                        HStack(spacing:10){recordingCount;syncBadge;Spacer();filters}
+                        HStack(spacing:10){MeterImportButton(compact:true);Spacer();fileActions;selectAll}
                     }
                 }
             }else{
@@ -332,6 +346,7 @@ struct Library:View {
                 Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
                 Text("\(selection.count) of \(ordered().count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
+                syncBadge
                 selectAll
                 if selection.count==1,let r=rows.first(where:{selection.contains($0.id)}){
                     Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
@@ -347,17 +362,6 @@ struct Library:View {
                 }
 
                 }
-            }
-            if nas.target != nil{
-                HStack{
-                    if nas.busy{ProgressView().controlSize(.small)}
-                    let pending=rows.filter{!locked($0.id) && $0.samples>0 && !$0.localOnly && !nas.synced($0.id,revision:$0.revision)}.count
-                    let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
-                    Text(nas.busy || nas.completion.isEmpty ? status:nas.completion+" · "+status)
-                    Spacer()
-                    if pending>0{Text("\(pending) unverified").foregroundStyle(.orange)}
-                    if let last=nas.last{Text("Last sync \(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}
-                }.font(.callout).foregroundStyle(TileInk.secondary)
             }
         }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
     }
@@ -395,10 +399,10 @@ struct Library:View {
         let sent=nas.synced(r.id,revision:r.revision)
         let sending=id != nil && nas.transferring==id
         let failure=id != nil && nas.failedID==id
-        let symbol=locked(r.id) ? "record.circle.fill":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
+        let symbol=locked(r.id) ? "circle.fill":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
         let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync · "+(nas.last?.formatted() ?? ""):"Sync pending or unverified. Choose Sync now."
         let tint:Color=locked(r.id) ? Ink.efficiency:sending ? aqua:failure ? .red:sent ? Ink.efficiency:.orange
-        return Image(systemName:symbol).symbolEffect(.pulse,isActive:sending).foregroundStyle(tint).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
+        return Image(systemName:symbol).font(locked(r.id) ? .system(size:7):.body).symbolEffect(.pulse,isActive:sending).foregroundStyle(tint).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
     private func recordingHeading(_ r:Recording)->some View{
         HStack(spacing:7){
@@ -419,7 +423,7 @@ struct Library:View {
             if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
             if locked(r.id){
                 Spacer()
-                Text(r.id==info(16)||r.id==info(18) && flag(15) ? "● Recording":"● Session").foregroundStyle(Ink.efficiency).font(.caption)
+                Text(r.id==info(16)||r.id==info(18) && flag(15) ? "Recording":"Session").foregroundStyle(Ink.efficiency).font(.caption)
             }
             if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
         }
@@ -429,9 +433,9 @@ struct Library:View {
             Button{expanded=expanded==r.id ? nil:r.id}label:{
                 Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
             }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
-            Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
-            Spacer()
-            Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
+            Text(num(r.peak,2)+" W peak").foregroundStyle(aqua).frame(width:135,alignment:.leading)
+            Spacer().frame(maxWidth:130)
+            Text(r.samples.formatted()+" samples").monospacedDigit().foregroundStyle(TileInk.secondary).readingColumn(115,alignment:.leading)
         }
     }
     private func recordingTime(_ r:Recording)->String{
@@ -456,7 +460,7 @@ struct Library:View {
                 .help(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
-                Text(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(122)
+                Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(105)
             }
         }.contentShape(Rectangle())
         .onTapGesture(count:2){if editing==nil{expanded=expanded==r.id ? nil:r.id}}
@@ -510,7 +514,7 @@ struct Library:View {
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
-        }.card(tint:locked(r.id) ? Ink.efficiency:open ? aqua:.clear,verticalPadding:12)
+        }.card(tint:locked(r.id) ? Ink.efficiency:open ? aqua:.clear,verticalPadding:10)
         .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:editing==r.id ? 0.8:open ? 0.55:0),lineWidth:selected ? 2:1.5))
         .contextMenu{secondaryActions(r)}
         .padding(.bottom,open ? 12:0)
@@ -518,18 +522,18 @@ struct Library:View {
     var body:some View{
         VStack(spacing:8){
             actions
-            if !selection.isEmpty,let reason=blockReason,countdown==0 {
+            if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
             }
             if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
-            if countdown>0{
-                HStack{
-                    Text("Removing \(targets.count) recording(s) in \(countdown) seconds…").monospacedDigit()
-                    Spacer()
-                    Button("Undo"){cancelRemoval()}.buttonStyle(.borderedProminent)
-                }
-            }else if !notice.isEmpty{
+            if !notice.isEmpty{
                 HStack{Text(notice);Spacer();Button("Dismiss",systemImage:"xmark"){notice=""}.labelStyle(.iconOnly)}
+                    .task(id:removalNotice){
+                        let message=notice
+                        guard message.hasPrefix("Removed "),!message.contains("skipped") else{return}
+                        do{try await Task.sleep(for:.seconds(3))}catch{return}
+                        if !Task.isCancelled && notice==message{notice=""}
+                    }
             }
             ScrollViewReader{proxy in
                 ScrollView{
@@ -539,7 +543,7 @@ struct Library:View {
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
-        .onDisappear{commit();cancelRemoval()}
+        .onDisappear{commit()}
         .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
         .sheet(item:$mergeRequest){request in
             MergeSheet(sources:request.sources){path in
@@ -553,7 +557,7 @@ struct Library:View {
             }
         }
         .confirmationDialog("Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
-            Button("Delete",role:.destructive){scheduleRemoval()}
+            Button("Delete",role:.destructive){remove()}
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
         .task{

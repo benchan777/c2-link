@@ -27,7 +27,7 @@ enum Midnight {
   static let second = rgb(0x252321)
   static let border = rgb(0x2A3541)
   static let label = rgb(0xE6EBF0)
-  static let detail = rgb(0xABB9C7)
+  static let detail = rgb(0xA5B6C8)
 }
 
 enum TileInk: ShapeStyle {
@@ -217,12 +217,18 @@ struct SettingsSection<Content:View>:View {
     let icon:String
     @ViewBuilder let content:()->Content
     @AppStorage private var expanded:Bool
+    private var options:AnyView?
+    init<Options:View>(title:String,icon:String,@ViewBuilder options:()->Options,@ViewBuilder content:@escaping ()->Content){
+        self.init(title:title,icon:icon,content:content)
+        self.options=AnyView(options())
+    }
     init(title:String,icon:String,@ViewBuilder content:@escaping ()->Content){
         self.title=title;self.icon=icon;self.content=content
         _expanded=AppStorage(wrappedValue:true,"settings.expanded."+title)
     }
     var body:some View {
         VStack(alignment:.leading,spacing:12){
+            HStack(spacing:8){
             Button{expanded.toggle()}label:{
                 HStack{
                     Label {
@@ -231,9 +237,11 @@ struct SettingsSection<Content:View>:View {
                         Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
                     }
                     Spacer()
-                    Image(systemName:expanded ? "chevron.down":"chevron.right").foregroundStyle(TileInk.secondary)
+                    Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded":"Collapsed")
+            if let options{options}
+            }
             if expanded{
                 Divider()
                 content()

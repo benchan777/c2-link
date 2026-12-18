@@ -1,4 +1,4 @@
-# C2 Link 2.15
+# C2 Link · macOS 2.16 and Android 2.15
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
@@ -54,3 +54,11 @@ On macOS the app scene owns the compact toolbar, graph and comparison windows, s
 - Axis limits and smoothing affect presentation only. The graph reads energy from the selected CSV row and compares it with the final recorded energy. The interval summary subtracts the starting reading. A meter total can differ from the integrated CSV total.
 
 Android runs [Robolectric Compose checks](android/ci/README.md) with synthetic samples. Verify final installed APK behavior on the Pixel. Distribution uses the existing C2 Link signing identities.
+
+### Investigating Bluetooth drops on Mac
+
+Open **Settings → Diagnostics → Connection log and checks**. Clear the log before reproducing the problem. After the graph shows gaps, choose **Save report** or **Copy report**. The preview shows the newest 80 events. Freeze view pauses the preview only. The report includes up to 4,096 recent events in memory, current session timing and the OS version. It omits device identifiers, raw packets and electrical readings. The USB report is separate.
+
+Compare EXCLUDED intervals with nearby poll schedule offsets, timer delays, blocked writes, retries, notification chunks, checksum failures, signal strength and disconnects. A long interval can occur without a disconnect. A reply after a retry cannot be assigned to an earlier poll with certainty. No energy is estimated during gaps.
+
+Removing one or more completed recordings takes effect at confirmation. Original Mac CSVs stay on disk. When sync is configured the removal propagates on the next sync.

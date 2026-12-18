@@ -68,6 +68,22 @@ static int phase,remaining,retries;
 static double deadline,last,replyDelay;
 static unsigned long long expiredPolls,blockedPolls;
 static C2_Frames queues[16];
+#include "bluetooth_log.h"
+#define BLE_NOTE(t,...) bleEvent((t),liveRSSI,signalAt ? (t)-signalAt : -1,__VA_ARGS__)
+static void bleError(const char *event,NSError *error){
+ double t=now();
+ if(error)ble.errors++;
+ BLE_NOTE(t,"%s code=%ld phase=%d",event,(long)[error code],phase);
+}
+static NSString *bleSummary(void){
+ return fmt:@"%llu polls · %llu replies · %llu excluded intervals · %llu retries\n%llu blocked ticks · %llu checksum failures · %llu Bluetooth errors",
+    ble.polls,ble.replies,ble.gaps,ble.retries,ble.blocked,ble.bad,ble.errors];
+}
+static NSString *bleText(unsigned limit){
+ NSMutableString *text=[NSMutableString string];
+ for(unsigned i=0;i<limit && *bleLine(i);i++)[text appendFormat:@"%s\n",bleLine(i)];
+ return text;
+}
 static uint64_t usbID;
 static double lastWatch;
 static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
@@ -125,6 +141,7 @@ static C2Controller *controller;
 }
 -(void)pauseSession:(id)sender{
  setPaused(&stats,!stats.paused,now());flushSnapshot();
+ double t=now();BLE_NOTE(t,"%s",stats.paused?"Paused":"Resumed");
 
 
  if(phase==C2_Live&&!stalled){
@@ -153,6 +170,7 @@ static C2Controller *controller;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
  plotReset();
  resetSession(&stats,sender!=nil,now());
+ double t=now();BLE_NOTE(t,"Session reset");
 
 
  if(stats.paused&&phase==C2_Live){put(&status,@"Session paused   ·   Select Resume session to begin");}
@@ -216,9 +234,10 @@ static C2Controller *controller;
  put(&signalField,@"Signal    —");
 }
 -(void)peripheral:(CBPeripheral*)p didReadRSSI:(NSNumber*)rssi error:(NSError*)error{
- if(p!=meter||phase!=C2_Live||error||!rssi)return;
+ if(p!=meter||phase!=C2_Live)return;
+ if(error || !rssi){bleError("RSSI unavailable",error);return;}
  int db=[rssi intValue],q=quality(db);if(!q)return;
- signalAt=now();liveRSSI=db;
+ signalAt=now();liveRSSI=db;BLE_NOTE(signalAt,"Signal update");
  NSString *names[]={@"—",@"Weak",@"Fair",@"Good",@"Strong"};
 
  put(&signalField,fmt:@"Signal    %d dBm    ·    %@",db,names[q]]);
@@ -237,6 +256,7 @@ static C2Controller *controller;
  if(off(@"NoRetry")){[self stop:@"Disconnected. Select a meter to reconnect."];return;}
  if(!retryAllowed(remembered,++retries)){[self stop:@"Could not connect. Check the meter and scan again."];return;}
  phase=C2_Retry;deadline=now()+backoff(retries);
+ double t=now();BLE_NOTE(t,"Retry %d in %.1f s",retries,deadline-t);
  put(&status,fmt:@"Connection lost   ·   Retrying the same meter (attempt %d)…",retries]);
  if([central state]==5&&[meter state]!=0)[central cancelPeripheralConnection:meter];
 }
@@ -268,6 +288,7 @@ static C2Controller *controller;
  }
 }
 -(void)centralManagerDidUpdateState:(CBCentralManager*)c{
+ double t=now();BLE_NOTE(t,"Bluetooth state %ld (5 = powered on)",(long)[c state]);
  if(meter)reportLinkLoss();
  if((phase==C2_Radio||(remembered&&meter))&&sessionUID&&[c state]!=2&&[c state]!=3){
   [self waiting];detachMeter(NO);
@@ -326,23 +347,24 @@ static C2Controller *controller;
  if(autoScan&&known){selected=index;[self toggle:nil];}
 }
 -(void)begin{
+ double t=now();BLE_NOTE(t,"Connect attempt %d",retries+1);
  replyDelay=-1;expiredPolls=blockedPolls=0;
  writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);clearChannels();
  put(&status,remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…");[central connectPeripheral:meter options:nil];
 }
 -(void)toggle:(id)sender{
- if(meter||phase==C2_Radio){suspended=1;if(recording)[self finishRecording];[self stop:@"Disconnected."];return;}
+ if(meter||phase==C2_Radio){bleError("User disconnect",nil);suspended=1;if(recording)[self finishRecording];[self stop:@"Disconnected."];return;}
  if(gate.failed){put(&problem,@"Retry the previous save before connecting.");return;}
  NSInteger i=selected;if(i<0)return;
  suspended=reconnectTimeout=0;autoScan=0;remembered=0;[central stopScan];meter=[[devices objectAtIndex:i] retain];retries=0;
  [self begin];
 }
--(void)centralManager:(CBCentralManager*)c didFailToConnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase==C2_Connecting)[self lost];}
--(void)centralManager:(CBCentralManager*)c didDisconnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase!=C2_Retry)[self lost];}
+-(void)centralManager:(CBCentralManager*)c didFailToConnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase==C2_Connecting){bleError("Connect failed",e);[self lost];}}
+-(void)centralManager:(CBCentralManager*)c didDisconnectPeripheral:(CBPeripheral*)p error:(NSError*)e{if(p==meter&&phase!=C2_Retry){bleError("Disconnected",e);[self lost];}}
 -(void)centralManager:(CBCentralManager*)c didConnectPeripheral:(CBPeripheral*)p{
  if(p==meter&&phase==C2_Retry){[c cancelPeripheralConnection:p];return;}
  if(p!=meter||phase!=C2_Connecting)return;
- phase=C2_Discover;deadline=now()+8;[p setDelegate:self];[p discoverServices:@[[CBUUID UUIDWithString:@"FFF0"]]];
+ bleError("Connected",nil);phase=C2_Discover;deadline=now()+8;[p setDelegate:self];[p discoverServices:@[[CBUUID UUIDWithString:@"FFF0"]]];
 }
 -(void)peripheral:(CBPeripheral*)p didDiscoverServices:(NSError*)e{
  if(p!=meter||phase!=C2_Discover)return;
@@ -378,12 +400,16 @@ static C2Controller *controller;
 -(void)peripheral:(CBPeripheral*)p didWriteValueForCharacteristic:(CBCharacteristic*)ch error:(NSError*)e{
  if(p!=meter||ch!=tx||phase<C2_Identify||phase>C2_Live)return;
  if(!e){writeFailures=0;return;}
+ bleError("Write failed",e);
  if(phase==C2_Live&&++writeFailures<3){pollClock.pending=0;return;}
  [self recover:[e localizedDescription]];
 }
 -(void)display:(C2_Sample)s payload:(const uint8_t*)p{
  linkHadReading=YES;
  last=now();replyDelay=pollClock.pending ? (last-pollClock.sent)*1000:-1;retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
+ ble.replies++;
+ BLE_NOTE(last,"Reply #%llu after %.1f ms, first chunk %.1f ms, %u chunks / %u bytes%s",ble.polls,replyDelay,
+    ble.chunks?(ble.firstByte-pollClock.sent)*1000:-1,ble.chunks,ble.bytes,stats.paused?" (paused)":"");
  if(!remembered){
   NSString *uid=[[meter identifier]UUIDString];
   if(uid){
@@ -407,6 +433,17 @@ static C2Controller *controller;
  }
 
  int n1=stats.n-1,n0=n1;
+ if(n1>0){
+  Point cur=stats.points[n1];
+  double interval=cur.time-stats.points[n1-1].time;
+  if(cur.split && !cur.resumed && interval>0){
+   ble.gaps++;
+   BLE_NOTE(last,"EXCLUDED %.1f ms (%s), target %.0f ms, session gap #%llu",interval*1000,
+      cur.loss?"link interruption":"sample gap",intervalFor(rateIndex)*1000,stats.gaps);
+  }else if(!cur.resumed && interval>intervalFor(rateIndex)*1.5){
+   BLE_NOTE(last,"Long interval %.1f ms, target %.0f ms",interval*1000,intervalFor(rateIndex)*1000);
+  }
+ }
  while(n0>0&&!stats.points[n0].split&&stats.points[n1].time-stats.points[n0-1].time<=6)n0--;
  double dt=stats.points[n1].time-stats.points[n0].time;
  put(&status,dt>0?fmt:@"Live   ·   %.2f SPS received",(n1-n0)/dt]:@"Live   ·   Bluetooth");
@@ -471,18 +508,34 @@ static C2Controller *controller;
 
 }
 -(void)peripheral:(CBPeripheral*)p didUpdateValueForCharacteristic:(CBCharacteristic*)ch error:(NSError*)e{
- if(p!=meter||e||phase<C2_Identify||phase>C2_Live)return;
+ if(p!=meter||phase<C2_Identify||phase>C2_Live)return;
+ if(e){bleError("Notification failed",e);return;}
  int i=0;while(i<(int)[notify count]&&[notify objectAtIndex:i]!=ch)i++;
  if(i>=(int)[notify count])return;
  NSData *d=[ch value];const uint8_t *bytes=[d bytes];uint8_t f[261];C2_Frames *q=queues+i;
+ double received=now();
+ if(phase==C2_Live && pollClock.pending){
+  if(!ble.chunks)ble.firstByte=received;
+  ble.chunks++;ble.bytes+=(unsigned)[d length];
+ }
  for(NSUInteger j=0;j<[d length];j++){
-  C2_feed(q,bytes[j]);if(!C2_nextFrame(q,f))continue;
+  unsigned bad=q->badChecksums;
+  C2_feed(q,bytes[j]);int ready=C2_nextFrame(q,f);
+  if(q->badChecksums!=bad){
+   ble.bad+=q->badChecksums-bad;
+   BLE_NOTE(received,"Checksum failure on channel %d",i);
+  }
+  if(!ready)continue;
+  if(phase==C2_Live && (f[3]!=4 || !pollClock.pending))
+   BLE_NOTE(received,"Ignored frame command=%u pending=%d",f[3],pollClock.pending);
   if(phase==C2_Identify&&f[3]==0){
    if(f[4]<2||f[5]!=10||f[6]!=3){[self stop:@"Device type is not C2 (778). No further requests sent."];return;}
    phase=C2_Handshake;deadline=now()+0.35;[self send:1];put(&status,@"C2 identified. Waiting for measurements…");
   }else if(phase==C2_Live&&f[3]==4&&pollClock.pending){
-   C2_Sample s={0};if(!C2_decode(f+5,f[4],&s)){[self stop:fmt:@"Unexpected data length %u (expected 199). Check firmware compatibility.",f[4]]];return;}
+   C2_Sample s={0};if(!C2_decode(f+5,f[4],&s)){BLE_NOTE(received,"Decode failed length=%u",f[4]);[self stop:fmt:@"Unexpected data length %u (expected 199). Check firmware compatibility.",f[4]]];return;}
    [self display:s payload:f+5];
+   double done=now();
+   if(done-received>0.05)BLE_NOTE(done,"Slow reading callback %.1f ms, manual=%d automatic=%d",(done-received)*1000,recording!=NULL,gate.active!=0);
   }
  }
 }
@@ -490,9 +543,14 @@ static C2Controller *controller;
  if(!modal)usbTick();watch();
  double t=now();
  if(phase==C2_Live){
+  if(ble.tick && t-ble.tick>0.1)BLE_NOTE(t,"Timer interval %.1f ms (expected 25 ms), modal=%d USB=%d",(t-ble.tick)*1000,modal,usbBusy);
+  ble.tick=t;
   int gap=silence(t-last);
-  if(gap==2){[self lost];return;}
+  if(gap==2){BLE_NOTE(t,"Silence timeout %.1f ms",(t-last)*1000);[self lost];return;}
   if(gap&&!stalled){
+   int partial=0;
+   for(int j=0;j<16;j++)partial+=queues[j].n;
+   BLE_NOTE(t,"Delayed %.1f ms, pending=%d, clearing %d buffered bytes",(t-last)*1000,pollClock.pending,partial);
    stalled=1;[self clear];
    put(&status,@"Readings delayed   ·   Waiting for the meter…");
    if(recording)put(&fileNotice,@"CSV open   ·   Waiting for data");
@@ -504,9 +562,16 @@ static C2Controller *controller;
   if(pollNow(&candidate,t,intervalFor(rateIndex))){
    // Avoid queuing writes while CoreBluetooth applies backpressure.
    if(([tx properties]&CBCharacteristicPropertyWriteWithoutResponse)&&![meter canSendWriteWithoutResponse]){
-    blockedPolls++;return;
+    blockedPolls++;ble.blocked++;
+    BLE_NOTE(t,"Write blocked by Bluetooth flow control");return;
    }
-   if(pollClock.pending)expiredPolls++;
+   if(pollClock.pending){
+    expiredPolls++;ble.retries++;
+    BLE_NOTE(t,"Expired #%llu after %.1f ms, %u chunks / %u bytes",ble.polls,(t-pollClock.sent)*1000,ble.chunks,ble.bytes);
+   }
+   ble.chunks=ble.bytes=0;ble.polls++;
+   double due=candidate.period==pollClock.period?pollClock.due:pollClock.sent+candidate.period;
+   BLE_NOTE(t,"Poll #%llu target %.0f ms, schedule offset %+.1f ms%s",ble.polls,candidate.period*1000,due?(t-due)*1000:0,due?"":" (manual)");
    pollClock=candidate;[self send:4];
   }
   return;
@@ -519,6 +584,8 @@ static C2Controller *controller;
    if([meter state]!=0){[central cancelPeripheralConnection:meter];deadline=t+1;return;}
    [self begin];break;
  case C2_Handshake:
+  ble.tick=t;
+  BLE_NOTE(t,"Live, target %.0f ms, write %s response",intervalFor(rateIndex)*1000,([tx properties]&4)?"without":"with");
   phase=C2_Live;last=t;linkHadReading=NO;
   // Let the next timer tick submit the first poll through the same flow-control check.
   pollClock=(Poll){.period=intervalFor(rateIndex),.due=t};
@@ -560,9 +627,11 @@ void c2action(int code){
  case 116:finishActivity();break;
  case 117:if(phase==C2_Live&&!pollClock.pending)pollClock.due=0;break;
  case 118:flushSnapshot();break;
+ case 120:bleClear();break;
  case 107:put(&problem,nil);break;
  default:if(code>=110&&code<115){
   rateIndex=code-110;
+  double t=now();BLE_NOTE(t,"Changed period to %.0f ms",intervalFor(rateIndex)*1000);
   [[NSUserDefaults standardUserDefaults]setInteger:rateIndex+1 forKey:@"C2RateIndex"];
  }else act(code);
  }
@@ -626,6 +695,10 @@ const char *c2info(int field){
   else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:@"Recording"):gate.candidate?@"Confirming":@"Waiting for activity";
   else v=@"Live";
   break;
+ case 26:v=bleSummary();break;
+ case 27:v=bleText(80);break;
+ case 28:v=fmt:@"C2 Link %@ · Bluetooth diagnostics · %@ · %@\n%@\nCurrent session: %llu samples, %.3f s active, %.3f s excluded (%.3f s link loss), %llu interruptions, %.0f ms target\n%llu events since clear. Newest first, up to %d. Times are seconds since the first logged event.\nReply times use the latest poll. Replies after retries may belong to an earlier request.\n%@",
+   [[NSBundle mainBundle]objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"test",[NSDate date],[[NSProcessInfo processInfo]operatingSystemVersionString],bleSummary(),stats.count,stats.seconds,stats.excluded,stats.linkSeconds,stats.losses,intervalFor(rateIndex)*1000,ble.count,BLELogCapacity,bleText(BLELogCapacity)];break;
  case 25:v=fmt:@"Poll retries %llu · Busy ticks %llu\nLatest request to reading  %@",expiredPolls,blockedPolls,replyDelay>=0?fmt:@"%.0f ms",replyDelay]:@"—"];break;
  case 22:v=linkHadReading?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
  case 20:
