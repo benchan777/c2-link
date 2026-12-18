@@ -6,3 +6,6 @@
 -keepnames class app.c2link.monitor.PowerWidget
 -keep class app.c2link.monitor.MeterWidget { *; }
 -keep class app.c2link.monitor.MeterTile { *; }
+-keep class app.c2link.monitor.KmBridge { *; }
+-keep class app.c2link.monitor.KmProgress { boolean report(int,int); }
+-keep class app.c2link.monitor.KmModel { public <init>(android.app.Application); }

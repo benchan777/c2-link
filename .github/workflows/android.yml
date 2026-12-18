@@ -7,7 +7,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -16,6 +16,7 @@ jobs:
         with:
           gradle-version: '9.4.1'
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi i686-linux-android
       - run: gradle -p android assembleRelease --configuration-cache -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" --console=plain
       - name: Check optimized APK and startup classes
         run: |

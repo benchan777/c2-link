@@ -10,6 +10,9 @@ expected=plistlib.loads((Path(__file__).resolve().parents[1]/"mac/Info.plist").r
 for key in ("CFBundleShortVersionString","CFBundleVersion"):
  assert plistlib.loads(info)[key]==expected[key]
 res=z.read(prefix+'_CodeSignature/CodeResources')
+helper=prefix+'MacOS/offline-log'
+assert z.getinfo(helper).external_attr>>16&0o111
+assert struct.unpack_from('<II',z.read(helper))==(0xfeedfacf,0x100000c)
 b=z.read(prefix+'MacOS/C2 Link')
 assert struct.unpack_from('<II',b)==(0xfeedfacf,0x100000c)
 

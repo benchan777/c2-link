@@ -5,12 +5,14 @@ plugins {
 android {
     namespace 'app.c2link.monitor'
     compileSdk 37
+    sourceSets.main.jniLibs.srcDir("build/km/libs")
+    sourceSets.main.assets.srcDir("build/km/assets")
     defaultConfig {
         applicationId 'app.c2link.monitor'
         minSdk 33
         targetSdk 37
-        versionCode 25
-        versionName "2.15"
+        versionCode 26
+        versionName "2.17"
     }
     buildTypes {
         release {
@@ -58,4 +60,15 @@ tasks.withType(Test).configureEach {
     systemProperty 'robolectric.offline', 'true'
     maxHeapSize = '2g'
     maxParallelForks = 1
+}
+
+// The fixture and Compose tests also run without an NDK.
+def kmNative = tasks.register("buildKmNative", Exec) {
+    workingDir rootDir.parentFile
+    commandLine 'bash','km/build.sh','android'
+    inputs.dir('../km')
+    outputs.dirs('build/km/libs','build/km/assets')
+}
+tasks.configureEach {
+    if (name in ['mergeReleaseJniLibFolders','mergeReleaseAssets','mergeDebugJniLibFolders','mergeDebugAssets','generateReleaseLintVitalReportModel','lintVitalAnalyzeRelease','generateReleaseLintModel','lintAnalyzeRelease']) dependsOn kmNative
 }

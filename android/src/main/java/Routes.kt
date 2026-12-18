@@ -68,6 +68,7 @@ class Routes {
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
     if(title=="Recording sync"){SyncSheet(h,::close);return}
+    if(title=="KM003C"){KmScreen(h,::close);return}
     if(title=="USB recordings"||title=="Bluetooth experiment"){
         Transfer(h,title=="USB recordings",::close);return
     }
@@ -331,6 +332,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
             // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
             Text(h.routes.title,style=MaterialTheme.typography.headlineSmall)
+            if(usb)FilledTonalButton({h.routes.show("KM003C")},enabled=!busy){Text("POWER-Z KM003C · Import and saved recordings")}
             Text(if(usb)"Retrieve recordings saved locally on the C2 Pro. Connect its PC port via USB. Both originals stay on the meter. Existing imports open without a second copy." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
             Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
             Text(status)

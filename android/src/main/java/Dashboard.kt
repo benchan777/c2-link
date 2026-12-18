@@ -516,6 +516,7 @@ private fun entry(h:Home,f:File):Entry {
    }
    marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
+      if(!selecting)item{TextButton({h.routes.show("KM003C")}){Text("KM003C · Local USB recordings")}}
      if(rows.isEmpty())item{Small("No matching recordings. Record a session or import from USB.")}
      items(rows,key={it.file.name}){e->
        val f=e.file

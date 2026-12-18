@@ -42,6 +42,7 @@ public class Home extends androidx.activity.ComponentActivity {
   super.onCreate(saved);prefs=getSharedPreferences("c2",0);
   if(saved!=null)pendingReport=saved.getString("report");
   if(saved!=null)routes.setGraphPath(saved.getString("graph",""));
+  if((saved!=null&&saved.getBoolean("km"))||(saved==null&&android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(getIntent().getAction())))routes.show("KM003C");
   tried=saved!=null&&saved.getBoolean("tried");if(saved!=null&&saved.containsKey("save"))saving=new File(Exports.folder(this),saved.getString("save"));
   model=new androidx.lifecycle.ViewModelProvider(this).get(MonitorModel.class);
   Synology.INSTANCE.start(this);
@@ -49,7 +50,8 @@ public class Home extends androidx.activity.ComponentActivity {
   refresh();bindService(new Intent(this,Monitor.class),binding,BIND_AUTO_CREATE);
   if(!prefs.getBoolean("asked",false)&&(!allowed()||checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)){prefs.edit().putBoolean("asked",true).apply();permissions();}
  }
- public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
+ public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("km","KM003C".equals(routes.getTitle()));out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
+ protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())&&routes.getTitle().isEmpty())routes.show("KM003C");}
  protected void onStart(){super.onStart();Synology.INSTANCE.foreground(true);visible=true;update.run();}
  protected void onResume(){super.onResume();external=false;automatic();}
  boolean disconnectOnLeave(){

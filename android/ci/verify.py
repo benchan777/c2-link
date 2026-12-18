@@ -29,9 +29,22 @@ for prefix in ("package: name='app.c2link.monitor'", "launchable-activity: name=
         sys.exit("Missing " + prefix)
 if "application-debuggable" in info:
     sys.exit("Debuggable release")
-required = {b"Lapp/c2link/monitor/Home;", b"Landroidx/work/impl/WorkDatabase_Impl;",
+required = {b"Lapp/c2link/monitor/KmBridge;", b"Lapp/c2link/monitor/KmProgress;",b"Lapp/c2link/monitor/Home;", b"Landroidx/work/impl/WorkDatabase_Impl;",
             b"Landroidx/work/impl/WorkDatabase;", b"Lapp/c2link/monitor/MonitorModel;"}
 with zipfile.ZipFile(apk) as archive:
+    for abi in ("arm64-v8a", "x86_64", "armeabi-v7a", "x86"):
+        lib = archive.read(f"lib/{abi}/libkmphone.so")
+        if lib[:4] != b"\x7fELF" or b"Java_app_c2link_monitor_KmBridge_read" not in lib:
+            sys.exit(f"Missing KM003C bridge for {abi}")
+        wide = lib[4] == 2
+        offset = struct.unpack_from("<Q" if wide else "<I", lib, 32 if wide else 28)[0]
+        size, count = struct.unpack_from("<HH", lib, 54 if wide else 42)
+        for i in range(count):
+            header = offset + i * size
+            if struct.unpack_from("<I", lib, header)[0] == 1:
+                alignment = struct.unpack_from("<Q" if wide else "<I", lib, header + (48 if wide else 28))[0]
+                if alignment < 16384:
+                    sys.exit(f"KM003C library lacks 16 KB alignment for {abi}")
     if archive.testzip() is not None:
         sys.exit("Invalid APK CRC")
     for name in archive.namelist():

@@ -2,6 +2,14 @@
 
 Use this path by default. Neither a push nor a tag starts a build. Batch changes on main and build once when ready. No runner registration or GitHub Actions minutes are required. GitHub Releases is still the download host.
 
+## KM003C build dependencies
+
+Use Rust stable 1.97 or later with rustup, Git and Python 3.9+. The first build needs network access to fetch the [pinned KM003C transport](https://github.com/benchan777/km003c-recordings/tree/c39974cfd63111245c5a021e4a368076fb8a7e0c) and locked Cargo dependencies. Gradle offline mode only controls Gradle downloads. The transport includes the modified km003c-rs library under MIT or Apache 2.0. Both license files ship with the applications.
+
+- On Mac run `rustup target add aarch64-apple-darwin`. The build embeds the offline-log executable and signs it before the outer bundle.
+- On Android set ANDROID_NDK_HOME to the NDK r30 directory and run `rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi i686-linux-android`. The release must include all four native libraries. For JVM tests alone use `gradle -p android testDebugUnitTest -x buildKmNative`.
+- For conversion tests alone run `rustc --edition=2024 --test km/project.rs -o /tmp/km-project-tests && /tmp/km-project-tests`.
+
 ## Plan and build
 
 Use a clean checkout, Python 3.9+, Git, a C compiler and JDK 21. The shared tests use both C and Java. Use a full clone with tags for automatic selection. The GitHub CLI needs read access for planning and release write access only for publishing.

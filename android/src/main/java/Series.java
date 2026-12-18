@@ -36,7 +36,7 @@ final class Series {
    }
   }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
  }
- boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
+ boolean knownCadence=false;boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
  int size;long end;double span,left;int at;
  static Series load(File file,File cache,long length)throws IOException{
   Series s=new Series();File temp=File.createTempFile("trace-",".tmp",cache);
@@ -128,7 +128,7 @@ final class Series {
  }
  long time(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP);}
  long raw(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP+56);}
- boolean gap(int i){return joins.get(i)||!(regular&&size>2)&&i>0&&raw(i)-raw(i-1)>1500;}
+ boolean gap(int i){return joins.get(i)||!(regular&&(size>2||knownCadence))&&i>0&&raw(i)-raw(i-1)>1500;}
  double value(int i,int k){
   ByteBuffer b=pages.get(i/PAGE);int p=i%PAGE*STEP;
   if(k<3)return b.getDouble(p+8+8*k);

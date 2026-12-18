@@ -319,12 +319,31 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 }
 
 @Composable internal fun Viewer(h:Home,file:File,back:()->Unit){
+    val km=file.parentFile?.parentFile==File(h.filesDir,"km003c")
+    var alternate by remember(file){mutableStateOf<Series?>(null)}
+    var events by remember(file){mutableStateOf(emptySet<Int>())}
+    var uncertain by remember(file){mutableStateOf(emptySet<Int>())}
     val length=rememberSaveable(file){file.length()}
     var data by remember(file){mutableStateOf<Series?>(null)}
     var failed by remember{mutableStateOf(false)}
     LaunchedEffect(file){
-        try{ data=withContext(Dispatchers.IO){runInterruptible{Series.load(file,h.cacheDir,length)}} }
+        try{
+            if(km){
+                val dir=file.parentFile
+                alternate=withContext(Dispatchers.IO){
+                    val raw=File(dir,"Original.csv")
+                    Series.load(raw,h.cacheDir,raw.length()).apply{knownCadence=true}
+                }
+                fun marks(name:String):Set<Int>{
+                    val list=org.json.JSONArray(File(dir,name).readText())
+                    return (0 until list.length()).map{list.getInt(it)}.toSet()
+                }
+                events=marks("events");uncertain=marks("uncertain")
+            }
+            data=withContext(Dispatchers.IO){runInterruptible{Series.load(file,h.cacheDir,length).apply{if(km)knownCadence=true}}}
+        }
         catch(e:java.io.IOException){failed=true}
+        catch(e:org.json.JSONException){failed=true}
     }
     Scaffold{padding->
         Column(Modifier.padding(padding).padding(horizontal=12.dp).fillMaxSize()){
@@ -332,13 +351,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             if(s==null){
                 TextButton(back){Text("Back")}
                 Text(if(failed)"Could not read this recording." else "Loading samples…")
-            }else RecordingGraph(h,file,s,back)
+            }else RecordingGraph(h,file,s,alternate,events,uncertain,back)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
-@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,s:Series,back:()->Unit){
+@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,back:()->Unit){
+    var original by rememberSaveable(file){mutableStateOf(false)}
+    val s=if(original && alternate!=null)alternate else processed
     val tint=plotInk
     val paper=panel
     val guide=MaterialTheme.colorScheme.onSurface
@@ -421,8 +442,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
-            Text(h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
-            if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
+            Text(if(alternate!=null)"KM003C · USB" else h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
+            if(alternate!=null)Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
+            else if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
         if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(158.dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
@@ -432,6 +454,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         Box{
             IconButton({more=true}){Icon(Icons.Default.MoreVert,"Viewer options")}
             DropdownMenu(more,{more=false}){
+                if(alternate!=null)DropdownMenuItem({Text(if(original)"Use processed counters" else "Show original magnitudes")},{original=!original;more=false})
                 DropdownMenuItem({Text("Chart")},{more=false;settings=true})
                 DropdownMenuItem({Text(if(full)"Restore" else "Expand")},{more=false;full=!full})
                 if(!inline)DropdownMenuItem({Text(if(smooth)"Use raw samples" else "Smooth traces")},{more=false;smoothing(!smooth)})
@@ -442,6 +465,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }
     }
+    if(alternate!=null && events.isNotEmpty())Text(if(index in uncertain)"Uncertain counter change" else if(index in events)"Counter event" else "${events.size} counter events · ${uncertain.size} uncertain",style=MaterialTheme.typography.labelSmall)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
     val w=Window(left,span)

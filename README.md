@@ -1,6 +1,16 @@
-# C2 Link · macOS 2.16 and Android 2.15
+# C2 Link · macOS and Android 2.17
 
-C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
+C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. It also imports completed POWER-Z KM003C recordings over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
+
+## POWER-Z KM003C recordings
+
+1. Finish recording on the KM003C. Connect its **HID/PC** port using a USB data cable and close any other meter app.
+2. Open **Recordings → KM003C**. Choose the meter if more than one is attached. On Android tap **Check KM003C** to request access when needed.
+3. Select **Import**. After validation the local copy appears under **Saved locally**. The original stays on the meter. You can disconnect it and reopen the graph, export a file or delete the local copy.
+4. Compare **Processed** with **Original magnitudes** in the graph. Android places the switch under Viewer options. Raw/Smooth controls line rendering separately. Processing estimates total throughput across resets and temporary counter drops. An uncertain event means the true increment is unknown. These estimates cannot recover missing measurements.
+5. **CSV** always uses the processed values. **JSON** preserves signed samples, direction and the independent meter totals. Those totals can differ from the last sample. The graph uses elapsed time because the meter does not supply a capture date. Unknown intervals allow JSON export only.
+
+KM003C imports are local and separate from C2 Pro sync, library merges and live Bluetooth monitoring. The KM003C USB diagnostics show transfer status and counts. If a transfer fails, reconnect, refresh the catalog and select the entry again.
 
 ## Monitor and recording viewer
 
