@@ -714,6 +714,7 @@ double c2device(int i,int field){
  MeterSlot s=shown[i];return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
 }
 double c2metric(int group,int k){
+ if(group==9)return autoFD>=0&&committed?(k==0?acceptedRows:tail.mah-origin.mah):0;
  if(group==8)return autoFD>=0&&committed?(k==0?tail.ms-origin.ms:tail.wh-origin.wh):0;
  if(group==7){
   if(k<4)return c2live()?recentMetric(&stats,k):NAN;

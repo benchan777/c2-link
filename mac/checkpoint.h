@@ -106,7 +106,7 @@ static void restoreActivity(void){
  stats=restored;stats.wh=wh;stats.mah=mah;stats.active=0;
  if([d[@"paused"] boolValue])setPaused(&stats,1,now());
  sessionBase=(Base){1,0,0,llround(end*1000)-elapsed,elapsed};
- historyFile=copy;autoFD=fd;committed=size;digest=hash;savedWall=wall;
+ historyFile=copy;autoFD=fd;acceptedRows=restored.count;committed=size;digest=hash;savedWall=wall;
  origin=(Reading){sessionBase.origin};tail=(Reading){llround(end*1000),0,0,0,wh,mah};
  gate.active=1;gate.previous=gate.power=tail.ms;
  put(&autoPath,protectedPath);remember(autoPath);

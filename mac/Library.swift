@@ -149,9 +149,14 @@ actor PreviewCache{
 }
 struct Library:View {
     @EnvironmentObject private var desk:Desk
+    @State private var syncFilter=0
     @State private var sourceFilter="All"
     private func matches(_ r:Recording)->Bool{
         let kind=locked(r.id) ? "BLE":r.origin
+        if syncFilter != 0 {
+            let synced = !locked(r.id) && nas.synced(r.id,revision:r.revision)
+            if synced != (syncFilter==1){return false}
+        }
         switch sourceFilter{
         case "C2 Pro":return kind=="BLE" || kind=="USB"
         case "Bluetooth":return kind=="BLE"
@@ -161,8 +166,8 @@ struct Library:View {
         }
     }
     private func openGraph(_ row:Recording){
-        if KMStore.owns(row.id){KMStore.open(row.id){desk.viewMeter($0)}}
-        else{c2open(row.id)}
+        if KMStore.owns(row.id) && UserDefaults.standard.bool(forKey:"km.untimed."+row.id){KMStore.open(row.id){$0.save(true)}}
+        else{desk.showRecording(row.id)}
     }
     @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
@@ -190,6 +195,7 @@ struct Library:View {
         .sorted{a,b in
             if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
             switch sort{
+            case 4 where a.date != b.date:return a.date<b.date
             case 1 where a.energy != b.energy:return a.energy>b.energy
             case 2 where a.seconds != b.seconds:return a.seconds>b.seconds
             case 3 where a.peakMagnitude != b.peakMagnitude:return a.peakMagnitude>b.peakMagnitude
@@ -322,6 +328,9 @@ struct Library:View {
                 .onExitCommand{query="";searching=false}
         }
         Menu{
+            Picker("Sync status",selection:$syncFilter){
+                Text("Any status").tag(0);Text("Synced").tag(1);Text("Unverified").tag(2)
+            }
             Picker("Source",selection:$sourceFilter){
                 ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
             }.pickerStyle(.inline)
@@ -332,11 +341,11 @@ struct Library:View {
         Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
         Menu{
             Picker("Sort",selection:$sort){
-                Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
+                Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3);Text("Oldest").tag(4)
             }.pickerStyle(.inline)
         }label:{Image(systemName:"arrow.up.arrow.down")}
             .menuStyle(.button).menuIndicator(.hidden)
-            .help("Sort by "+["newest","energy","duration","peak"][sort])
+            .help("Sort by "+["newest","energy","duration","peak","oldest"][sort])
             .accessibilityLabel("Sort recordings")
     }
     @ViewBuilder private var syncBadge:some View{
@@ -481,7 +490,11 @@ struct Library:View {
                 }
                 recordingStats(r)
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
-            Sparkline(r:r).frame(width:preview,height:42)
+            Button{
+                if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
+                else if editing==nil{openGraph(r)}
+            }label:{Sparkline(r:r).frame(width:preview,height:42).contentShape(Rectangle())}
+                .buttonStyle(.plain).accessibilityLabel("Open graph")
                 .help(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
@@ -577,10 +590,14 @@ struct Library:View {
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
         .onDisappear{commit()}
+        .onChange(of:ordered().map(\.id)){_,ids in
+            selection.formIntersection(ids.filter{!locked($0)})
+            if let anchor,!selection.contains(anchor){self.anchor=nil}
+        }
         .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
         .sheet(item:$mergeRequest){request in
             MergeSheet(sources:request.sources){path in
-                selection=[];anchor=nil;query="";favorites=false;sourceFilter="All"
+                selection=[];anchor=nil;query="";favorites=false;sourceFilter="All";syncFilter=0
                 notice="Merged \(request.sources.count) recordings. Originals kept."
                 Task{
                     let r=await Task.detached{Recording(path)}.value
@@ -595,6 +612,19 @@ struct Library:View {
         }message:{Text(warning)}
         .task{
             while !Task.isCancelled {
+                let path=activeGraphPath()
+                if !path.isEmpty,let i=rows.firstIndex(where:{$0.id==path}){
+                    var r=rows[i]
+                    if path==info(18) && flag(15){
+                        r.samples=Int(c2metric(9,0));r.charge=c2metric(9,1)
+                        r.seconds=c2metric(8,0)/1000;r.energy=c2metric(8,1)
+                    }else{
+                        let g:Int32=path==info(16) ? 5:4
+                        r.samples=Int(c2metric(g,4));r.charge=c2metric(g,0)
+                        r.seconds=c2metric(g,3)/1000;r.energy=c2metric(g,1)
+                    }
+                    if r.samples>0 && r.samples != rows[i].samples{rows[i]=r}
+                }
                 let busy=c2busy() != 0
                 if usbWorking != busy {usbWorking=busy}
                 try? await Task.sleep(for:.milliseconds(300))
@@ -615,7 +645,7 @@ struct Library:View {
               let revisions=await Task.detached(priority:.utility){paths.map{MeterMerge.stamp($0)}}.value
               let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
               let origins=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.captureBytes)})
-              for (i,path) in paths.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || active.contains(path) || lastLocked.contains(path) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
+              for (i,path) in paths.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || (lastLocked.contains(path) && !active.contains(path)) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
                 let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path))
                 guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}

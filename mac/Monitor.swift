@@ -223,6 +223,7 @@ struct MeterCommands:View{
     }
 }
 struct MonitorPage:View{
+    @EnvironmentObject private var desk:Desk
     @ObservedObject private var km=KMModel.shared
     @AppStorage("liveScale") var scale:LiveScale = .auto
     @AppStorage("liveChannels") var bits=4
@@ -239,7 +240,7 @@ struct MonitorPage:View{
     @State private var pinned:Double?
     @State private var zoomSpan:Double?
     @State private var origin:Double?
-    @State private var expanded=false
+    @AppStorage("monitorExpanded") private var expanded=false
     @State private var gapHelp=false
     private var earliest:Double{c2plotCount()>0 ? c2plot(0,0,5):0}
     private var latest:Double{c2plotCount()>0 ? c2plot(c2plotCount()-1,0,0):0}
@@ -254,6 +255,7 @@ struct MonitorPage:View{
         c2plotHold(1);heldFraction=nil;pointer=nil
         pinned=min(latest,max(earliest+width,proposed))
         zoomSpan=width
+        seconds=width
     }
     private func navigate(_ event:NSEvent,_ anchor:Double,_ width:Double){
         guard c2plotCount()>1 else{return}
@@ -414,6 +416,10 @@ struct MonitorPage:View{
             if pinned != nil || heldFraction != nil {
                 Button("Return to live"){follow()}.buttonStyle(.borderedProminent).help("Follow live readings. Recording continues during inspection.")
             }
+            if !activeGraphPath().isEmpty {
+                Button("Open recording graph",systemImage:"chart.xyaxis.line"){desk.showRecording(activeGraphPath())}
+                    .labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Open the recording in a separate live window")
+            }
             Button(flag(16) ? "Retry save and reset":"Save and reset session",systemImage:"arrow.counterclockwise"){
                 resetEpoch=c2plotEpoch();reset=true
             }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Save and Reset finishes the session and clears the graph and totals. The meter stays connected.").disabled(flag(1) || (!flag(6) && !flag(16)))
@@ -458,12 +464,12 @@ struct MonitorPage:View{
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{interactiveGraph(date)}
                 }
-                    .frame(height:expanded ? max(320,height-155):bits.nonzeroBitCount>1 ? max(255,min(380,height*0.33)):max(158,min(212,height*0.18)))
+                    .frame(height:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
             }
         }.card()
     }
     func value(_ x:Double,_ places:Int,_ unit:String)->String{
-        x.isFinite ? num(x,places)+" "+unit:"—"
+        x.isFinite ? (x==0 ? "0":num(x,places))+" "+unit:"—"
     }
     var liveAverage:some View{
         VStack(alignment:.leading,spacing:9){

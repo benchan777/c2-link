@@ -69,8 +69,12 @@ final class Snapshot:@unchecked Sendable {
     let duration:Double
     let title:String
     let date:String
+    let meter:String,csv:Data
     let total:C2Totals
-    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB"){
+    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",metadata:(String,String,String,Data)?=nil){
+        if let metadata{(title,date,meter,csv)=metadata}else{
+        meter=km ? "":info(2)
+        csv=km ? Data():(c2graphData().map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data())
         if km {
             title=meterTitle;date="KM003C · USB · Elapsed time"
         }else{
@@ -78,6 +82,7 @@ final class Snapshot:@unchecked Sendable {
         let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
         title=names?[path].flatMap{$0.isEmpty ? nil:$0} ?? info(1)
         date=info(24)
+        }
         }
         ptr=handle
         count=Int(c2count(handle))
@@ -148,10 +153,10 @@ private actor Projector {
         return Traces(file,config)
     }
 }
-private let palette=[0x76ED91,0xFF974A,0x38DCE6,0xD5B4FF,0xFF8FAB,0x81AFFF].map(Midnight.rgb)
+private let palette=[0x76ED91,0xFF974A,0x38DCE6,0xD5B4FF,0xFFA5CD,0x81AFFF].map(Midnight.rgb)
 private let panel=Midnight.rgb(0x181F28)
 private let pale=Midnight.rgb(0xB2C0D2)
-private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? num(v,k==3 ? 6:4)+" "+units[k]:"—"}
+private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? (v==0 ? "0":num(v,k==3 ? 6:4))+" "+units[k]:"—"}
 private func durationLabel(_ s:Int)->String{
     if s>=3600{return "\(s/3600)h \(s/60%60)m \(s%60)s"}
     return s>=60 ? "\(s/60)m \(s%60)s":"\(s)s"
@@ -311,6 +316,12 @@ private struct WindowRange:Equatable{
 }
 struct GraphViewer:View {
     let processed:Snapshot,original:Snapshot?
+    let live:Bool
+    @State private var following=false
+    private func goLive(){
+        following=true;cursor=file.count-1;range=WindowRange(left:file.start,span:file.duration)
+        interval=nil;totals=nil
+    }
     let close:(()->Void)?
     let events:Set<Int>,uncertain:Set<Int>
     @State private var useOriginal=false
@@ -353,14 +364,15 @@ struct GraphViewer:View {
     @State private var range:WindowRange
     @State private var drag:WindowRange?
     @State private var worker=Projector()
-    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.dismiss) private var dismiss
     @State private var hover:Double?
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = []){
+    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false){
+        self.live=live;_following=State(initialValue:live)
         self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
-        _cursor=State(initialValue:Int(c2peak(file.ptr)))
+        _cursor=State(initialValue:live ? file.count-1:Int(c2peak(file.ptr)))
         _range=State(initialValue:WindowRange(left:file.start,span:file.duration))
     }
     private var mask:Int{solo ?? (bits & 63 == 0 ? 15:bits & 63)}
@@ -371,6 +383,7 @@ struct GraphViewer:View {
         return i
     }
     private func setRange(_ left:Double,_ span:Double){
+        following=false
         guard file.count>1 else{return}
         let n=min(file.duration,max(c2step(file.ptr),span))
         var start=min(file.start+file.duration-n,max(file.start,left))
@@ -387,6 +400,7 @@ struct GraphViewer:View {
     }
     private func fit(){setRange(file.start,file.duration);interval=nil;totals=nil}
     private func choose(_ i:Int){
+        following=false
         cursor=min(file.count-1,max(0,i))
         let t=file.at(cursor,6)
         if t<range.left || t>range.left+range.span{setRange(t-range.span/2,range.span)}
@@ -571,7 +585,7 @@ struct GraphViewer:View {
             if NSEvent.modifierFlags.contains(.shift){
                 let a=file.nearest(original.left+original.span*v.startLocation.x/width)
                 let b=file.nearest(original.left+original.span*v.location.x/width)
-                interval=min(a,b)...max(a,b);cursor=b;totals=nil
+                following=false;interval=min(a,b)...max(a,b);cursor=b;totals=nil
             }else{setRange(original.left-original.span*v.translation.width/width,original.span);cursor=snapped(range.left+range.span*v.location.x/width)}
         }.onEnded{_ in
             drag=nil
@@ -627,7 +641,7 @@ struct GraphViewer:View {
                 }
                 NSCursor.crosshair.set()
                 highlight=nil
-                hover=fraction
+                following=false;hover=fraction
                 if drag == nil { cursor=snapped(range.left + range.span * fraction) }
             }) { event, anchor, width in
                 guard !settings, file.count > 1 else { return }
@@ -693,6 +707,12 @@ struct GraphViewer:View {
                 if let chart{AxisLabels(traces:chart,stacked:stacked,right:true)}
             }.padding(.top,32)
             TimeLabels(times:times).padding(.leading,left).padding(.trailing,right)
+            if let chart,config.visible.allSatisfy({chart.axes[$0].present==0}){
+                HStack{
+                    Text("No available readings in this range")
+                    Button("Show power"){bits=4;solo=nil;fit()}
+                }
+            }
             strip(width,stripHeight)
         }.padding(10).background(panel,in:RoundedRectangle(cornerRadius:18))
         .overlay(RoundedRectangle(cornerRadius:18).stroke(Midnight.border))
@@ -731,8 +751,8 @@ struct GraphViewer:View {
                 }
             }.font(.callout).lineLimit(1).minimumScaleFactor(0.75)
             if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
-            if !info(2).isEmpty{
-                Text(info(2)+"   ·   Saved samples  "+num(file.total.wh,6)+" Wh  ·  "+num(file.total.mah,3)+" mAh")
+            if !file.meter.isEmpty{
+                Text(file.meter+"   ·   Saved samples  "+num(file.total.wh,6)+" Wh  ·  "+num(file.total.mah,3)+" mAh")
                     .font(.caption).help("Meter totals use the device’s internal counter. Sample totals use the downloaded readings.")
             }
         }.monospacedDigit()
@@ -801,13 +821,17 @@ struct GraphViewer:View {
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
         }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
-        .navigationTitle("Recording")
+        .navigationTitle(file.title)
+        .onChange(of:file.count){_,_ in if following{goLive()}}
         .toolbar{
-            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){if let close{close()}else{dismissWindow(id:"viewer")}}}
+            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){if let close{close()}else{dismiss()}}}
             ToolbarItemGroup(placement:.primaryAction){
+            if live{
+                Button(following ? "Following live":"Return to live"){goLive()}.disabled(following)
+            }
             if original==nil{
             Button("Open CSV",systemImage:"folder"){c2action(20)}
-            Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}}
+            Button("Save CSV",systemImage:"square.and.arrow.down"){file.saveCopy()}}
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
                     let w=1260-chart.margin(stacked,false)-chart.margin(stacked,true)
@@ -841,7 +865,7 @@ struct GraphViewer:View {
             case "0":fit()
             case "+","=":zoom(0.5,cursorAnchor,range)
             case "-":zoom(2,cursorAnchor,range)
-            case .escape:if settings{settings=false}else{if let close{close()}else{dismissWindow(id:"viewer")}}
+            case .escape:if settings{settings=false}else{if let close{close()}else{dismiss()}}
             default:
                 guard let n=Int(press.characters),(1...6).contains(n) else{return .ignored}
                 toggle(n-1)

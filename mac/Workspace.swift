@@ -46,14 +46,9 @@ func clockText(_ milliseconds:Double)->String{
     @Published var usb=false
     @Published var opening=false
     @Published var problem=""
-    @Published var meterGraph:KMFile?
-    func viewMeter(_ file:KMFile){
-        graph=nil
-        meterGraph=file
-        showGraph?()
-    }
-    @Published var graph:Snapshot?
-    var showGraph:(()->Void)?
+    var pending=[String:Snapshot]()
+    var showGraph:((String)->Void)?
+    func showRecording(_ path:String){showGraph?(viewerKey(path))}
     var serial:Int32=0
     var alarm=false,lowAlarm=false
     func go(_ n:Int32){c2action(n);sync()}
@@ -62,8 +57,14 @@ func clockText(_ milliseconds:Double)->String{
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
-            meterGraph=nil;graph=Snapshot(handle)
-            showGraph?()
+            let key=info(23).isEmpty ? UUID().uuidString:viewerKey(info(23))
+            let file=Snapshot(handle)
+            pending[key]=file
+            showGraph?(key)
+            Task{[weak self,weak file] in
+                try? await Task.sleep(for:.seconds(10))
+                if self?.pending[key] === file {self?.pending[key]=nil}
+            }
         }
         if page != p {if p==1{storageOrigin=page};page=p}
         if status != text{status=text}
@@ -90,7 +91,7 @@ func clockText(_ milliseconds:Double)->String{
     var body:some Scene{
         Window("C2 Link",id:"main"){
             Workspace(desk:desk,lifecycle:lifecycle).preferredColorScheme(theme)
-                .onAppear{MergeStore.recover();desk.showGraph={openWindow(id:"viewer")};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
+                .onAppear{MergeStore.recover();desk.showGraph={openWindow(id:"viewer",value:$0)};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
         }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
             CommandGroup(replacing:.appSettings){
@@ -107,9 +108,9 @@ func clockText(_ milliseconds:Double)->String{
                 Button("Diagnostics"){desk.go(4)}
             }
         }
-        Window("Recording",id:"viewer"){
-            ViewerHost(desk:desk).preferredColorScheme(theme)
-        }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact).restorationBehavior(.disabled)
+        WindowGroup("Recording",id:"viewer",for:String.self){ $key in
+            if let key{ViewerHost(key:key,desk:desk).preferredColorScheme(theme)}
+        }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact)
         WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
             if let items {
                 Comparison(rows:items).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
@@ -125,20 +126,6 @@ func clockText(_ milliseconds:Double)->String{
             HStack{Image(systemName:"bolt.fill");if !desk.power.isEmpty{Text(desk.power).readingColumn(78)}}
             .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         }
-    }
-}
-struct ViewerHost:View{
-    @ObservedObject var desk:Desk
-    @Environment(\.colorScheme) var scheme
-    var body:some View{
-        Group{
-            if let meter=desk.meterGraph{KMChart(source:meter).id(meter.id)}
-            else if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
-            else{ContentUnavailableView("Open a recording",systemImage:"chart.xyaxis.line")}
-        }.frame(minWidth:760,minHeight:580)
-         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
-         .tint(aqua)
-         .onDisappear{desk.meterGraph=nil;desk.graph=nil;c2action(50)}
     }
 }
 struct SignalMeter:View{

@@ -44,3 +44,25 @@ static Range measures(Series s,int l,int r){
  for(int i=l;i<=r;i++){double w=v[i].val[2];if(!isfinite(w))continue;count++;if(w>peak)peak=w;sum+=w;}
  return (Range){v[r].wh-v[l].wh,count?peak:NAN,count?sum/count:NAN,(v[r].ah-v[l].ah)*1000};
 }
+
+// Parse only the accepted suffix. Keep the old contiguous storage valid for in-flight renders.
+static int appendSeries(const Series *old,const char *csv,Series *out){
+ Series tail={0};
+ if(!old || !old->n || !parseCSV(NULL,csv,&tail))return 0;
+ int n=old->n;
+ if(tail.n>3000000-n || tail.v[0].raw<old->v[n-1].raw){free(tail.v);return 0;}
+ Sample *v=malloc((n+tail.n)*sizeof(Sample));
+ if(!v){free(tail.v);return 0;}
+ memcpy(v,old->v,n*sizeof(Sample));
+ *out=*old;out->v=v;
+ if(n==1)out->step=INFINITY;
+ int regular=n<3 || old->regular;
+ for(int i=0;i<tail.n;i++,n++){
+  v[n]=tail.v[i];v[n].t=fmax(v[n].raw,v[n-1].t+1);
+  double delta=v[n].t-v[n-1].t;
+  if(n>1&&delta!=out->step)regular=0;
+  out->step=fmin(out->step,delta);
+  if(v[n].val[2]>v[out->peak].val[2])out->peak=n;
+ }
+ out->n=n;out->regular=n>2&&regular;free(tail.v);return 1;
+}

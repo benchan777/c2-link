@@ -191,7 +191,7 @@ struct NasPanel:View {
     @State private var otp=""
     @State private var preview=""
     @State private var cleanup=false
-    @State private var expanded=true
+    @State private var expanded=false
     @State private var turningOff=false
     private var syncInfo:some View{
         SettingsInfo(title:"About sync",text:"Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.")
@@ -199,11 +199,12 @@ struct NasPanel:View {
     @State private var credentials=false
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
+            if expanded{
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
-                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);if let last=sync.last{Text(syncTimestamp(last)).help(last.formatted(date:.abbreviated,time:.standard))}else{Text("Never")}}
+
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
             if !sync.recent.isEmpty{
                 DisclosureGroup("Recent syncs on this Mac"){
@@ -212,9 +213,11 @@ struct NasPanel:View {
                     }
                 }
             }
+            }
         }label:{
             HStack{
-                Text("Synology File Station").bold()
+                Text("Connection details").bold()
+                if let last=sync.last{Text("Last synced "+syncTimestamp(last)).foregroundStyle(TileInk.secondary)}
                 Spacer()
                 if sync.current && !sync.busy{
                     Label("Up to date",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)

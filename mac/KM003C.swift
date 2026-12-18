@@ -347,7 +347,7 @@ struct KMPanel:View {
             Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:132,alignment:.trailing).help("Meter summary · processed totals may differ")
             if let path{
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
-                Button("Open"){KMStore.open(path){desk.viewMeter($0)}}.frame(width:75)
+                Button("Open"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}.frame(width:75)
             }else{
                 Button("Import"){model.start(device,[i])}.frame(width:183,alignment:.trailing)
             }
@@ -364,7 +364,7 @@ struct KMPanel:View {
             HStack{
                 Text(model.status).foregroundStyle(.secondary)
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
-                    Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){KMStore.open(path){desk.viewMeter($0)}}
+                    Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}
                 }
             }
             if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}

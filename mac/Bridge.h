@@ -37,3 +37,7 @@ int c2rssi(void);
 unsigned int c2plotEpoch(void);
 int c2plotBound(double time,int upper);
 void *kmSeries(const char *csv);
+void *c2graphData(void);
+void *c2librarySnapshot(const char *,void **,void **);
+void *c2appendSnapshot(void *, const char *);
+void c2rememberExport(const char *,const char *);

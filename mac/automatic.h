@@ -4,6 +4,7 @@
 static Activity gate;
 static int autoFD=-1,choosingCSV;
 static off_t committed;
+static long long acceptedRows;
 static NSString *autoPath;
 static Reading origin,tail;
 static int manualHold;
@@ -57,6 +58,7 @@ static int saveActivity(const Reading *r){
    if(r->loss){savedCoverage.losses++;savedCoverage.linkMs+=dt;}
   }
  }
+ acceptedRows=committed ? acceptedRows+1:1;
  committed+=n;tail=*r;return 1;
 }
 static int finishActivity(void){

@@ -47,3 +47,25 @@ void *kmSeries(const char *csv){
  s->regular=1;
  return s;
 }
+
+// Hand each window its own immutable CSV and metadata, including merged boundaries.
+void *c2graphData(void){return [graphBytes retain];}
+void *c2librarySnapshot(const char *path,void **bytes,void **meter){
+ ParseTask task={0};
+ task.path=[NSString stringWithUTF8String:path];
+ atomic_init(&task.ready,0);
+ readSnapshot(&task);
+ Series *s=task.result.n?malloc(sizeof(Series)):NULL;
+ if(!s){free(task.result.v);[task.bytes release];[task.meter release];return NULL;}
+ *s=task.result;*bytes=task.bytes;*meter=task.meter;return s;
+}
+void c2rememberExport(const char *path,const char *meter){
+ NSString *p=[NSString stringWithUTF8String:path];remember(p);
+ if(meter&&*meter)storeMeter(p,[NSString stringWithUTF8String:meter]);
+}
+void *c2appendSnapshot(void *ptr,const char *rows){
+ Series *s=malloc(sizeof(Series));
+ if(!s)return NULL;
+ if(!appendSeries(ptr,rows,s)){free(s);return NULL;}
+ return s;
+}

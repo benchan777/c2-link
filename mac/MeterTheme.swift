@@ -237,6 +237,9 @@ struct SettingsSection<Content:View>:View {
                         Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
                     }
                     Spacer()
+                    if !expanded{
+                        Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":"Theme","Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
+                    }
                     Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded":"Collapsed")
