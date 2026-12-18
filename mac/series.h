@@ -38,11 +38,11 @@ static int nearest(Series s,double time){
  while(l<r){int m=(l+r)/2;if(s.v[m].t<time)l=m+1;else r=m;}
  return l&&time-s.v[l-1].t<=s.v[l].t-time?l-1:l;
 }
-typedef struct {double wh,peak,avg,mah;} Range;
+typedef struct {double wh,peak,avg,mah,trough;} Range;
 static Range measures(Series s,int l,int r){
- Sample *v=s.v;double peak=-INFINITY,sum=0;int count=0;
- for(int i=l;i<=r;i++){double w=v[i].val[2];if(!isfinite(w))continue;count++;if(w>peak)peak=w;sum+=w;}
- return (Range){v[r].wh-v[l].wh,count?peak:NAN,count?sum/count:NAN,(v[r].ah-v[l].ah)*1000};
+ Sample *v=s.v;double peak=-INFINITY,trough=INFINITY,sum=0;int count=0;
+ for(int i=l;i<=r;i++){double w=v[i].val[2];if(!isfinite(w))continue;count++;if(w>peak)peak=w;if(w<trough)trough=w;sum+=w;}
+ return (Range){v[r].wh-v[l].wh,count?peak:NAN,count?sum/count:NAN,(v[r].ah-v[l].ah)*1000,count?trough:NAN};
 }
 
 // Parse only the accepted suffix. Keep the old contiguous storage valid for in-flight renders.

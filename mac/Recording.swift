@@ -25,13 +25,25 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var estimated=false
     var meterSummary:String?
     var finish:Date?
-    var suggestedName:String {
-        let magnitude=peakMagnitude
-        if samples==0{return "C2 Pro session"}
+    static func sessionTitle(low:Double,high:Double,km:Bool=false)->String {
+        guard high.isFinite,low.isFinite else{return km ? "Recording":"C2 Pro session"}
+        let magnitude=max(abs(low),abs(high))
         if magnitude==0{return "Idle session"}
-        return String(format:magnitude>=10 ? "%.0f W":"%.2f W",magnitude)+(peak>0 ? " charging session":" session")
+        // Round the decimal reading half up, choosing precision before rounding.
+        let digits=magnitude<10 ? 2:0
+        let locale=Locale(identifier:"en_US_POSIX")
+        guard var value=Decimal(string:String(magnitude),locale:locale) else{return "Recording"}
+        var rounded=Decimal()
+        NSDecimalRound(&rounded,&value,digits,.plain)
+        var text=NSDecimalNumber(decimal:rounded).stringValue
+        if digits==2{
+            if !text.contains("."){text+="."}
+            while text.split(separator:".",omittingEmptySubsequences:false).last!.count<2{text+="0"}
+        }
+        return text+(high>0 ? " W charging session":" W session")
     }
-    var name:String {
+    static func defaultTitle(_ id:String,origin:String?,low:Double,high:Double)->String {
+        let suggestedName=sessionTitle(low:low,high:high,km:origin=="KM003C")
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
         if origin=="KM003C"{return "KM003C · "+suggestedName}
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "C2 Pro storage · Slot "+String(base.dropFirst(9).prefix(1))}
@@ -40,6 +52,16 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         if base.hasPrefix("Session "),base.count==31{return suggestedName}
         if id.contains("/C2 Link/Synced/"){return origin=="USB" ? "C2 Pro storage · USB":origin=="Merged" ? "Merged · C2 Pro":suggestedName}
         return base
+    }
+    var name:String {
+        Self.defaultTitle(id,origin:origin,low:trough ?? peak,high:samples==0 ? .nan:peak)
+    }
+    static func savedLabel(_ path:String)->String?{
+        UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}?[path]
+    }
+    static func resolve(_ label:String?,fallback:@autoclosure ()->String)->String{
+        let custom=label?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        return custom.isEmpty ? fallback():custom
     }
     var segments:[Int]=[]
     var captureBytes:Data?

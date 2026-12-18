@@ -18,7 +18,7 @@ double c2metric(int group,int k);
 double c2point(int index,int k);
 
 typedef struct {double min,max,low,high;int present,active,below,above;} C2Axis;
-typedef struct {double wh,peak,avg,mah;} C2Totals;
+typedef struct {double wh,peak,avg,mah,trough;} C2Totals;
 typedef void (*C2Emit)(void *,int,int,double,double);
 void *c2snapshot(void);
 void c2free(void *);

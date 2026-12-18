@@ -89,6 +89,11 @@ enum KMStore {
     static let folder=URL.applicationSupportDirectory.appendingPathComponent("C2 Link/KM003C")
     static let library=folder.appendingPathComponent("Library")
     static func owns(_ path:String)->Bool{URL(fileURLWithPath:path).deletingLastPathComponent().path==library.path}
+    static func titledSnapshot(_ path:String)throws->KMFile{
+        var file=try snapshot(path)
+        file.displayTitle=Recording.resolve(Recording.savedLabel(path),fallback:Recording(path).name)
+        return file
+    }
     static func snapshot(_ path:String)throws->KMFile{
         try JSONDecoder().decode(KMFile.self,from:Data(contentsOf:URL(fileURLWithPath:path+".snapshot")))
     }
@@ -144,9 +149,7 @@ enum KMStore {
     @MainActor static func open(_ path:String,_ show:@escaping (KMFile)->Void){
         Task{
             do{
-                var f=try await Task.detached{try snapshot(path)}.value
-                let label=CsvStore().labels[path] ?? ""
-                f.displayTitle=label.isEmpty ? UserDefaults.standard.string(forKey:"km.name."+path) ?? "KM003C" : label
+                let f=try await Task.detached{try titledSnapshot(path)}.value
                 if f.key.dropFirst(34).prefix(2)=="00"{f.save(true)}else{show(f)}
             }catch{NSApp.presentError(error)}
         }

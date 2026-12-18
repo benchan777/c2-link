@@ -81,7 +81,12 @@ class Routes {
         Transfer(h,title=="USB recordings",::close);return
     }
     val file=r.current
-    var label by remember(title){mutableStateOf(h.prefs.getString("label:"+file?.name,"").orEmpty())}
+    val fallback by produceState<String?>(null,file,title,Synology.last){
+        if(file!=null && (title=="Recording" || title=="Edit label")){
+            value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){libraryDefault(h,file)}
+        }
+    }
+    var label by remember(title,file){mutableStateOf(h.prefs.getString("label:"+file?.name,"").orEmpty())}
     AlertDialog(onDismissRequest=::close,title={Text(title)},text={
         Column(Modifier.verticalScroll(rememberScrollState())){
             when(title){
@@ -96,7 +101,7 @@ class Routes {
                     }}
                 }
                 "Recording"->file?.let{f->
-                    Text(h.title(f))
+                    Text(recordingTitle(h,f,fallback ?: Review.name(f)))
                     if(f.jsonOnly)KmExport(h,f) else {
                     TextButton({r.graph(f)}){Text("Open graph")}
                     TextButton({close();h.saveCSV(f)}){Text("Save CSV copy")}
@@ -124,7 +129,7 @@ class Routes {
                             else->{service.reset();h.refresh();if(service.e===resetTarget)h.say("Save failed. Check storage and retry.")}
                         }
                     }
-                    "Edit label"->file?.let{f->h.prefs.edit().putString("label:"+f.name,label.trim().takeIf{it.isNotEmpty()}).apply();Synology.renamed(f)}
+                    "Edit label"->file?.let{f->saveRecordingLabel(h,f,label,fallback)}
                     "Delete"->file?.let {f->
                         if(!h.isOpen(f)&&Synology.delete(f)){
                             val edit=h.prefs.edit()

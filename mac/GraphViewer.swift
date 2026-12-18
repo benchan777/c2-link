@@ -72,15 +72,26 @@ final class Snapshot:@unchecked Sendable {
     let meter:String,csv:ViewerCSV
     let total:C2Totals
     init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",metadata:(String,String,String,ViewerCSV)?=nil){
-        if let metadata{(title,date,meter,csv)=metadata}else{
+        let stats=c2totals(handle,0,Int32(c2count(handle))-1)
+        func resolved(_ path:String)->String{
+            guard !path.isEmpty else{return info(1)}
+            let prefs=UserDefaults.standard
+            let revision=MeterMerge.stamp(path)
+            var origin=Recording.capture(path,revision:revision)?.kind
+            if origin==nil && path.contains("/C2 Link/Synced/"){
+                let key="c2sync.file."+Data(path.utf8).fingerprint
+                if prefs.bool(forKey:key+".usb") && prefs.string(forKey:key+".stamp")==revision{origin="USB"}
+            }
+            return Recording.resolve(Recording.savedLabel(path),fallback:Recording.defaultTitle(path,origin:origin,low:stats.trough,high:stats.peak))
+        }
+        if let metadata{(title,date,meter,csv)=(resolved(metadata.0),metadata.1,metadata.2,metadata.3)}else{
         meter=km ? "":info(2)
         csv=ViewerCSV(km ? Data():(c2graphData().map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data()))
         if km {
             title=meterTitle;date="KM003C · USB · Elapsed time"
         }else{
         let path=info(23)
-        let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
-        title=names?[path].flatMap{$0.isEmpty ? nil:$0} ?? info(1)
+        title=resolved(path)
         date=info(24)
         }
         }
@@ -88,7 +99,7 @@ final class Snapshot:@unchecked Sendable {
         count=Int(c2count(handle))
         start=c2at(handle,0,6)
         duration=max(1,c2at(handle,Int32(count-1),6)-start)
-        total=c2totals(handle,0,Int32(count-1))
+        total=stats
     }
     deinit{c2free(ptr)}
     func at(_ i:Int,_ k:Int)->Double{c2at(ptr,Int32(i),Int32(k))}

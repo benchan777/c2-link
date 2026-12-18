@@ -6,6 +6,32 @@ import java.io.File
 import java.nio.file.Files
 
 class ParityTest {
+    @Test fun recordingTitles(){
+        assertEquals("Idle session",sessionTitle(0.0,0.0))
+        assertEquals("0.00 W charging session",sessionTitle(0.0,0.001))
+        assertEquals("3.50 W charging session",sessionTitle(2.0,3.5))
+        assertEquals("1.01 W charging session",sessionTitle(1.0,1.005))
+        assertEquals("10.00 W charging session",sessionTitle(0.0,9.999))
+        assertEquals("10 W charging session",sessionTitle(0.0,10.0))
+        assertEquals("27 W charging session",sessionTitle(0.0,26.5))
+        assertEquals("12 W session",sessionTitle(-12.2,0.0))
+        assertEquals("12 W charging session",sessionTitle(-12.2,3.0))
+        assertEquals("C2 Pro session",sessionTitle(Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY))
+        assertEquals("Recording",sessionTitle(Double.NaN,Double.NaN,true))
+    }
+    @Test fun titleKeepsFullPrecisionAcrossAppends(){
+        val dir=Files.createTempDirectory("titles").toFile()
+        try {
+            val f=File(dir,"session.csv")
+            f.writeText(Engine.HEADER+"5,1,-26.4999999,5,0,0,0\n")
+            val before=Series.load(f,dir,f.length())
+            assertEquals("26 W session",sessionTitle(before.minPower,before.maxPower))
+            f.appendText("5,1,3,5,0,0,1000\n")
+            val after=before.append(f,f.length())
+            assertEquals("26 W charging session",sessionTitle(after.minPower,after.maxPower))
+        }finally{dir.deleteRecursively()}
+    }
+
     @Test fun spikeAndBreakSurviveThumbnailAndSmoothing(){
         val dir=Files.createTempDirectory("spark").toFile()
         try {

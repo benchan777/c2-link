@@ -16,7 +16,7 @@ double c2at(void *p,int index,int k){
 int c2nearest(void *p,double t){return nearest(*(Series*)p,t);}
 C2Totals c2totals(void *p,int l,int r){
  Range m=measures(*(Series*)p,l,r);
- return (C2Totals){m.wh,m.peak,m.avg,m.mah};
+ return (C2Totals){m.wh,m.peak,m.avg,m.mah,m.trough};
 }
 typedef struct {C2Emit out;void *ctx;int k;} Destination;
 static void emitToSwift(void *ptr,int i,int start,int edge,double x,double y){

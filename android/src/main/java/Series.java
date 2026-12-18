@@ -36,7 +36,7 @@ final class Series {
    }
   }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
  }
- boolean knownCadence=false;boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
+ boolean knownCadence=false;boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY,minPower=Double.POSITIVE_INFINITY;
  long consumed;
  int size;long end;double span,left;int at;
  static Series load(File file,File cache,long length)throws IOException{
@@ -66,6 +66,7 @@ final class Series {
     if(t<0||(size>0&&t<sourceEnd))return;
     sourceEnd=t;
     if(size>0){t=Math.max(end+1,t);if(size>1&&t-end!=minStep)regular=false;minStep=Math.min(minStep,t-end);}else first=t;
+    if(v[2]<minPower)minPower=v[2];
     if(v[2]>maxPower){maxPower=v[2];peak=size;}
     if(size%BLOCK==0)blocks.add(new Block());
     Block block=blocks.get(size/BLOCK);
@@ -85,7 +86,7 @@ final class Series {
   if(limit==consumed)return this;
   Series s=new Series();
   s.size=size;s.end=end;s.first=first;s.sourceEnd=sourceEnd;s.consumed=consumed;
-  s.maxPower=maxPower;s.peak=peak;s.regular=regular;s.minStep=size==1?Long.MAX_VALUE:minStep;
+  s.minPower=minPower;s.maxPower=maxPower;s.peak=peak;s.regular=regular;s.minStep=size==1?Long.MAX_VALUE:minStep;
   s.knownCadence=knownCadence;s.joins.or(joins);s.finalMicroAh=finalMicroAh;
   s.pages.addAll(pages);s.blocks.addAll(blocks);
   if(size%BLOCK!=0){

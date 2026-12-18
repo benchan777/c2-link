@@ -341,7 +341,7 @@ fun mount(h:Home){
    }
  }
 }
-private data class Entry(val file:File,val bytes:Long,val name:String,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double)
+private data class Entry(val file:File,val bytes:Long,val name:String,val generated:String,val low:Double,val high:Double,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double)
 internal data class PreviewPoint(val fraction:Float,val watts:Float,val split:Boolean)
 internal fun sparkPoints(series:Series):List<PreviewPoint>{
     val frame=Focus.Frame(series,4,series.first.toDouble(),series.durationMs(),Focus.NAV,DoubleArray(12),8)
@@ -366,49 +366,28 @@ private fun clearPreviews()=synchronized(cards){
     previews.evictAll()
     cards.evictAll()
 }
-internal fun sessionTitle(peak:Double):String=when{
- !peak.isFinite()->"Recording"
- peak==0.0->"Idle session"
- else->Engine.fmt(if(kotlin.math.abs(peak)<10)"%.2f W" else "%.0f W",kotlin.math.abs(peak))+(if(peak>0)" charging session" else " session")
+private fun Entry.named(h:Home,note:String,favorite:Boolean):Entry {
+ val fallback=defaultTitle(h,file,low,high)
+ return copy(name=recordingTitle(h,file,fallback),generated=fallback,note=note,favorite=favorite)
 }
-private fun displayName(h:Home,e:Entry):String{
- val f=e.file
- if(h.prefs.contains("label:"+f.name))return e.name
- if(f.isKm){
-    val peak=e.trace.maxOfOrNull{kotlin.math.abs(it.watts)}?.toDouble()?:0.0
-    return if(peak>0)Engine.fmt("KM003C · %.2f W session",peak) else "KM003C · Idle session"
- }
- return when{
-   f.name.startsWith("C2-Sync-") || e.name=="Automatic" || e.name=="Session" ->{
-     val peak=e.trace.maxOfOrNull{kotlin.math.abs(it.watts)}?:return source(h,f)+" recording"
-     when{
-       source(h,f).startsWith("USB")->"C2 Pro storage · USB"
-       peak==0f->"Idle session"
-       else->Engine.fmt(if(peak<10)"%.2f W" else "%.0f W",peak)+(if(e.trace.any{it.watts>0})" charging session" else " session")
-     }
-   }
-   f.name.startsWith("C2-Import-")->"Imported CSV"
-   else->e.name
- }
-}
+internal fun libraryDefault(h:Home,file:File)=entry(h,file).generated
 private fun entry(h:Home,f:File):Entry {
  val key=f.path+":"+f.revision()
- val title=h.title(f)
  val note=h.prefs.getString("note:"+f.name,"").orEmpty()
  val favorite=h.prefs.getBoolean("star:"+f.name,false)
- cards.get(key)?.let{return it.copy(name=title,note=note,favorite=favorite)}
+ cards.get(key)?.let{return it.named(h,note,favorite)}
  val generation=synchronized(cards){previewGeneration}
  val size=f.length()
  return try{
     val data=Series.load(f,h.cacheDir,size)
     val last=data.size-1
-    Entry(f,size,title,note,favorite,sparkPoints(data),data.value(last,3),data.raw(last)-data.raw(0),data.value(last,4)).also{
+    Entry(f,size,"","",data.minPower,data.maxPower,note,favorite,sparkPoints(data),data.value(last,3),data.raw(last)-data.raw(0),data.value(last,4)).named(h,note,favorite).also{
         synchronized(cards){
             if(generation==previewGeneration&&key==f.path+":"+f.revision())cards.put(key,it)
         }
     }
  }catch(e:java.io.IOException){
-    Entry(f,size,title,note,favorite,emptyList(),Double.NaN,0,Double.NaN)
+    Entry(f,size,"","",Double.NaN,Double.NaN,note,favorite,emptyList(),Double.NaN,0,Double.NaN).named(h,note,favorite)
  }
 }
 
@@ -463,9 +442,9 @@ private fun entry(h:Home,f:File):Entry {
      "KM003C"->e.file.isKm
      else->true
    }
- }.filter{(!stars||it.favorite)&&(query.isEmpty()||("${displayName(h,it)} ${h.prefs.getString("km.name:"+it.file.name,"")} ${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
+ }.filter{(!stars||it.favorite)&&(query.isEmpty()||("${it.generated} ${h.prefs.getString("km.name:"+it.file.name,"")} ${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
    .sortedBy{h.prefs.getString("sync:"+it.file.name,it.file.name)}
-   .sortedByDescending{when(order){1->it.wh.takeIf{w->w.isFinite()}?:Double.NEGATIVE_INFINITY;2->it.duration.toDouble();4->-starts.getValue(it.file).toDouble();3->it.trace.maxOfOrNull{p->kotlin.math.abs(p.watts)}?.toDouble()?:0.0;else->starts.getValue(it.file).toDouble()}}
+   .sortedByDescending{when(order){1->it.wh.takeIf{w->w.isFinite()}?:Double.NEGATIVE_INFINITY;2->it.duration.toDouble();4->-starts.getValue(it.file).toDouble();3->maxOf(kotlin.math.abs(it.low),kotlin.math.abs(it.high)).takeIf{v->v.isFinite()}?:0.0;else->starts.getValue(it.file).toDouble()}}
    .sortedByDescending{h.isOpen(it.file)}
  val c=MaterialTheme.colorScheme
  val power=outputInk()
@@ -582,7 +561,7 @@ private fun entry(h:Home,f:File):Entry {
           Row(verticalAlignment=Alignment.CenterVertically){
             if(selecting)Checkbox(chosen,null,Modifier.padding(end=6.dp),enabled=!active)
             Column(Modifier.weight(1f)){
-              val title=displayName(h,e)
+              val title=e.name
               Row(verticalAlignment=Alignment.CenterVertically){
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
                     val synced=!active&&f in syncedFiles
@@ -625,8 +604,8 @@ private fun entry(h:Home,f:File):Entry {
                 OutlinedTextField(draft,{draft=it.take(64)},Modifier.weight(1f),singleLine=true,placeholder={Text("Default name")})
                 TextButton({editing=""}){Text("Cancel")}
                 TextButton({
-                    h.prefs.edit().putString("label:"+f.name,draft.trim().ifBlank{null}).apply()
-                    Synology.renamed(f);editing="";version++
+                    saveRecordingLabel(h,f,draft,e.generated)
+                    editing="";version++
                 }){Text("Save")}
             }
             Row(full.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -861,7 +840,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
      if(!busy)SettingSwitch("Remove gaps between recordings",compact){compact=it;plan=null}
      plan?.let{p->
        Text("Chronological order")
-       p.parts.forEach{Small(fmt.format(java.util.Date(it.start))+" · "+h.title(it.file))}
+       p.parts.forEach{Small(fmt.format(java.util.Date(it.start))+" · "+items.first{row->row.file==it.file}.name)}
        Text(Engine.duration(p.elapsed)+" · "+p.rows+" samples")
        Text(p.wh.toPlainString()+" Wh · "+p.ah.movePointRight(3).toPlainString()+" mAh")
      }
@@ -886,8 +865,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
          }
          plan=runInterruptible(Dispatchers.IO){Merge.prepare(parts,compact)}
         }else{
-         val file=withContext(Dispatchers.IO){Merge.save(current)}
-         if(!h.prefs.contains("label:"+file.name))h.prefs.edit().putString("label:"+file.name,"Merged · C2 Pro").apply()
+         withContext(Dispatchers.IO){Merge.save(current)}
          done()
         }
        }catch(ex:CancellationException){throw ex}

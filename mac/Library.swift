@@ -248,7 +248,7 @@ struct Library:View {
     }
     private var disabled:Bool{blockReason != nil}
     private func protected(_ id:String)->Bool{locked(id) || reference?.id==id}
-    private func title(_ r:Recording)->String{dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name}
+    private func title(_ r:Recording)->String{Recording.resolve(dictionary(labels)[r.id],fallback:r.name)}
     private func rename(_ r:Recording){
         commit()
         draft=title(r);editing=r.id;scrollTo=r.id
@@ -554,7 +554,7 @@ struct Library:View {
         return VStack(spacing:10){
             HStack(spacing:10){
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
-                else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
+                else{Toggle("Select "+title(r),isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
                 if untimed{
                     Button("Export JSON"){openGraph(r)}
@@ -592,7 +592,7 @@ struct Library:View {
             if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
             }
-            if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
+            if let ref=reference{Button("Clear comparison · "+title(ref)){reference=nil}}
             if !notice.isEmpty{
                 HStack{Text(notice);Spacer();Button("Dismiss",systemImage:"xmark"){notice=""}.labelStyle(.iconOnly)}
                     .task(id:removalNotice){

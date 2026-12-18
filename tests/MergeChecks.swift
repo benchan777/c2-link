@@ -2,6 +2,26 @@ import Foundation
 
 @main struct MergeChecks{
     static func main()throws{
+        let names:[(Double,Double,String)]=[
+            (0,0,"Idle session"),
+            (0,0.001,"0.00 W charging session"),
+            (2,3.5,"3.50 W charging session"),
+            (1,1.005,"1.01 W charging session"),
+            (0,9.999,"10.00 W charging session"),
+            (0,10,"10 W charging session"),
+            (0,26.5,"27 W charging session"),
+            (-12.2,0,"12 W session"),
+            (-12.2,3,"12 W charging session")
+        ]
+        for (low,high,expected) in names {
+            precondition(Recording.sessionTitle(low:low,high:high)==expected)
+            let title=Recording.defaultTitle("A01.d",origin:"KM003C",low:low,high:high)
+            precondition(title=="KM003C · "+expected)
+            precondition(Recording.resolve("  Desk  ",fallback:title)=="Desk")
+            precondition(Recording.resolve(" ",fallback:title)==title)
+        }
+        precondition(Recording.sessionTitle(low:.nan,high:.nan)=="C2 Pro session")
+        precondition(Recording.sessionTitle(low:.nan,high:.nan,km:true)=="Recording")
         let fixed=PowerContract(fields:["PD3.0","105W","SRC:7","POS:4","FIX: 15.0V","3.00A"])
         precondition(fixed.limit==45 && fixed.reported=="105 W" && fixed.profile=="Profile 4")
         precondition(fixed.summary=="USB PD 3.0 · Fixed 15.0 V · 3.00 A")

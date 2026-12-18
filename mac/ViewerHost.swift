@@ -16,10 +16,8 @@ extension Snapshot {
         let csv=bytes.map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data()
         let detail=meter.map{Unmanaged<NSString>.fromOpaque($0).takeRetainedValue() as String} ?? ""
         let url=URL(fileURLWithPath:path)
-        let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
-        let title=names?[path] ?? url.deletingPathExtension().lastPathComponent
         let date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.formatted()) ?? ""
-        return Snapshot(p,metadata:(title,date,detail,ViewerCSV(csv)))
+        return Snapshot(p,metadata:(path,date,detail,ViewerCSV(csv)))
     }
     func growing(_ path:String)throws->Snapshot{
         let reader=try FileHandle(forReadingFrom:URL(fileURLWithPath:path))
@@ -31,7 +29,7 @@ extension Snapshot {
         guard let header=csv.header else{throw CocoaError(.fileReadCorruptFile)}
         let text=String(decoding:header+suffix,as:UTF8.self)
         guard let p=c2appendSnapshot(ptr,text) else{throw CocoaError(.fileReadCorruptFile)}
-        return Snapshot(p,metadata:(title,date,meter,csv.appending(suffix)))
+        return Snapshot(p,metadata:(path,date,meter,csv.appending(suffix)))
     }
     @MainActor func saveCopy(){
         let panel=NSSavePanel()
@@ -72,9 +70,7 @@ struct ViewerHost:View {
             }
             if KMStore.owns(path){
                 do{
-                    var source=try await Task.detached{try KMStore.snapshot(path)}.value
-                    source.displayTitle=CsvStore().labels[path] ?? UserDefaults.standard.string(forKey:"km.name."+path) ?? "KM003C"
-                    meter=source
+                    meter=try await Task.detached{try KMStore.titledSnapshot(path)}.value
                 }catch{message="Could not read this meter recording."}
                 return
             }
