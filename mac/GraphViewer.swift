@@ -148,7 +148,7 @@ private actor Projector {
         return Traces(file,config)
     }
 }
-private let palette=[0x76ED91,0xFF974A,0x81AFFF,0xD5B4FF,0xFFC043,0x38DCE6].map(Midnight.rgb)
+private let palette=[0x76ED91,0xFF974A,0x38DCE6,0xD5B4FF,0xFF8FAB,0x81AFFF].map(Midnight.rgb)
 private let panel=Midnight.rgb(0x181F28)
 private let pale=Midnight.rgb(0xB2C0D2)
 private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? num(v,k==3 ? 6:4)+" "+units[k]:"—"}
@@ -404,8 +404,8 @@ struct GraphViewer:View {
         }
         highlight=nil;focused=true
     }
-    private var tiles:some View{
-        HStack(spacing:5){
+    private func tiles(_ columns:Int)->some View{
+        LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:5),count:columns),spacing:5){
             ForEach(0..<6,id:\.self){k in
                 let on=mask & (1<<k) != 0
                 let color=palette[k]
@@ -785,13 +785,16 @@ struct GraphViewer:View {
                     }.labelsHidden().pickerStyle(.segmented).fixedSize()
                     traceMenu
                 }
-                Button("Peak"){choose(Int(c2peak(file.ptr)))}
+                Button("Jump to peak"){choose(Int(c2peak(file.ptr)))}
                 Toggle("Stacked",isOn:$stacked)
                 Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
                     .labelsHidden().pickerStyle(.segmented).frame(width:140)
                     .help("Smooth nearby samples on the plot. Inspection and cumulative measurements stay raw.")
             }.frame(height:36)
-            tiles.padding(.horizontal,3)
+            ViewThatFits(in:.horizontal){
+                tiles(6).frame(minWidth:810)
+                tiles(3)
+            }.padding(.horizontal,3)
             controls
             GeometryReader{proxy in graph(proxy.size)}
             readout
@@ -814,7 +817,7 @@ struct GraphViewer:View {
                             Spacer()
                             Text(clockText(range.left)+" – "+clockText(range.left+range.span)).monospacedDigit()
                         }
-                        tiles
+                        tiles(6)
                         HStack(spacing:0){
                             AxisLabels(traces:chart,stacked:stacked,right:false)
                             plot(chart,w).frame(width:w)

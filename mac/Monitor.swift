@@ -335,12 +335,12 @@ struct MonitorPage:View{
                 if available{HStack{
                     summary("Protocol",contract.standard,aqua)
                     summary("Reported PD power",contract.reported,aqua)
-                    summary("Fixed limit",contract.limit.map{String(format:"%.6g W",$0)} ?? "—",Ink.input)
+                    summary("Negotiated limit",contract.limit.map{String(format:"%.6g W",$0)} ?? "—",Ink.input)
                         .help("Fixed profile voltage × current. Live power is measured separately.")
                     summary("PD voltage",contract.voltage,Ink.voltage)
                     summary("PD current",contract.current,Ink.current)
                     summary("Source",contract.source,.primary)
-                    summary("Position",contract.profile,.primary)
+                    summary("Profile",contract.profile,.primary)
                 }.monospacedDigit()}
                 DisclosureGroup("Advanced diagnostics",isExpanded:$diagnostics){
                     if available{Text(contract.fields.joined(separator:"  ·  ")).foregroundStyle(TileInk.secondary).textSelection(.enabled)}
@@ -400,7 +400,7 @@ struct MonitorPage:View{
     }
     private var options:some View{
         MoreActions(title:"Graph options"){
-            Picker("Y-axis scale",selection:$scale){
+            Picker("Y-axis scale · "+scale.rawValue,selection:$scale){
                 ForEach(LiveScale.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
             }
             rangePicker
@@ -412,11 +412,11 @@ struct MonitorPage:View{
     var actions:some View{
         HStack(spacing:8){
             if pinned != nil || heldFraction != nil {
-                Button("Latest"){follow()}.buttonStyle(.borderedProminent).help("Follow live readings. Recording continues during inspection.")
+                Button("Return to live"){follow()}.buttonStyle(.borderedProminent).help("Follow live readings. Recording continues during inspection.")
             }
             Button(flag(16) ? "Retry save and reset":"Save and reset session",systemImage:"arrow.counterclockwise"){
                 resetEpoch=c2plotEpoch();reset=true
-            }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Save and reset session").disabled(flag(1) || (!flag(6) && !flag(16)))
+            }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Save and Reset finishes the session and clears the graph and totals. The meter stays connected.").disabled(flag(1) || (!flag(6) && !flag(16)))
             Button(expanded ? "Restore graph":"Expand graph",systemImage:expanded ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right"){
                 expanded.toggle();curve=true
             }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(expanded ? "Restore dashboard":"Expand graph")

@@ -24,7 +24,7 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
 struct MeterImportButton:View {
     var compact=false
     var body:some View{
-        Button(compact ? "USB import…":"Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
+        Button("Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
             .fixedSize()
             .help("Read saved recordings from a C2 Pro or POWER-Z KM003C over USB.")
     }
@@ -33,7 +33,7 @@ struct MeterImportButton:View {
 struct DevicePage:View {
     let back:()->Void
     @ObservedObject private var km=KMModel.shared
-    @State private var showC2=false
+    @State private var selectedKM:Bool?
     private func duration(_ ms:Double)->String{
         let seconds=Int(ms/1000)
         if seconds>=3600{return String(format:"%dh %02dm %02ds",seconds/3600,seconds/60%60,seconds%60)}
@@ -43,21 +43,28 @@ struct DevicePage:View {
     var body:some View {
         TimelineView(.periodic(from:.now,by:0.4)){_ in
             let busy=c2busy() != 0
+            let useKM = !busy && (km.busy || (selectedKM ?? (c2usb()==0 && !km.routes.isEmpty)))
             VStack(alignment:.leading,spacing:20){
                 HStack{
                     Button("Back",systemImage:"chevron.left",action:back).disabled(busy)
                     Label("Import meter recordings",systemImage:"square.and.arrow.down").font(.title2.bold())
                     Spacer()
+                    Picker("Meter",selection:Binding(get:{useKM},set:{selectedKM=$0})){
+                        Text("C2 Pro").tag(false)
+                        Text("KM003C").tag(true)
+                    }.pickerStyle(.segmented).frame(width:245).disabled(busy || km.busy)
+                }
+                if useKM {
+                    if km.routes.isEmpty {Text("Connect the KM003C via USB and choose Refresh.").foregroundStyle(.secondary)}
+                    KMPanel()
+                } else {
+                HStack {
                     Label(c2usb()==0 ? "C2 Pro disconnected":"C2 Pro · USB",systemImage:"cable.connector")
                         .foregroundStyle(c2usb()==0 ? Color.secondary:Ink.efficiency)
-                    if c2usb() != 0 || showC2 || busy || km.routes.isEmpty {Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)}
+                    Spacer()
+                    Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
                 }
-                if !km.routes.isEmpty{KMPanel()}
-                if c2usb()==0 && !busy && !km.routes.isEmpty {
-                    Button(showC2 ? "Hide C2 Pro":"Show C2 Pro slots"){showC2.toggle()}
-                }
-                if c2usb() != 0 || busy || showC2 || km.routes.isEmpty {
-                Text("These recordings were made on the C2 Pro and saved in its internal storage. Connect its PC port to this Mac with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
+                Text("Connect the C2 Pro’s PC port with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
                 HStack{
                     if busy{ProgressView().controlSize(.small)}
                     Text(String(cString:c2info(3))).foregroundStyle(.secondary)
