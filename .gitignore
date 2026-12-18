@@ -11,3 +11,6 @@
 *.app/
 *.zip
 __pycache__/
+
+# Private Apple SDKs must remain outside source control.
+*.sdk/

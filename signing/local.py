@@ -53,7 +53,7 @@ def fingerprint(app, ref='HEAD', checks=True):
     if app == 'mac':
         tree = '\n'.join(line for line in tree.splitlines()
                          if ('\ttests/' not in line or line.endswith(('.swift', '.m')))
-                         and (checks or not line.endswith('\tmac/build.sh')))
+                         and (checks or ('\tmac/linux/' not in line and not line.endswith('\tmac/build.sh'))))
     require(tree, 'Missing source tree for ' + app)
     return hashlib.sha256(tree.encode()).hexdigest()
 
@@ -120,8 +120,11 @@ def build(app, offline, rebuild):
         shutil.copyfile(outputs/'mapping/release/mapping.txt', dest.parent/'mapping.txt')
         shutil.copyfile(src, dest)
     else:
-        require(sys.platform == 'darwin', 'Run build mac on the Xcode Mac and copy its cache directory.')
-        run('bash', 'signing/mac-checks.sh')
+        require(sys.platform in ('darwin', 'linux'), 'Mac builds require Linux or macOS.')
+        if sys.platform == 'linux':
+            run('bash', 'mac/linux/host-tests.sh')
+        else:
+            run('bash', 'signing/mac-checks.sh')
         # Build in a fresh directory to exclude stale resources and objects.
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(ROOT/'mac', Path(tmp)/'mac', ignore=shutil.ignore_patterns('build'))

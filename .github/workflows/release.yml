@@ -3,8 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       platform:
+        description: Android only. Build macOS locally with signing/local.py.
         type: choice
-        options: [auto, mac, android, both]
+        options: [auto, android]
         default: auto
 permissions:
   contents: read
@@ -14,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.inputs.platform == 'auto'
     outputs:
-      mac: ${{ steps.diff.outputs.mac }}
       android: ${{ steps.diff.outputs.android }}
     steps:
       - uses: actions/checkout@v6
@@ -36,39 +36,30 @@ jobs:
           PY
   checks:
     needs: select
-    if: "!cancelled() && (inputs.platform != 'auto' || needs.select.outputs.mac == 'true' || needs.select.outputs.android == 'true')"
+    if: "!cancelled() && (inputs.platform != 'auto' || needs.select.outputs.android == 'true')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: bash tests/run.sh
-  mac:
-    needs: select
-    if: "!cancelled() && (inputs.platform == 'mac' || inputs.platform == 'both' || needs.select.outputs.mac == 'true')"
-    uses: ./.github/workflows/mac.yml
   android:
     needs: select
-    if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
+    if: "!cancelled() && (inputs.platform == 'android' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/android.yml
   jvm:
     needs: select
-    if: "!cancelled() && (inputs.platform == 'android' || inputs.platform == 'both' || needs.select.outputs.android == 'true')"
+    if: "!cancelled() && (inputs.platform == 'android' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/android-jvm.yml
   stage:
-    needs: [checks, mac, android, jvm]
-    if: "!failure() && !cancelled() && (needs.mac.result == 'success' || needs.android.result == 'success')"
+    needs: [checks, android, jvm]
+    if: "!failure() && !cancelled() && needs.android.result == 'success'"
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v6
-        if: "!failure() && !cancelled() && needs.mac.result == 'success'"
-        with:
-          name: mac
-          path: incoming/mac
       - uses: actions/download-artifact@v6
         if: "!failure() && !cancelled() && needs.android.result == 'success'"
         with:

@@ -9,11 +9,21 @@ rustc --edition=2024 --test km/project.rs -o "$work/check"
 licenses="$work/km003c-rust"
 case "$1" in
 mac)
+  if [[ $(uname) == Linux ]]; then
+    : "${C2_MAC_CONTENTS:?use mac/linux/build.sh}" "${SDK:?}"
+    rustc -Vv
+    cargo -V
+    sha256sum "$licenses/Cargo.lock"
+    cargo test --locked --manifest-path "$licenses/Cargo.toml" -p km003c-cli --bin offline-log
+    export SDKROOT="$SDK"
+  fi
   cargo build --locked --manifest-path "$licenses/Cargo.toml" --release -p km003c-cli --bin offline-log --target aarch64-apple-darwin
-  dest="mac/build/C2 Link.app/Contents"
+  dest="${C2_MAC_CONTENTS:-mac/build/C2 Link.app/Contents}"
   cp "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/offline-log" "$dest/MacOS/"
-  codesign -s - --force "$dest/MacOS/offline-log"
-  "$dest/MacOS/offline-log" --version
+  if [[ $(uname) == Darwin ]]; then
+    codesign -s - --force "$dest/MacOS/offline-log"
+    "$dest/MacOS/offline-log" --version
+  fi
   cp "$licenses"/LICENSE-* "$dest/Resources/"
   ;;
 android)

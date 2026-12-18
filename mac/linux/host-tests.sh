@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+export CLANG_MODULE_CACHE_PATH="$tmp/cache" XDG_CACHE_HOME="$tmp/cache"
+trap 'rm -rf "$tmp"' EXIT
+if [[ -n ${SWIFT:-} ]]; then export PATH="$SWIFT/bin:$PATH"; fi
+swiftc -frontend -parse mac/*.swift
+swiftc -parse-as-library mac/{Wire,Merge,LiveScale,Recording}.swift tests/MergeChecks.swift -lcrypto -o "$tmp/merge"
+"$tmp/merge"
+swiftc -parse-as-library mac/{Wire,Sync}.swift tests/SyncChecks.swift -lcrypto -o "$tmp/sync"
+"$tmp/sync"
+rustc --edition=2024 --test km/project.rs -o "$tmp/km"
+"$tmp/km"

@@ -25,6 +25,19 @@ class LocalReleaseTests(unittest.TestCase):
                 key.side_effect = source
                 self.assertEqual(local.changed(), apps)
 
+    def test_linux_mac_build_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)/'cache'/'C2-Link-Mac-test.zip'
+            with patch.object(local.sys, 'platform', 'linux'), \
+                 patch.object(local, 'artifact', return_value=dest), \
+                 patch.object(local, 'run', side_effect=[None, RuntimeError('missing SDK')]) as run:
+                with self.assertRaisesRegex(RuntimeError, 'missing SDK'):
+                    local.build('mac', False, True)
+                self.assertEqual([c.args for c in run.call_args_list],
+                                 [('bash', 'mac/linux/host-tests.sh'), ('bash', 'mac/build.sh')])
+                self.assertFalse(dest.exists())
+                self.assertFalse(dest.with_suffix('.sha256').exists())
+
     def test_cache_corruption(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/'example.apk'

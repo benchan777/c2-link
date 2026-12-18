@@ -20,13 +20,36 @@ python3 signing/local.py build android --offline
 python3 signing/local.py build mac
 ```
 
-Run the relevant build on each host. Omit the platform for automatic selection or choose `both` on a Mac with both toolchains. Explicit platform builds make no GitHub requests. Auto compares production files to the most recent published release containing each platform within the last 100 stable releases. Missing history triggers a build or a Git error for unreachable commits. Fetch missing history before continuing. Documentation, tests and packaging scripts alone do not require new app versions. Run an explicit build for test or packaging changes.
+Run the relevant build on each host. Omit the platform for automatic selection or choose `both` on a host with both toolchains. Explicit platform builds skip GitHub Actions and release lookups. Fetching the pinned KM003C dependency still requires Git access. Auto compares production files to the most recent published release containing each platform within the last 100 stable releases. Missing history triggers a build or a Git error for unreachable commits. Fetch missing history before continuing. Documentation, tests and packaging scripts alone do not require new app versions. Run an explicit build for test or packaging changes.
 
 - Android uses Gradle 9.4.1 and Android SDK 37. Set JAVA_HOME and ANDROID_HOME. Omit `--offline` to populate the dependency cache. Keep GRADLE_USER_HOME between builds. The build checks the Compose reports and screenshots, runs R8 and inspects the optimized APK. Keep the mapping file private.
-- Mac uses Apple Silicon and Xcode 26.1.1. Select Xcode through DEVELOPER_DIR. The native checks exercise merges, sync, Bluetooth cancellation and recovery. The build creates an ad hoc ZIP for local signing. A Mac can run this command directly without a GitHub runner or signing credentials.
+- The native Mac build uses Apple Silicon and Xcode 26.1.1. Select Xcode through DEVELOPER_DIR. The native checks exercise merges, sync, Bluetooth cancellation and recovery. The build creates an ad hoc ZIP for local signing. A Mac can run this command directly without a GitHub runner or signing credentials.
 - The private cache defaults to `../c2-build-cache` relative to the checkout. Set C2_CACHE to an absolute location outside the repository to override it. The build prints the verified path. Source files and platform checks determine each cache key. Shared tests run on every build. Use `--rebuild` after toolchain changes. Keep each cache private and use one writer at a time.
 
 If using two hosts, copy the entire printed Mac cache subdirectory, including its checksum, into the same relative location under C2_CACHE on the signing host via a trusted channel. Use the same committed sources on both hosts. Checksums detect corruption, so only accept artifacts built on trusted hosts. No keys need to travel to the build machine.
+
+## Linux to Apple Silicon
+
+Use a private Linux x86-64 workspace. No hosted runner, private key or GitHub token is needed to compile. The cross-build targets arm64 macOS 27.0 with SDK 26.1. The native Xcode path remains available for validation and fallback.
+
+1. Install the signed Swift 6.2.3 Ubuntu 22.04 toolchain and the separate Swift 6.0.3 Ubuntu 22.04 linker from [Swift releases](https://www.swift.org/install/linux/). Verify their signatures and preserve the ld64.lld symlink to lld. The 6.2.3 linker can report the same LLD 17 version while rejecting macOS.
+2. Install the shared build prerequisites above, libssl-dev, zip, unzip and rcodesign 0.29.0 on PATH. Use Rust stable 1.97+ with the Apple Silicon target.
+3. Where permitted, privately provision the complete MacOSX26.1.sdk from an authorized installation. Locate it on the Mac with `xcrun --sdk macosx26.1 --show-sdk-path`. Preserve case, permissions and symlinks. Keep the SDK and both toolchains outside the checkout. Use absolute paths without spaces.
+
+```sh
+export SWIFT=/opt/swift-6.2.3/usr
+export LD64_LLD=/opt/swift-6.0.3/usr/bin/ld64.lld
+rustup target add aarch64-apple-darwin
+bash mac/linux/host-tests.sh
+bash mac/linux/build.sh probe
+export SDK=/opt/apple/MacOSX26.1.sdk
+bash mac/linux/build.sh check
+python3 signing/local.py build mac --rebuild
+```
+
+The probe links minimal C and Rust executables with throwaway test inputs. It does not compile the app. The check command requires the real SDK, compiles Objective-C and type-checks SwiftUI with Bridge.h. The full build uses a fresh module cache, a temporary SwiftUI re-export overlay for LLD 17 and LLVM compiler-rt availability checks (see mac/linux/LLVM-LICENSE.txt). The KM003C helper is tested on Linux, then cross-compiled separately. Both executables receive ad hoc signatures. The build checks code page hashes, target, SDK version and linked library paths before packaging. Existing local signing and publication commands remain separate.
+
+Before relying on a new cross-build for distribution, verify it on an Apple Silicon Mac. Run `bash signing/mac-checks.sh`, `codesign --verify --deep --strict "C2 Link.app"` and `"C2 Link.app/Contents/MacOS/offline-log" --version`. Check both executables with otool -L and vtool -show-build. Launch from Finder and check SwiftUI, Bluetooth permissions and reconnect, C2 Pro and KM003C USB imports, recording, graph windows, storage and relaunch. Linux tests cannot establish these behaviors.
 
 ## Sign and verify
 
@@ -48,6 +71,6 @@ python3 signing/local.py publish ../private-215 --notes ../notes.md
 
 A failed upload or comparison can leave a draft. Inspect it before retrying. An existing tag blocks publication. Test the local tooling with `python3 signing/test_local.py`, which simulates the GitHub write operations.
 
-## Optional hosted fallback
+## Optional Ubuntu workflows
 
-Only dispatch a workflow when explicitly needed. The Mac workflow consumes hosted minutes. Prefer building Android locally even if the Mac must use Actions. The manual Release builds workflow supports an explicit platform or the same automatic selection as local planning. Legacy `prepare.sh RUN_ID TAG` signs a successful hosted run in a fresh private directory. The legacy upload workflow is manual only and requires a signed upload branch and an existing draft. Normal releases skip both staging branches entirely.
+All workflows are manual or reusable. The Mac workflow only runs portable checks on Ubuntu. It never receives an Apple SDK or produces a Mac package. The Release builds workflow stages Android only. Use the local commands above for Mac or combined builds. The legacy signed-asset workflow still requires a signed upload branch and an existing draft.

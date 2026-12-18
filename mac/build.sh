@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ $(uname) == Linux ]]; then
+  exec bash linux/build.sh
+fi
 export MACOSX_DEPLOYMENT_TARGET=27.0
 target=arm64-apple-macos27.0
 out="build/C2 Link.app/Contents"

@@ -50,7 +50,7 @@ Both platforms offer 15 and 30 seconds, 1, 5 and 15 minutes, and All for live tr
 ## Build and checks
 
 - Run bash tests/run.sh with a C compiler and JDK 17 or later. Tests create synthetic recordings in a temporary directory.
-- Mac uses Xcode 26.1.1, SwiftUI with Liquid Glass, Canvas and Swift Charts. Run bash mac/build.sh on an Apple Silicon Mac with this Xcode selected. The build script makes an ad hoc development ZIP targeting macOS 27.0. Release signing uses a separate local identity. No Apple notarization is provided.
+- Mac supports a [local Linux cross-build](signing/README.md#linux-to-apple-silicon) with a private Apple SDK. The native build uses Xcode 26.1.1, SwiftUI with Liquid Glass, Canvas and Swift Charts. Run bash mac/build.sh on an Apple Silicon Mac with this Xcode selected. The build script makes an ad hoc development ZIP targeting macOS 27.0. Release signing uses a separate local identity. No Apple notarization is provided.
 - Android uses Gradle 9.4.1, AGP 9.2.1, Kotlin, Compose Material 3, Compose Canvas and Glance. Run gradle -p android assembleRelease with Android SDK 37. The unsigned output requires the existing private update key before distribution.
 - Use the [local build and release guide](signing/README.md) for platform selection, verification, signing and direct upload. GitHub Actions is an optional manual fallback. Keep all signing keys and passwords outside the repository.
 
