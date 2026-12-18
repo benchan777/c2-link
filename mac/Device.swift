@@ -26,7 +26,7 @@ struct MeterImportButton:View {
     var body:some View{
         Button(compact ? "USB import…":"Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
             .fixedSize()
-            .help("Retrieve recordings made and saved on the C2 Pro itself. Connect via USB to copy them to this Mac. Both originals stay on the meter.")
+            .help("Read saved recordings from a C2 Pro or POWER-Z KM003C over USB.")
     }
 }
 
@@ -78,6 +78,7 @@ struct DevicePage:View {
                     }
                 }
                 Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
+                KMPanel()
                 Spacer()
             }.padding(12)
         }

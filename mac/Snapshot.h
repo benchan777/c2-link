@@ -40,3 +40,10 @@ int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left
  }
  free(seen);free(scratch);return count;
 }
+
+void *kmSeries(const char *csv){
+ Series *s=calloc(1,sizeof(Series));
+ if(!s || !parseCSV(NULL,csv,s)){free(s);return NULL;}
+ s->regular=1;
+ return s;
+}

@@ -44,7 +44,7 @@ def digest(path):
 
 
 def fingerprint(app, ref='HEAD', checks=True):
-    paths = ['mac'] if app == 'mac' else ['android/src/main', 'android/build.gradle',
+    paths = ['mac','km'] if app == 'mac' else ['km','android/src/main', 'android/build.gradle',
              'android/settings.gradle', 'android/gradle.properties', 'android/release.pro']
     if checks:
         paths += (['tests', 'signing/mac-checks.sh'] if app == 'mac'

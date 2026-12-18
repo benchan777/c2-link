@@ -522,6 +522,7 @@ struct Library:View {
     var body:some View{
         VStack(spacing:8){
             actions
+            DisclosureGroup("KM003C · Local USB recordings"){ScrollView{KMPanel()}.frame(maxHeight:300)}
             if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
             }

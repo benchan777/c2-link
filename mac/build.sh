@@ -8,6 +8,7 @@ bin="$out/MacOS/C2 Link"
 mkdir -p "$out/MacOS"
 cp Info.plist "$out/"
 cp -R Resources "$out/"
+bash ../km/build.sh mac
 if [[ "${GITHUB_ACTIONS:-}" != true || ! -f build/Core.o ]]; then
   xcrun clang -target "$target" -O2 -fno-objc-arc -fblocks -c app.m -o build/Core.o
 fi

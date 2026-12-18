@@ -70,11 +70,15 @@ final class Snapshot:@unchecked Sendable {
     let title:String
     let date:String
     let total:C2Totals
-    init(_ handle:UnsafeMutableRawPointer){
+    init(_ handle:UnsafeMutableRawPointer,km:Bool=false){
+        if km {
+            title="KM003C · USB";date="Elapsed time"
+        }else{
         let path=info(23)
         let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
         title=names?[path].flatMap{$0.isEmpty ? nil:$0} ?? info(1)
         date=info(24)
+        }
         ptr=handle
         count=Int(c2count(handle))
         start=c2at(handle,0,6)
@@ -88,6 +92,7 @@ final class Snapshot:@unchecked Sendable {
 
 private struct Projection:Equatable,Sendable{
     let bits,mode,width,divisions:Int
+    let original:Bool
     let smooth:Bool
     let left,span:Double
     let pins:[String]
@@ -305,7 +310,11 @@ private struct WindowRange:Equatable{
     var left,span:Double
 }
 struct GraphViewer:View {
-    let file:Snapshot
+    let processed:Snapshot,original:Snapshot?
+    let close:(()->Void)?
+    let events:Set<Int>,uncertain:Set<Int>
+    @State private var useOriginal=false
+    private var file:Snapshot {useOriginal ? (original ?? processed):processed}
     @AppStorage("GraphMask") private var bits=15
     @AppStorage("GraphStacked") private var stacked=false
     @AppStorage("GraphCustomMask") private var customMask=15
@@ -349,8 +358,8 @@ struct GraphViewer:View {
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot){
-        self.file=file
+    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = []){
+        self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
         _cursor=State(initialValue:Int(c2peak(file.ptr)))
         _range=State(initialValue:WindowRange(left:file.start,span:file.duration))
     }
@@ -672,8 +681,8 @@ struct GraphViewer:View {
         let stripHeight=min(54,max(42,Double(size.height)-184))
         let height=max(60,Double(size.height)-stripHeight-78)
         let div=min(9,max(4,Int(height/55)))
-        let config=Projection(bits:mask,mode:mode,width:Int(width),divisions:div,smooth:smooth,left:range.left,span:range.span,pins:limits)
-        let nav=Projection(bits:mask,mode:3,width:Int(width),divisions:div,smooth:false,left:file.start,span:file.duration,pins:Array(repeating:"",count:12))
+        let config=Projection(bits:mask,mode:mode,width:Int(width),divisions:div,original:useOriginal,smooth:smooth,left:range.left,span:range.span,pins:limits)
+        let nav=Projection(bits:mask,mode:3,width:Int(width),divisions:div,original:useOriginal,smooth:false,left:file.start,span:file.duration,pins:Array(repeating:"",count:12))
         let left=chart?.margin(stacked,false) ?? 0
         let right=chart?.margin(stacked,true) ?? 0
         let w=max(1,width-left-right)
@@ -741,6 +750,16 @@ struct GraphViewer:View {
     }
     var body:some View{
         VStack(spacing:5){
+            if original != nil {
+                HStack{
+                    Picker("Counters",selection:$useOriginal){
+                        Text("Processed").tag(false);Text("Original magnitudes").tag(true)
+                    }.pickerStyle(.segmented).fixedSize()
+                    Text(uncertain.contains(cursor) ? "Uncertain counter change":events.contains(cursor) ? "Counter event":"Direction preserved in JSON")
+                }.onChange(of:useOriginal){_,_ in
+                    if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
+                }
+            }
             HStack{
                 Image(systemName:"chart.xyaxis.line").foregroundStyle(aqua)
                 VStack(alignment:.leading,spacing:1){
@@ -779,10 +798,11 @@ struct GraphViewer:View {
         }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
         .navigationTitle("Recording")
         .toolbar{
-            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){dismissWindow(id:"viewer")}}
+            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){if let close{close()}else{dismissWindow(id:"viewer")}}}
             ToolbarItemGroup(placement:.primaryAction){
+            if original==nil{
             Button("Open CSV",systemImage:"folder"){c2action(20)}
-            Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}
+            Button("Save CSV",systemImage:"square.and.arrow.down"){c2action(51)}}
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
                     let w=1260-chart.margin(stacked,false)-chart.margin(stacked,true)
@@ -816,7 +836,7 @@ struct GraphViewer:View {
             case "0":fit()
             case "+","=":zoom(0.5,cursorAnchor,range)
             case "-":zoom(2,cursorAnchor,range)
-            case .escape:if settings{settings=false}else{dismissWindow(id:"viewer")}
+            case .escape:if settings{settings=false}else{if let close{close()}else{dismissWindow(id:"viewer")}}
             default:
                 guard let n=Int(press.characters),(1...6).contains(n) else{return .ignored}
                 toggle(n-1)
