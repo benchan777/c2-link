@@ -12,3 +12,11 @@ func rateDescription(_ sps:Double,paused:Bool,live:Bool,status:String,compact:Bo
     if status=="Delayed"{return "Readings delayed"}
     return compact ? "Measuring…":"Waiting for consecutive readings"
 }
+
+// Keys match the existing display channels and persisted Monitor preference.
+enum LiveMeasurement {
+    static let titles=[4:"Power (W)",8:"Accumulated energy (Wh)",1:"Voltage (V)",2:"Current (A)",
+                       12:"Power + Energy",3:"Voltage + current",5:"Voltage + power",
+                       6:"Current + power",7:"Voltage + current + power",32:"Bluetooth signal (dBm)"]
+    static func supported(_ stored:Int)->Int{titles[stored] == nil ? 4:stored}
+}

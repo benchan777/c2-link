@@ -5,6 +5,13 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var watts:[Double]=[]
     var samples=0
     var charge=0.0
+    var averageWatts:Double?
+    var previewEnd:Double{ticks.last ?? 0}
+    func previewDomain(seconds:Int)->ClosedRange<Double>{
+        let first=ticks.first ?? 0
+        let left=seconds>0 ? max(first,previewEnd-Double(seconds)):first
+        return left...(previewEnd>left ? previewEnd:left+1)
+    }
     var ticks:[Double]=[]
     var voltage:[Double]=[],current:[Double]=[]
     var energy=0.0,seconds=0.0,peak=0.0
@@ -75,6 +82,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         // Retain first, extrema and last per elapsed-time bucket, including narrow spikes.
         typealias Point=(i:Int,t:Double,w:Double,v:Double,a:Double,segment:Int)
         var first:Point?,last:Point?,lo:Point?,hi:Point?
+        var powerSum=0.0
         var column = -1,segment=0,previous = -1.0
         func flush(){
             guard let first,let last,let lo,let hi else{return}
@@ -100,6 +108,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
                 guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite,t>=0,t<=1e14 else{continue}
                 if previous>=0 && (t-previous>1500 || t<=previous || breaks.contains(samples)){segment+=1}
                 previous=t
+                powerSum+=w
                 trough=min(trough ?? w,w)
                 peak=samples==0 ? w:max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
                 charge=(Double(c[5]) ?? 0)*1000
@@ -112,6 +121,8 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             }
             flush()
         }
+        // Match the full viewer. Never average the downsampled sparkline.
+        if samples>0{averageWatts=powerSum/Double(samples)}
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"

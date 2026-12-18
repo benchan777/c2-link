@@ -1,6 +1,6 @@
 import SwiftUI
 
-private func thresholdText(_ watts:Double)->String {
+func thresholdText(_ watts:Double)->String {
     let precision=abs(watts*100-(watts*100).rounded())>0.000001 ? 3:2
     return num(watts,precision)+" W"
 }

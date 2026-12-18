@@ -253,11 +253,44 @@ struct MeterCommands:View{
         }
     }
 }
+struct GraphTimeRanges:View {
+    let seconds:Double
+    let choose:(Double)->Void
+    var body:some View{
+        HStack(spacing:2){
+            ForEach([60.0,300,900,0],id:\.self){duration in
+                let selected=seconds==duration
+                Button{
+                    choose(duration)
+                }label:{
+                    Text(duration==0 ? "All":"\(Int(duration/60)) min")
+                        .font(.system(size:12,weight:.semibold)).frame(width:54,height:24)
+                        .foregroundStyle(selected ? Color.black:Color.primary)
+                        .background(selected ? Color(red:0.30,green:0.87,blue:0.90):.clear,in:Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
+            }
+        }.padding(3).glassCapsule().fixedSize()
+    }
+}
+
+struct GraphMeasurementLabel:View{
+    let title:String
+    var body:some View{
+            HStack{Text(title).bold();Spacer(minLength:10);Image(systemName:"chevron.down").font(.caption)}
+                .foregroundStyle(aqua).padding(.horizontal,12).frame(minWidth:116,minHeight:24)
+                .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+    }
+}
+
 struct MonitorPage:View{
     @EnvironmentObject private var desk:Desk
     @ObservedObject private var km=KMModel.shared
     @AppStorage("liveScale") var scale:LiveScale = .auto
-    @AppStorage("liveChannels") var bits=4
+    @AppStorage("liveChannels") private var storedChannels=4
+    private var bits:Int{LiveMeasurement.supported(storedChannels)}
+    @AppStorage("Threshold") private var threshold=0.1
+    private var waiting:Bool{flag(14) && info(21)=="Waiting for activity"}
     @State var reset=false
     @State private var resetEpoch:UInt32=0
     @State private var showSignals=false
@@ -389,31 +422,23 @@ struct MonitorPage:View{
         }.card(tint:aqua,verticalPadding:10)
     }
     var timeRanges:some View{
-        HStack(spacing:2){
-            ForEach([60.0,300,900,0],id:\.self){duration in
-                let selected=seconds==duration
-                Button{
-                    seconds=duration;follow()
-                }label:{
-                    Text(duration==0 ? "All":"\(Int(duration/60)) min")
-                        .font(.system(size:12,weight:.semibold)).frame(width:54,height:24)
-                        .foregroundStyle(selected ? Color.black:Color.primary)
-                        .background(selected ? Color(red:0.30,green:0.87,blue:0.90):.clear,in:Capsule())
-                        .contentShape(Capsule())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
+        GraphTimeRanges(seconds:seconds){seconds=$0;follow()}
+    }
+    private func choices(_ keys:[Int])->some View{
+        ForEach(keys,id:\.self){key in
+            Button{storedChannels=key}label:{
+                let title=LiveMeasurement.titles[key] ?? ""
+                if bits==key{Label(title,systemImage:"checkmark")}else{Text(title)}
             }
-        }.padding(3).glassCapsule().fixedSize()
+        }
     }
     var measurement:some View{
-        let titles=[4:"Power (W)",8:"Accumulated energy (Wh)",1:"Voltage (V)",2:"Current (A)",16:"Accumulated charge (mAh)",32:"Bluetooth signal (dBm)",3:"Voltage + current",5:"Voltage + power",6:"Current + power",7:"All traces"]
-        return Menu{
-            Picker("Measurement",selection:$bits){
-                ForEach([4,8,1,2,16,32,3,5,6,7],id:\.self){i in Text(titles[i] ?? "").tag(i)}
-            }.pickerStyle(.inline)
+        Menu{
+            Section("Measurements"){choices([4,8,1,2])}
+            Section("Combined"){choices([12,3,5,6,7])}
+            Section("Diagnostics"){choices([32])}
         }label:{
-            HStack{Text(titles[bits] ?? "Measurement").bold();Spacer(minLength:10);Image(systemName:"chevron.down").font(.caption)}
-                .foregroundStyle(aqua).padding(.horizontal,12).frame(minWidth:116,minHeight:24)
-                .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+            GraphMeasurementLabel(title:LiveMeasurement.titles[bits] ?? "Power (W)")
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Choose measurements")
     }
     @ViewBuilder private var recordingControl:some View{
@@ -421,6 +446,7 @@ struct MonitorPage:View{
             HStack(spacing:5){
                 Circle().fill(flag(16) ? Color.red:flag(0) || !flag(13) ? Color.orange:flag(15) || flag(1) ? Ink.efficiency:Color.secondary).frame(width:7,height:7)
                 Text(flag(16) ? "Save failed":info(21))
+                if waiting{Text("· "+thresholdText(threshold)+" threshold").foregroundStyle(TileInk.secondary)}
                 if flag(15) || flag(1){Text(String(clockText(flag(1) ? c2metric(5,3):c2metric(8,0)).prefix(8))).monospacedDigit()}
             }.fixedSize().help(info(19))
         }
@@ -508,7 +534,7 @@ struct MonitorPage:View{
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{interactiveGraph(date)}
                 }
-                    .frame(height:empty ? 120:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
+                    .frame(height:empty ? 120:expanded ? max(320,height-155):waiting && endpoint==nil && bits.nonzeroBitCount==1 ? 160:max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
             }
         }.card()
     }
@@ -568,10 +594,29 @@ struct MonitorPage:View{
             summary("Link losses",num(c2metric(7,7),0),Ink.input)
         }.font(.callout).monospacedDigit().help("Each excluded interval between readings counts once, regardless of the number of missing samples.")
     }
+    private var electricalTable:some View{
+        Grid(alignment:.trailing,horizontalSpacing:24,verticalSpacing:8){
+            GridRow{
+                Text("Measurement").gridColumnAlignment(.leading)
+                Text("Minimum")
+                Text("Average").help("Arithmetic mean of recorded samples")
+                Text("Maximum")
+            }.foregroundStyle(TileInk.secondary)
+            Divider()
+            ForEach(0..<3,id:\.self){k in
+                GridRow{
+                    Text(channels[k]).foregroundStyle(inks[k])
+                    ForEach(1...3,id:\.self){i in
+                        Text(value(c2metric(Int32(i),Int32(k)),k==2 ? 3:4,units[k]))
+                            .frame(maxWidth:.infinity,alignment:.trailing)
+                    }
+                }
+            }
+        }.monospacedDigit()
+    }
     func totals(_ g:Int32,_ label:String)->some View{
         GridRow{
             Text(label).fontWeight(.medium)
-            Text(num(c2metric(g,0),3)+" mAh")
             Text(num(c2metric(g,1),6)+" Wh")
             Text(String(clockText(c2metric(g,2)*1000).prefix(8)))
             Text(clockText(c2metric(g,3)))
@@ -627,21 +672,13 @@ struct MonitorPage:View{
                                         let amps=c2metric(0,1)
                                         let resistance=fresh && amps != 0 ? c2metric(0,0)/amps:Double.nan
                                         Text("Resistance  "+(resistance.isFinite ? value(resistance,4,"Ω"):"—"))
-                                        Text("Session charge  "+value(c2metric(4,0),3,"mAh")).foregroundStyle(inks[4])
                                         if recording || c2metric(5,4)>0{
                                         Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
-                                            GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
+                                            GridRow{ForEach(["","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
                                             totals(5,recording ? "Recording":"Last CSV")
                                         }.monospacedDigit()
                                         }
-                                        ForEach(0..<3,id:\.self){k in
-                                            HStack{
-                                                Text(channels[k]).foregroundStyle(inks[k]).frame(width:84,alignment:.leading)
-                                                ForEach(1...3,id:\.self){i in
-                                                    Text(["Min ","Sample average ","Max "][i-1]+num(c2metric(Int32(i),Int32(k)),k==2 ? 3:4)+" "+units[k]).readingColumn(i==2 ? 210:160)
-                                                }
-                                            }
-                                        }
+                                        electricalTable
                                         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                                         }
                                     }.padding(.top,6)

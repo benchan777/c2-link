@@ -2,6 +2,10 @@ import Foundation
 
 @main struct ReadingTextChecks {
     static func main() {
+        precondition(LiveMeasurement.supported(16)==4)
+        precondition(LiveMeasurement.supported(12)==(4 | 8))
+        precondition(LiveMeasurement.supported(32)==32)
+        precondition(LiveMeasurement.titles.keys.allSatisfy{$0 & 16 == 0})
         for places in [2,3,4,6] {
             let decimal=Locale.current.decimalSeparator ?? "."
             precondition(number(0,places)=="0"+decimal+String(repeating:"0",count:places))

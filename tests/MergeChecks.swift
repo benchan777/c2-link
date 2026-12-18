@@ -30,6 +30,21 @@ import Foundation
         let a=try source("A",0,["10,1,10,10,1,2,0","10,1,10,10,1.002778,2.000278,1000","10,1,10,10,1.005556,2.000556,2000"])
         var b=try source("B",3000,["10,2,20,5,0,0,0","10,2,20,5,0.005556,0.000556,1000"])
         precondition(MergeRequest([])==nil && MergeRequest([a])==nil && MergeRequest([a,a])==nil)
+        let trace=try source("Preview",0,(0..<2000).map{ i in
+            let time=i*1000+(i>=1000 ? 3000:0)
+            return "10,1,\(i==52 ? 100:0),10,1,2,\(time)"
+        })
+        let preview=Recording(trace.id)
+        precondition(preview.samples==2000 && preview.watts.count<preview.samples)
+        precondition(preview.averageWatts==0.05 && preview.peak==100)
+        precondition(preview.charge==2000 && preview.energy==1)
+        precondition(Set(preview.segments).count==2)
+        precondition(preview.previewDomain(seconds:0)==0...2002)
+        precondition(preview.previewDomain(seconds:60)==1942...2002)
+        precondition(Recording(a.id).previewDomain(seconds:900)==0...2)
+        let singlePreview=try source("Single",0,["10,1,10,10,0,0,3000"])
+        precondition(Recording(singlePreview.id).previewDomain(seconds:0)==3...4)
+        print("Full-sample average, preview bounds, retained charge and segment breaks passed")
         let first=MergeRequest([b,a])!
         let reopened=MergeRequest([a,b])!
         precondition(first.sources.map(\.id)==[a.id,b.id] && reopened.id != first.id)

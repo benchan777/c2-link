@@ -66,14 +66,16 @@ struct SessionPreview:View {
     @State private var range=0
     @State private var channel=2
     var values:[Double]{channel==0 ? r.voltage : channel==1 ? r.current:r.watts}
-    var start:Double{range==0 ? 0:max(0,r.seconds-Double(range))}
+    var domain:ClosedRange<Double>{r.previewDomain(seconds:range)}
+    private let traces=["Voltage (V)","Current (A)","Power (W)"]
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Session summary").font(.headline)
             HStack{
                 metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
-                metric("Charge",num(r.charge,3)+" mAh",Ink.current)
-                metric("Peak power",num(r.peak,3)+" W",aqua)
+                metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",aqua)
+                    .help("Average across all saved power samples")
+                metric("Peak power",num(r.peak,3)+" W",Ink.loss)
                 metric("Elapsed",clockText(r.seconds*1000),.primary)
             }.card(verticalPadding:12)
             DisclosureGroup("Sampling"){
@@ -83,25 +85,32 @@ struct SessionPreview:View {
             }
             VStack{
                 HStack{
-                    Picker("Trace",selection:$channel){
-                        Text("Power (W)").tag(2);Text("Voltage (V)").tag(0);Text("Current (A)").tag(1)
-                    }.labelsHidden().frame(width:144)
+                    Menu{
+                        Picker("Measurement",selection:$channel){
+                            ForEach([2,0,1],id:\.self){k in Text(traces[k]).tag(k)}
+                        }.pickerStyle(.inline)
+                    }label:{GraphMeasurementLabel(title:traces[channel])}
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     Spacer()
-                    Picker("Preview range",selection:$range){
-                        Text("1 min").tag(60);Text("5 min").tag(300);Text("15 min").tag(900);Text("All").tag(0)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width:264)
+                    GraphTimeRanges(seconds:Double(range)){range=Int($0)}
                 }
                 let points=values
                 Chart{
-                    ForEach(r.ticks.indices.filter{r.ticks[$0]>=start},id:\.self){i in
+                    ForEach(r.ticks.indices.filter{r.ticks[$0]>=domain.lowerBound},id:\.self){i in
                         AreaMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel].opacity(0.09))
                         LineMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel]).lineStyle(StrokeStyle(lineWidth:1.3))
                     }
-                }.chartXAxis{
+                }.chartXScale(domain:domain,range:.plotDimension(padding:0))
+                .chartXAxis{
                     AxisMarks(values:.automatic(desiredCount:5)){axis in
                         AxisValueLabel{if let t=axis.as(Double.self){Text(String(clockText(t*1000).prefix(8)))}}
                     }
-                }.chartYScale(domain:.automatic(includesZero:true)).frame(height:175)
+                }.chartYAxis{
+                    AxisMarks(position:.leading,values:.automatic(desiredCount:5)){_ in
+                        AxisGridLine(stroke:StrokeStyle(lineWidth:1,dash:[3,4]))
+                        AxisValueLabel()
+                    }
+                }.chartYScale(domain:.automatic(includesZero:true)).frame(maxWidth:.infinity).frame(height:190)
             }.card(verticalPadding:12)
         }
     }
@@ -333,15 +342,20 @@ struct Library:View {
                 .onExitCommand{query="";searching=false}
         }
         Menu{
-            Picker("Sync status",selection:$syncFilter){
-                Text("Any status").tag(0);Text("Synced").tag(1);Text("Unverified").tag(2)
+            Section("Recording source"){
+                Picker("Source",selection:$sourceFilter){
+                    ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
+                }.pickerStyle(.inline).labelsHidden()
             }
-            Picker("Source",selection:$sourceFilter){
-                ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
-            }.pickerStyle(.inline)
+            Section("Sync status"){
+                Picker("Sync status",selection:$syncFilter){
+                    Text("Any status").tag(0);Text("Synced").tag(1);Text("Unverified").tag(2)
+                }.pickerStyle(.inline).labelsHidden()
+            }
         }label:{
             if sourceFilter=="All"{Image(systemName:syncFilter==0 ? "line.3.horizontal.decrease.circle":"line.3.horizontal.decrease.circle.fill")}else{Text(sourceFilter)}
-        }.help("Filter by meter or connection").accessibilityLabel("Recording source")
+        }.help("Filter by recording source and sync status").accessibilityLabel("Recording filters")
+        .onChange(of:syncFilter){_,_ in selection=[];anchor=nil}
         .onChange(of:sourceFilter){_,_ in selection=[];anchor=nil}
         Toggle("Favorites",systemImage:favorites ? "star.fill":"star",isOn:$favorites)
             .labelStyle(.iconOnly).toggleStyle(.button).help("Favorites only")
@@ -485,7 +499,7 @@ struct Library:View {
         return (r.origin=="KM003C" ? "Imported " : r.estimated ? "≈ ":"")+[day,time,duration(r.seconds)].joined(separator:" · ")
     }
     private func previewHelp(_ r:Recording)->String{
-        [duration(r.seconds),num(r.peak,2)+" W peak",num(r.energy,6)+" Wh",num(r.charge,3)+" mAh"].joined(separator:" · ")
+        [duration(r.seconds),num(r.peak,2)+" W peak",num(r.energy,6)+" Wh"].joined(separator:" · ")
     }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
         HStack(spacing:12){
@@ -557,10 +571,10 @@ struct Library:View {
                     Text(r.origin=="KM003C" ? "Imported" : r.estimated ? "Estimated start":"Started")
                     Text(r.date.formatted(date:.abbreviated,time:.standard))
                     if let end=r.finish{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
-                }.foregroundStyle(TileInk.secondary)
+                }.foregroundStyle(TileInk.secondary).frame(maxWidth:.infinity,alignment:.leading)
                 if let meter=r.meterSummary{
-                    Text(meter).bold()
-                    Text("Sample totals  "+num(r.energy,6)+" Wh  ·  "+num(r.charge,3)+" mAh")
+                    Text(String(meter.prefix(while:{$0 != "·"}))).bold()
+                    Text("Sample energy  "+num(r.energy,6)+" Wh")
                     Text("The meter tracks its own totals. C2 Link integrates saved readings between sample times.").foregroundStyle(TileInk.secondary)
                 }
                 SessionPreview(r:r)
