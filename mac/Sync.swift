@@ -6,7 +6,7 @@ import Foundation
 
 let metadata = "C2 Link Metadata"
 func helper(_ s: String) -> Bool {
-  s == revisionName || s.hasSuffix(".deleted") || s.hasSuffix(".idx") || s.hasSuffix(".name")
+  s == revisionName || s.hasSuffix(".origin") || s.hasSuffix(".deleted") || s.hasSuffix(".idx") || s.hasSuffix(".name")
 }
 private let prefix = "c2link-v1-"
 private let indexPrefix = "c2link-deletions-v1-"
@@ -20,7 +20,7 @@ private func recordingID(_ name: String) -> String? {
   guard validID(id) else { return nil }
   let suffix = String(name.dropFirst(prefix.count + 36))
   return suffix.range(
-    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.]bin))$",
+    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|origin)))$",
     options: .regularExpression) != nil ? id : nil
 }
 func legacyHelper(_ name: String) -> Bool {
@@ -126,6 +126,8 @@ extension SyncFolder {
   func load(_ id: UUID) async throws -> Session
   func install(_ s: Session) async throws
   func erase(_ id: UUID) async throws
+  func origin(_ id:UUID, original:Bool) async -> CaptureOrigin?
+  func setOrigin(_ info:CaptureOrigin,_ id:UUID) throws
   func title(_ id: UUID) -> String
   func setTitle(_ text: String, _ id: UUID)
 }
@@ -287,6 +289,19 @@ struct SyncLedger {
         continue
       }
       if uploadOnly || deleted(id) || local.locked(uuid) { continue }
+      let originFile=files.filter{$0.hasSuffix(".origin")}.min()
+      let cached=await local.origin(uuid,original:originFile==nil)
+      guard !deleted(id),!local.locked(uuid) else{continue}
+      if let originFile {
+        if cached?.bytes.fingerprint != digestPart(originFile){
+          let info=try CaptureOrigin.decode(try await remote.verified(originFile))
+          if !deleted(id),!local.locked(uuid){try local.setOrigin(info,uuid)}
+        }
+      }else if let cached {
+        try await remote.publish(base+"-"+cached.bytes.fingerprint+".origin",cached.bytes)
+        if !deleted(id),!local.locked(uuid){try local.setOrigin(cached,uuid)}
+      }
+      guard !deleted(id),!local.locked(uuid) else{continue}
       let latest = files.lazy.filter { $0.hasSuffix(".name") }.max()
       let text = local.title(uuid)
       if latest == nil && !text.isEmpty && number("dirty." + id) == 0 { renamed(id) }

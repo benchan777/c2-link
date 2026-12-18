@@ -56,7 +56,10 @@ class SyncTest {
         b.sync.run(folder)
         assertArrayEquals(csv,b.store.file(id).readBytes())
         c.seed();c.sync.run(folder)
-        assertEquals(1,folder.blobs.size)
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".bin")})
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".origin")})
+        assertEquals(a.prefs.recorded(a.store.file(id)),b.prefs.recorded(b.store.file(id)))
+        assertEquals("USB",b.prefs.capture(b.store.file(id))?.kind)
         a.store.setTitle(id,"Desk");a.sync.rename(id);a.sync.run(folder);b.sync.run(folder)
         assertEquals("Desk",b.store.recordingName(id))
         b.store.setTitle(id,"");b.sync.rename(id);b.sync.run(folder);a.sync.run(folder)
@@ -66,6 +69,26 @@ class SyncTest {
         a.sync.cleanup(folder);assertTrue(folder.blobs.keys.single().endsWith(".idx"))
         b.sync.run(folder);c.sync.run(folder)
         assertFalse(b.store.file(id).exists());assertFalse(c.store.file(id).exists())
+    }
+    @Test fun legacyCaptureGetsOriginalTimeAndBluetoothSource(){
+        val a=Client("original");val b=Client("replica");val folder=Folder()
+        val file=File(a.store.dir,"C2-Session-20261217-163100-000.csv")
+        file.writeBytes(csv)
+        a.sync.run(folder)
+        val key=a.prefs.getString("sync:"+file.name,null)!!
+        val origin=folder.blobs.keys.single{it.endsWith(".origin")}
+        folder.blobs.remove(origin)
+        b.sync.run(folder)
+        val copy=b.store.file(key)
+        assertNull(b.prefs.capture(copy))
+        assertEquals("Unknown",b.prefs.localKind(copy))
+        assertFalse(folder.blobs.containsKey(origin))
+        a.sync.run(folder);b.sync.run(folder)
+        assertEquals("BLE",b.prefs.capture(copy)?.kind)
+        assertEquals(Review.start(file).time,b.prefs.recorded(copy))
+        assertArrayEquals(csv,copy.readBytes())
+        assertEquals(0,b.sync.downloads)
+        assertTrue(runCatching{CaptureOrigin.decode("C2Origin1 0 BLE 0".toByteArray())}.isFailure)
     }
     @Test fun invalidDeletionDoesNotErase(){
         val a=Client("three");val f=Folder()

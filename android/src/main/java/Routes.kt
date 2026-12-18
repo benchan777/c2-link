@@ -22,13 +22,14 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.io.File
 
-@Composable internal fun SettingsPage(title:String,close:()->Unit,body:@Composable ()->Unit){
+@Composable internal fun SettingsPage(title:String,close:()->Unit,actions:@Composable ()->Unit={},body:@Composable ()->Unit){
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.safeDrawingPadding(),horizontalAlignment=Alignment.CenterHorizontally){
                 Line{
                     IconButton(close){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
                     Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    actions()
                     IconButton(close){Icon(Icons.Default.Close,"Close settings")}
                 }
                 body()

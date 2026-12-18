@@ -15,6 +15,9 @@ final class Fixture: SyncFolder {
 @MainActor final class Replica:LocalLibrary {
     var sample:Session?
     var label=""
+    var info:CaptureOrigin?
+    func origin(_ id:UUID,original:Bool) async -> CaptureOrigin? {info}
+    func setOrigin(_ value:CaptureOrigin,_ id:UUID)throws{info=value}
     var history:[SessionHeader]{sample.map{[SessionHeader(id:$0.id,revision:"1")]} ?? []}
     func locked(_ id:UUID)->Bool{false}
     func load(_ id:UUID)async throws->Session{sample!}
@@ -30,6 +33,7 @@ final class Fixture: SyncFolder {
         let key=id.uuidString.lowercased()
         precondition(key=="43a91c6d-912b-b247-de95-f55b9a1bcd1f")
         let a=Replica(),b=Replica(),folder=Fixture()
+        a.info=CaptureOrigin(start:1797550000123,kind:"USB",estimated:true)
         a.sample=Session(id:id,usb:true,time:0,csv:csv)
         let bytes=try Wire.encode(a.sample!)
         precondition(bytes.fingerprint=="535b15b32a8fc740b01fc46b226c437ebad3e6413c9871a87df4a5ffbf6972cc")
@@ -45,7 +49,8 @@ final class Fixture: SyncFolder {
         var events=[String]()
         try await second.run(folder,b,transfer:{up,done in events.append((up ? "up":"down")+(done ? " done":""))})
         precondition(events==["down","down done"])
-        precondition(b.sample?.csv==csv)
+        precondition(b.sample?.csv==csv && b.info==a.info)
+        precondition(folder.files.keys.filter{$0.hasSuffix(".origin")}.count==1)
         b.label="Desk";second.renamed(key)
         precondition(!second.matchesRemote(b.history[0]))
         try await second.run(folder,b)

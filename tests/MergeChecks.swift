@@ -31,6 +31,19 @@ import Foundation
         precondition(!updated.estimated && active.date==updated.date && active.finish != updated.finish)
         precondition(active.name=="10 W charging session" && active.source.start==updated.source.start)
         precondition(Recording(a.id).estimated)
+        do {
+            let prefs=UserDefaults.standard
+            let key="c2sync.file."+Data(a.id.utf8).fingerprint
+            let id=UUID().uuidString.lowercased()
+            defer{for k in [key,key+".stamp","c2sync.origin."+id]{prefs.removeObject(forKey:k)}}
+            prefs.set(id,forKey:key)
+            prefs.set(a.revision,forKey:key+".stamp")
+            prefs.set(Data("C2Origin1 1797550000123 BLE 0".utf8),forKey:"c2sync.origin."+id)
+            let synced=Recording(a.id)
+            precondition(synced.origin=="BLE" && !synced.estimated && synced.source.start==1797550000123)
+            prefs.set("changed",forKey:key+".stamp")
+            precondition(Recording(a.id).captureBytes==nil)
+        }
         let idleAxis=LiveScale.auto.bounds(0,0,channel:2)
         precondition(idleAxis.low==0 && idleAxis.high>0 && idleAxis.step>0)
         let detail=LiveScale.detail.bounds(57.01,57.09,channel:2)

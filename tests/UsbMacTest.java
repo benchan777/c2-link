@@ -30,6 +30,26 @@ class UsbMacTest implements UsbProtocol.Link {
   last=++now;return 63;
  }
  public static void main(String[] args)throws Exception{
+  // Reproduce the 159 full packets followed by a timeout on a 2,281-sample slot.
+  UsbMacTest stalled=new UsbMacTest(){
+   public void send(byte[] b){
+    assert b[1]==new int[]{1,8,9}[step++%3];
+    if(step%3==0){rows=0;assert Offline.hex(b,9).startsWith("EE 09 04 00 00 E9 08 14 FF");}
+   }
+   public int receive(byte[] b){
+    if(step==3 && rows==2226){now+=500;return -1;}
+    int cmd=new int[]{1,8,9}[(step-1)%3];
+    int n=cmd==9?Math.min(14,2281-rows):0;
+    rows+=n;
+    byte[] p=UsbTest.frame(cmd,cmd==1?UsbTest.version(30):cmd==8?meta:new byte[n*4]);
+    Arrays.fill(b,(byte)0);System.arraycopy(p,0,b,0,p.length);
+    now++;return 63;
+   }
+  };
+  ByteBuffer.wrap(stalled.meta).order(ByteOrder.LITTLE_ENDIAN).putInt(6,2281).putShort(10,(short)2281);
+  UsbProtocol reader2=new UsbProtocol();
+  assert reader2.run(stalled,stalled.meta).slot.n==2281 && stalled.step==6 && reader2.received==9124;
+  assert reader2.report.toString().contains("8904 sample bytes") && reader2.report.toString().contains("Missing 55 samples");
   for(int ms:new int[]{0,7000,16000}){
    UsbMacTest link=new UsbMacTest();link.delay=ms;UsbProtocol reader=new UsbProtocol();
    try{

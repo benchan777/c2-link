@@ -29,6 +29,14 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         return base
     }
     var segments:[Int]=[]
+    var captureBytes:Data?
+    static func capture(_ path:String,revision:String?)->CaptureOrigin?{
+        let k="c2sync.file."+Data(path.utf8).fingerprint
+        let prefs=UserDefaults.standard
+        guard let revision,prefs.string(forKey:k+".stamp")==revision,let id=prefs.string(forKey:k),
+              let bytes=prefs.data(forKey:"c2sync.origin."+id) else{return nil}
+        return try? CaptureOrigin.decode(bytes)
+    }
     var origin:String?
     var revision:String?
     var source:MergeSource{
@@ -114,6 +122,16 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             estimated=true
             finish=date
             date=date.addingTimeInterval(-seconds)
+        }
+        if let info=Self.capture(path,revision:revision){
+            captureBytes=info.bytes
+            if map==nil {
+                origin=info.kind
+                let canonical=Date(timeIntervalSince1970:Double(info.start)/1000)
+                if abs(date.timeIntervalSince(canonical))>0.001 {finish=canonical.addingTimeInterval(seconds)}
+                date=canonical
+                estimated=info.estimated
+            }
         }
         if origin=="USB"{
             let hash=data.reduce(UInt64(14695981039346656037)){($0 ^ UInt64($1)) &* 1099511628211}

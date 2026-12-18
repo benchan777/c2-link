@@ -18,6 +18,10 @@ final class UsbRecords {
  float progress=-1;
  boolean saving;
  String report="";
+ String version(){
+  try{return h.getPackageManager().getPackageInfo(h.getPackageName(),0).versionName;}
+  catch(android.content.pm.PackageManager.NameNotFoundException ex){return "";}
+ }
  UsbDevice waiting;
  byte[] selection;
  UsbProtocol list;
@@ -59,7 +63,7 @@ final class UsbRecords {
   if(busy)return;
   selection=id<0?null:list.metadata[id];
   if(id<0)list=null;
-  report="C2 Link 2.3 · USB offline recordings\n";
+  report="C2 Link "+version()+" · USB offline recordings\n";
   busy=true;stopped=false;progress=-1;refresh();
   try{
    if(manager==null){finish("USB host mode is unavailable.",null);return;}
@@ -79,7 +83,7 @@ final class UsbRecords {
  void start(UsbDevice device){
   status="Connecting over USB…";
   new Thread(()->{
-   UsbProtocol reader=new UsbProtocol();
+   UsbProtocol reader=new UsbProtocol(version());
    String message;boolean ok=false;
    try{
     Offline.Transfer t=read(device,reader);

@@ -86,3 +86,20 @@ enum Wire {
         return x.usb && y.usb
     }
 }
+
+// Stored separately so older clients can continue verifying C2LINK1 and USB identities.
+struct CaptureOrigin:Equatable,Sendable {
+    let start:Int64
+    let kind:String
+    let estimated:Bool
+    var bytes:Data {Data("C2Origin1 \(start) \(kind) \(estimated ? 1 : 0)".utf8)}
+    static func decode(_ data:Data)throws->Self{
+        try checkedSync(data.count<=48)
+        let fields=String(decoding:data,as:UTF8.self).components(separatedBy:" ")
+        guard fields.count==4,let start=Int64(fields[1]),(1...253402300799999).contains(start),
+              ["USB","BLE","CSV","Merged"].contains(fields[2]) else{throw SyncFailure("Invalid recording origin.")}
+        let info=Self(start:start,kind:fields[2],estimated:fields[3]=="1")
+        try checkedSync(info.bytes==data)
+        return info
+    }
+}

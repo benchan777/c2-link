@@ -18,7 +18,7 @@ class UsbTest {
   String fault="";
   public void send(byte[] b)throws IOException{
    assert b.length==63&&u(b[0])==238;
-   int cmd=new int[]{1,8,9}[step++];
+   int cmd=new int[]{1,8,9}[step++%3];
    assert b[1]==cmd;
    int n=b[2]+5;
    for(int i=n;i<63;i++)assert b[i]==0;
@@ -37,12 +37,12 @@ class UsbTest {
      out.write(frame(4,new byte[24]));
      out.write(frame(8,OfflineTest.info(1,3)));
      out.write(new byte[9]);
-     out.write(frame(8,OfflineTest.info(0,fault.equals("changed")?9:3)));
+     out.write(frame(8,OfflineTest.info(0,(fault.equals("changed")||fault.equals("retryChanged")&&step==5)?9:3)));
     }
    }else{
     assert hex.equals(id==0?"EE 09 04 00 00 03 00 02 FF":"EE 09 04 00 01 03 00 01 FF"):hex;
     byte[] sample=id==0?new byte[]{-120,19,0,-48,7,0}:new byte[]{-120,19,-48,7};
-    for(int k=0;k<(fault.equals("extra")?4:fault.equals("short")?2:3);k++)out.write(frame(9,sample));
+    for(int k=0;k<(fault.equals("extra")?4:(fault.equals("short")||fault.startsWith("retry")&&step==3)?2:3);k++)out.write(frame(9,sample));
    }
    pending=out.toByteArray();offset=0;
    if(cmd==9&&fault.equals("corrupt"))pending[3]++;
@@ -66,12 +66,19 @@ class UsbTest {
    Series series=Series.load(f,f.getParentFile(),f.length());
    assert series.size==3&&series.end==4000&&series.wh(2).equals("0.011111 Wh");
   }
+  Port retry=new Port();retry.fault="retry";retry.chunk=512;
+  assert new UsbProtocol().run(retry,OfflineTest.info(0,3)).slot.n==3 && retry.step==6;
   Port empty=new Port();empty.fault="empty";UsbProtocol none=new UsbProtocol();
   assert none.run(empty,null)==null&&none.found==0&&empty.step==2;
-  for(String fault:new String[]{"model","boot","changed","corrupt","short","detach","extra","cancel"}){
+  for(String fault:new String[]{"model","boot","changed","corrupt","short","retryChanged","detach","extra","cancel"}){
    Port port=new Port();port.chunk=512;port.fault=fault;
    try{new UsbProtocol().run(port,OfflineTest.info(0,3));throw new AssertionError(fault);}
-   catch(IOException ok){System.out.println(fault+" / "+ok.getMessage());}
+   catch(IOException ok){
+    if(fault.equals("short"))assert port.step==6;
+    else if(fault.equals("retryChanged"))assert port.step==5;
+    else assert port.step<=3;
+    System.out.println(fault+" / "+ok.getMessage());
+   }
   }
   for(int i=0;i<256;i++)if(i!=1&&i!=8&&i!=9){
    try{UsbProtocol.request(i,null);throw new AssertionError();}catch(IllegalArgumentException ok){}

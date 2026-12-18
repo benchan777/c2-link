@@ -104,3 +104,36 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
     fun recordingName(id:String)=prefs.getString("label:"+file(id).name,"").orEmpty()
     fun setTitle(id:String,name:String){prefs.edit().putString("label:"+file(id).name,name.ifEmpty{null}).apply()}
 }
+
+// Optional, immutable metadata. Keep the C2LINK1 packet and USB content ID unchanged.
+internal data class CaptureOrigin(val start:Long,val kind:String,val estimated:Boolean){
+    fun bytes()="C2Origin1 $start $kind ${if(estimated)1 else 0}".toByteArray()
+    companion object{
+        fun decode(bytes:ByteArray):CaptureOrigin{
+            require(bytes.size<=48)
+            val fields=bytes.decodeToString().split(' ')
+            require(fields.size==4 && fields[2] in setOf("USB","BLE","CSV","Merged"))
+            val info=CaptureOrigin(fields[1].toLong(),fields[2],fields[3]=="1")
+            require(info.start in 1..253402300799999L && info.bytes().contentEquals(bytes))
+            return info
+        }
+    }
+}
+
+internal fun SharedPreferences.capture(f:File):CaptureOrigin?{
+    val key="sync:"+f.name
+    val id=getString(key,null)?:return null
+    val value=getString("origin:$id",null)?:return null
+    if(getString("stamp:$key",null)!="${f.length()}-${f.lastModified()}")return null
+    return CaptureOrigin.decode(value.toByteArray())
+}
+
+internal fun SharedPreferences.localKind(f:File):String=when{
+    contains("meter:"+f.name)||getBoolean("usb:sync:"+f.name,false)->"USB"
+    f.name.startsWith("C2-Import-")->"CSV"
+    f.name.startsWith("C2-Merged-")->"Merged"
+    f.name.startsWith("C2-Sync-")->"Unknown"
+    else->"BLE"
+}
+
+internal fun SharedPreferences.recorded(f:File)=capture(f)?.start?:Review.start(f).time

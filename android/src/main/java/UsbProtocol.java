@@ -14,7 +14,12 @@ final class UsbProtocol {
   long time();
   void status(String message,int done,int total)throws IOException;
  }
- final StringBuilder report=new StringBuilder("C2 Link 2.3 · USB offline recordings\n");
+ final StringBuilder report;
+ UsbProtocol(){this("");}
+ UsbProtocol(String version){report=new StringBuilder("C2 Link "+version+" · USB offline recordings\n");}
+ private static final class ShortRead extends IOException {
+  ShortRead(int missing){super("Incomplete transfer. Missing "+missing+" samples. No file saved.");}
+ }
  final Offline.Slot[] slots=new Offline.Slot[2];
  final byte[][] metadata=new byte[2][];
  final byte[] frame=new byte[256];
@@ -102,6 +107,8 @@ final class UsbProtocol {
      if(cmd==9&&t-progress>=100){io.status("Downloading "+slot.name()+"…",received/slot.width,slot.n);progress=t;}
     }
     if(cmd==9&&packets==0&&t-start>=15000)throw new IOException("No recording reply after 15 seconds. Save the report.");
+    if(cmd==9 && received>0 && !done(cmd) && t-last>5000 && t-start<=300000)
+     throw new ShortRead((data.length-received+slot.width-1)/slot.width);
     if(!done(cmd)&&((t-last>5000&&(cmd!=9||packets>0))||t-start>300000))throw new IOException(cmd==9?"Incomplete transfer. No file saved.":cmd==8?"Incomplete slot list. Check the cable and retry.":"No C2 version reply. Reconnect and retry.");
    }
   }finally{log(fmt("Command %02X · %d packets · %d ms · %d sample bytes · %d other frames",cmd,packets,io.time()-start,received,others));}
@@ -113,7 +120,18 @@ final class UsbProtocol {
   int id=u(selected[1]);
   if(!Arrays.equals(selected,metadata[id]))throw new IOException("The recording changed. Check slots again.");
   Offline.Slot slot=slots[id];data=new byte[slot.n*slot.width];
-  exchange(io,9,slot);
+  try{exchange(io,9,slot);}
+  catch(ShortRead ex){
+   // No sequence numbers. Never append to a partial transfer.
+   log(ex.getMessage()+" Retrying once from the beginning.");
+   io.status("Rechecking the meter before retry…",0,0);
+   verified=false;found=0;expected=-1;received=0;
+   Arrays.fill(metadata,null);Arrays.fill(slots,null);
+   exchange(io,1,null);
+   exchange(io,8,null);
+   if(!Arrays.equals(selected,metadata[id]))throw new IOException("The recording changed. Check slots again.");
+   exchange(io,9,slot);
+  }
   log("Complete · "+slot.n+" samples · "+frames+" valid reply frames");
   return new Offline.Transfer(slot,data);
  }

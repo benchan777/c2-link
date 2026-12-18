@@ -1,6 +1,15 @@
 package app.c2link.monitor
 
 import android.content.Context
+import android.text.format.DateUtils
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -67,19 +76,22 @@ internal object Synology {
     fun start(c:Context){
         if(::context.isInitialized)return
         context=c.applicationContext
-        prefs.getString("target",null)?.let{
-            val j=JSONArray(it)
-            target=NasTarget(j.getString(0),j.getString(1),j.getString(2),j.getString(3),j.getString(4))
-            status="Ready"
-        }
-        last=prefs.getLong("last",0)
-        automatic=prefs.getBoolean("auto",false)
+        restoreAccount(prefs)
         scope.launch{
             while(isActive){
                 delay(3000)
                 if(automatic && target!=null && !busy && (visible || Monitor.live?.running==true) && android.os.SystemClock.elapsedRealtime()>=next)run()
             }
         }
+    }
+    internal fun restoreAccount(saved:android.content.SharedPreferences){
+        target=saved.getString("target",null)?.let{
+            val j=JSONArray(it)
+            NasTarget(j.getString(0),j.getString(1),j.getString(2),j.getString(3),j.getString(4))
+        }
+        status=if(target==null)"Sync off" else "Ready"
+        last=saved.getLong("last",0)
+        automatic=saved.getBoolean("auto",false)
     }
     fun foreground(value:Boolean){visible=value}
     fun auto(value:Boolean){automatic=value;prefs.edit().putBoolean("auto",value).apply();next=0}
@@ -182,6 +194,36 @@ internal object Synology {
     }
 }
 
+@Composable private fun LastSync(last:Long){
+    var now by remember(last){mutableLongStateOf(System.currentTimeMillis())}
+    LaunchedEffect(last){
+        while(isActive){
+            now=System.currentTimeMillis()
+            delay(DateUtils.MINUTE_IN_MILLIS - (now-last).coerceAtLeast(0L)%DateUtils.MINUTE_IN_MILLIS)
+        }
+    }
+    val age=if(now-last<DateUtils.MINUTE_IN_MILLIS)"Just now"
+        else DateUtils.getRelativeTimeSpanString(last,now,DateUtils.MINUTE_IN_MILLIS)
+    Small("Last synced · $age")
+}
+
+@Composable private fun SyncStatus(status:String,failed:Boolean){
+    if(!failed && status.substringBefore(" · ")=="Up to date"){
+        Line{
+            Icon(Icons.Default.CheckCircle,null,tint=voltageInk())
+            Text("Up to date",color=voltageInk())
+        }
+        status.substringAfter(" · ","").takeIf{it.isNotBlank()}?.let{Small(it)}
+    }else Text(status,color=if(failed)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+}
+
+@Composable private fun ConnectionField(label:String,value:String){
+    Row(full,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Small(label,Modifier.weight(.32f))
+        SelectionContainer(Modifier.weight(.68f)){Text(value,style=MaterialTheme.typography.bodyMedium)}
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SyncSheet(h:Home,close:()->Unit){
     val sync=Synology
@@ -200,37 +242,68 @@ internal object Synology {
     var clean by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     var details by remember{mutableStateOf(false)}
-    SettingsPage("Recording sync",close){
+    var menu by remember{mutableStateOf(false)}
+    fun dismiss(){renew=false;password="";otp=""}
+    SettingsPage(if(renew)"Sign in again" else "Recording sync",if(renew)::dismiss else close,actions={
+        if(d!=null&&!renew)Box{
+            IconButton({menu=true}){Icon(Icons.Default.MoreVert,"Sync options")}
+            DropdownMenu(menu,{menu=false}){
+                DropdownMenuItem(text={Text("Sign in again")},enabled=!sync.busy,onClick={menu=false;renew=true})
+            }
+        }
+    }){
         Column(Modifier.widthIn(max=640.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(renew&&d!=null){
+                Panel{
+                    Text("${d.user} @ ${d.ip}:${d.port}")
+                    OutlinedTextField(password,{password=it},full,label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(otp,{otp=it},full,label={Text("New one-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    Button({sync.run(d,password,otp);dismiss()},full,enabled=!sync.busy&&password.isNotEmpty()){Text("Update credentials")}
+                    TextButton(::dismiss,full){Text("Cancel")}
+                }
+                return@Column
+            }
             Panel{
             Text("Synology File Station",style=MaterialTheme.typography.titleMedium)
             if(needsLan)TextButton({lan.launch("android.permission.ACCESS_LOCAL_NETWORK")}){Text("Allow local network access for LAN servers")}
             if(d==null)Text("Use a dedicated folder. Sync shares completed recordings, names and deletions. Back up first. Meter slots are never erased.")
             if(sync.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(sync.status,color=when{
-                sync.failed->MaterialTheme.colorScheme.error
-                sync.status.startsWith("Up to date")->voltageInk()
-                else->MaterialTheme.colorScheme.primary
-            })
+            SyncStatus(sync.status,sync.failed)
             if(d!=null){
-                if(sync.last>0)Small("Last synced · "+android.text.format.DateUtils.getRelativeTimeSpanString(sync.last))
+                if(sync.last>0)LastSync(sync.last)
                 HorizontalDivider()
-                TextButton({details=!details},full){Text(if(details)"Hide connection details" else "Connection details ⌄")}
-                if(details)Text("${d.user} @ ${d.ip}:${d.port}\n${d.folder}")
+                Row(full.heightIn(min=48.dp).semantics{stateDescription=if(details)"Expanded" else "Collapsed"}
+                    .clickable{details=!details},verticalAlignment=Alignment.CenterVertically){
+                    Text("Connection details",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Icon(if(details)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+                }
+                if(details){
+                    ConnectionField("Server","${d.ip}:${d.port}")
+                    ConnectionField("Folder",d.folder)
+                    ConnectionField("DSM account",d.user)
+                }
             }
             }
             if(d!=null)Panel{
-                SettingSwitch("Automatic sync",sync.automatic,change=sync::auto)
-                Small("Sync completed recordings, names and deletions. Meter slots stay unchanged.")
-                Button({sync.run()},full,enabled=!sync.busy){Text(if(sync.failed)"Retry sync" else "Sync now")}
-                OutlinedButton({clean=true},full,enabled=!sync.busy){Text("Clean up NAS metadata")}
-                TextButton({renew=!renew},enabled=!sync.busy){Text("Sign in again")}
-                if(renew){
-                    OutlinedTextField(password,{password=it},full,label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                    OutlinedTextField(otp,{otp=it},full,label={Text("New one-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                    Button({sync.run(d,password,otp);password="";otp="";renew=false},enabled=!sync.busy){Text("Update credentials")}
+                Row(full.toggleable(sync.automatic,role=Role.Switch,onValueChange=sync::auto),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    Column(Modifier.weight(1f)){
+                        Text("Automatic sync",style=MaterialTheme.typography.titleMedium)
+                        Small("Sync completed recordings, names and deletions. Meter slots stay unchanged.")
+                    }
+                    Switch(sync.automatic,null)
                 }
-                TextButton({sync.off();renew=false},enabled=!sync.busy){Text("Turn off sync")}
+                Button({sync.run()},full,enabled=!sync.busy){
+                    Icon(painterResource(R.drawable.sync_arrows),null,Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if(sync.failed)"Retry sync" else "Sync now")
+                }
+                OutlinedButton({clean=true},full,enabled=!sync.busy){
+                    Icon(Icons.Default.Build,null,Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Clean up NAS metadata")
+                }
+                TextButton({sync.off();renew=false},full,enabled=!sync.busy){Text("Turn off sync")}
             }else Panel{
                 OutlinedTextField(ip,{ip=it},full,label={Text("DSM IPv4 address")},singleLine=true)
                 OutlinedTextField(port,{port=it},full,label={Text("HTTPS port")},singleLine=true)

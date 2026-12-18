@@ -364,7 +364,7 @@ private fun entry(h:Home,f:File):Entry {
  var note by remember{mutableStateOf<Entry?>(null)}
  var version by remember{mutableIntStateOf(0)}
  LaunchedEffect(Unit){h.s?.checkpoint()}
- LaunchedEffect(version,h.routes.title){
+ LaunchedEffect(version,h.routes.title,Synology.last){
     while(true){
       entries=withContext(Dispatchers.IO){Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.map{entry(h,it)}.orEmpty()}
       delay(5000)
@@ -379,12 +379,15 @@ private fun entry(h:Home,f:File):Entry {
  fun rename(f:File){editing=f.name;draft=h.prefs.getString("label:"+editing,"").orEmpty();expanded=editing;selecting=false;selected=emptyList()}
  BackHandler(editing.isNotEmpty()){editing=""}
  var manage by remember{mutableStateOf<Pair<String,List<Entry>>?>(null)}
- val chosenEntries=entries.filter{it.file.name in selected}.sortedBy{Review.start(it.file)}
+ val starts=remember(entries,Synology.last){entries.associate{it.file to h.prefs.recorded(it.file)}}
+ val chosenEntries=entries.filter{it.file.name in selected}.sortedBy{starts[it.file]}
  fun clear(){selecting=false;selected=emptyList()}
 
  BackHandler(selecting){clear()}
- val rows=entries.filter{(!stars||it.favorite)&&("${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true)}
-   .sortedByDescending{when(order){1->it.wh;2->it.duration.toDouble();3->it.trace.maxOfOrNull{p->p.watts}?.toDouble()?:0.0;else->Review.start(it.file).time.toDouble()}}
+ val rows=entries.filter{(!stars||it.favorite)&&(query.isEmpty()||("${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
+   .sortedBy{h.prefs.getString("sync:"+it.file.name,it.file.name)}
+   .sortedByDescending{when(order){1->it.wh;2->it.duration.toDouble();3->it.trace.maxOfOrNull{p->p.watts}?.toDouble()?:0.0;else->starts.getValue(it.file).toDouble()}}
+   .sortedByDescending{h.isOpen(it.file)}
  val c=MaterialTheme.colorScheme
  val power=outputInk()
  LaunchedEffect(rows,selecting){
@@ -400,32 +403,59 @@ private fun entry(h:Home,f:File):Entry {
          Text(" Sync now")
       }
    }
-   if(selecting)Row(full.background(c.secondaryContainer.copy(alpha=.55f),androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),verticalAlignment=Alignment.CenterVertically){
-      IconButton({clear()}){Icon(Icons.Default.Close,"Clear selection")}
-      Text("${selected.size} selected",Modifier.weight(1f))
+   if(selecting)BoxWithConstraints(full){
       val eligible=rows.filterNot{h.isOpen(it.file)}.map{it.file.name}
       val all=eligible.isNotEmpty()&&selected.toSet()==eligible.toSet()
-      TextButton({selected=if(all)emptyList() else eligible},enabled=eligible.isNotEmpty()){Text(if(all)"Deselect all" else "Select all")}
-      IconButton({
-        val edit=h.prefs.edit()
-        val favorite=entries.any{it.file.name in selected&&!it.favorite}
-        selected.forEach{edit.putBoolean("star:"+it,favorite)}
-        edit.apply();version++;clear()
-      },enabled=selected.isNotEmpty()){Icon(Icons.Default.Star,"Toggle favorites")}
+      val bulk=if(all)"Deselect all" else "Select all"
+      val multi=selected.size>=2
+      val ready=selected.isNotEmpty()&&chosenEntries.size==selected.size&&chosenEntries.none{h.isOpen(it.file)}
+      val editable=ready&&!Synology.busy
+      val compact=maxWidth < 144.dp + (if(multi)205 else 165).dp*LocalDensity.current.fontScale
+      var menu by remember{mutableStateOf(false)}
+      fun toggleAll(){selected=if(all)emptyList() else eligible}
+      Row(full.heightIn(min=48.dp).background(c.secondaryContainer.copy(alpha=.55f),androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),verticalAlignment=Alignment.CenterVertically){
+         IconButton({clear()}){Icon(Icons.Default.Close,"Clear selection",Modifier.size(20.dp))}
+         BoxWithConstraints(Modifier.weight(1f)){
+            val count="${selected.size} of ${rows.size} selected"
+            val measure=androidx.compose.ui.text.rememberTextMeasurer()
+            val style=MaterialTheme.typography.titleSmall
+            val label=listOf(count,"${selected.size} selected").firstOrNull{
+               measure.measure(it,style,softWrap=false).size.width<=constraints.maxWidth
+            }?:selected.size.toString()
+            Text(label,if(label==count)Modifier else Modifier.clearAndSetSemantics{contentDescription=count},style=style,maxLines=1)
+         }
+         if(!compact){
+           TextButton({toggleAll()},enabled=eligible.isNotEmpty(),contentPadding=PaddingValues(horizontal=8.dp)){Text(bulk)}
+           if(multi)FilledTonalButton({manage="Merge" to chosenEntries},enabled=editable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
+         }
+         if(selected.size==1)IconButton({rename(chosenEntries.single().file)},enabled=editable){Icon(Icons.Default.Edit,"Rename",Modifier.size(20.dp))}
+         IconButton({manage="Delete" to chosenEntries},enabled=editable,colors=IconButtonDefaults.iconButtonColors(contentColor=c.error)){
+           Icon(Icons.Default.Delete,"Delete",Modifier.size(20.dp))
+         }
+         Box{
+           IconButton({menu=true}){Icon(Icons.Default.MoreVert,"Selection actions")}
+           DropdownMenu(menu,{menu=false}){
+             if(compact){
+               DropdownMenuItem({Text(bulk)},{menu=false;toggleAll()},enabled=eligible.isNotEmpty())
+               if(multi)DropdownMenuItem({Text("Merge")},{menu=false;manage="Merge" to chosenEntries},enabled=editable)
+             }
+             if(multi)DropdownMenuItem({Text("Compare")},{menu=false;manage="Compare" to chosenEntries},enabled=ready)
+             val favorite=chosenEntries.any{!it.favorite}
+             DropdownMenuItem({Text(if(favorite)"Add to favorites" else "Remove from favorites")},{
+               menu=false
+               val edit=h.prefs.edit()
+               selected.forEach{edit.putBoolean("star:"+it,favorite)}
+               edit.apply();version++;clear()
+             },enabled=ready)
+           }
+         }
+      }
    } else Line{
       Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
       TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(16.dp));Text(" Open CSV")}
       IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
       IconButton({search=!search}){Icon(Icons.Default.Search,"Search and sort")}
       FilledTonalButton({selecting=true}){Text("Select")}
-   }
-   if(selecting)Line{
-     if(chosenEntries.size==1)TextButton({rename(chosenEntries.single().file)},Modifier.weight(1f)){Text("Rename")}
-     for(action in if(chosenEntries.size==1)listOf("Delete") else listOf("Merge","Compare","Delete")){
-       TextButton({manage=action to chosenEntries},Modifier.weight(1f),
-          enabled=chosenEntries.size==selected.size && selected.size>=(if(action=="Delete")1 else 2)
-          && chosenEntries.none{h.isOpen(it.file)} && (!Synology.busy||action=="Compare")){Text(action)}
-     }
    }
    if(search){
      OutlinedTextField(query,{query=it},full,placeholder={Text("Search names, sources, dates and notes")},singleLine=true)
@@ -454,7 +484,7 @@ private fun entry(h:Home,f:File):Entry {
         border=if(open||chosen)BorderStroke(1.5.dp,power.copy(alpha=.55f)) else null){
         Column(Modifier.animateContentSize().padding(horizontal=12.dp,vertical=10.dp)){
           Row(verticalAlignment=Alignment.CenterVertically){
-            if(selecting)Checkbox(chosen,null,enabled=!active)
+            if(selecting)Checkbox(chosen,null,Modifier.padding(end=6.dp),enabled=!active)
             Column(Modifier.weight(1f)){
               val title=when{
                 h.prefs.contains("label:"+f.name)->e.name
@@ -471,11 +501,12 @@ private fun entry(h:Home,f:File):Entry {
                     Icon(painterResource(when{active->R.drawable.sync_waiting;synced->R.drawable.sync_verified;failed->R.drawable.sync_error;else->R.drawable.sync_pending}),
                         when{active->"Waiting for completion";synced->"Synced";failed->"Pending · last sync failed";else->"Pending sync"},Modifier.size(16.dp),
                         tint=when{synced->voltageInk();failed->c.error;else->c.onSurfaceVariant})
+                    Spacer(Modifier.width(5.dp))
                 }
                 Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
-              Small(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(Review.start(f)))
+              Small((if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))))
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
@@ -633,7 +664,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
  else if(s==null)LinearProgressIndicator(full)
  else{
   val points=remember(s){s.preview.snapshot(true)}
-  Overview(h,points,if(h.prefs.contains("meter:"+f.name)||f.name.startsWith("C2-Import"))0L else Review.start(f).time,false)
+  Overview(h,points,if(h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
   Summary(points,s.count.toLong(),s.active,s.peak,false){
    s.stats.forEach{Small(it)}
    Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
@@ -642,17 +673,16 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
 }
 
 private val previews=android.util.LruCache<String,Snapshot>(4)
-private fun source(h:Home,f:File)=when{
- h.prefs.contains("meter:"+f.name)||h.prefs.getBoolean("usb:sync:"+f.name,false)->"USB · meter storage"
- f.name.startsWith("C2-Import-")->"CSV"
- f.name.startsWith("C2-Merged-")->"Merged"
- f.name.startsWith("C2-Sync-")->"Synology"
- else->"Bluetooth"
+private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKind(f)){
+ "USB"->"USB · meter storage"
+ "BLE"->"Bluetooth"
+ "Merged"->"Merged"
+ "CSV"->"CSV"
+ else->"Unknown source"
 }
-
 @Composable private fun Manage(h:Home,action:String,items:List<Entry>,close:()->Unit,done:()->Unit){
  val fmt=remember{java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",java.util.Locale.US).apply{isLenient=false}}
- val inputs=remember{items.map{Part(it.file,Review.start(it.file).time)}}
+ val inputs=remember{items.map{Part(it.file,h.prefs.recorded(it.file))}}
  var dates by remember{mutableStateOf(inputs.map{fmt.format(java.util.Date(it.start))})}
  var compact by remember{mutableStateOf(false)}
  var plan by remember{mutableStateOf<MergePlan?>(null)}
@@ -740,7 +770,12 @@ private fun source(h:Home,f:File)=when{
 }
 
 @Composable private fun OriginIcon(origin:String){
- val ink=if(origin.startsWith("USB"))currentInk() else outputInk()
+ val ink=when(origin){
+    "Bluetooth"->inputInk()
+    "USB · meter storage"->outputInk()
+    "Merged"->energyInk()
+    else->MaterialTheme.colorScheme.onSurfaceVariant
+ }
  Canvas(Modifier.size(16.dp)){
   val u=size.width/24f
   fun line(a:Int,b:Int,c:Int,d:Int)=drawLine(ink,androidx.compose.ui.geometry.Offset(a*u,b*u),androidx.compose.ui.geometry.Offset(c*u,d*u),2*u,androidx.compose.ui.graphics.StrokeCap.Round)
@@ -748,7 +783,8 @@ private fun source(h:Home,f:File)=when{
    "Bluetooth"->{line(6,6,17,17);line(17,17,12,22);line(12,22,12,2);line(12,2,17,7);line(17,7,6,18)}
    "Merged"->{line(5,20,12,13);line(19,20,12,13);line(12,13,12,3);line(7,8,12,3);line(12,3,17,8)}
    "USB · meter storage"->{line(12,21,12,3);line(9,6,12,3);line(15,6,12,3);line(6,10,6,14);line(6,14,12,18);line(18,8,18,12);line(18,12,12,16)}
-   else->{line(4,6,20,6);line(4,12,20,12);line(4,18,20,18)}
+   "CSV"->{line(5,2,14,2);line(14,2,19,7);line(19,7,19,22);line(19,22,5,22);line(5,22,5,2);line(8,11,16,11);line(8,16,16,16)}
+   else->{line(7,7,9,4);line(9,4,15,4);line(15,4,17,7);line(17,7,17,10);line(17,10,12,14);line(12,14,12,15);line(12,19,12,20)}
   }
  }
 }

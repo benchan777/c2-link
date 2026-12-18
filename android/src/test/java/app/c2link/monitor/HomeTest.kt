@@ -115,9 +115,11 @@ class HomeTest {
         await("2 recordings")
         tap("Select")
         tap("Select all")
+        capture("multiple")
+        ui.onNodeWithContentDescription("Selection actions").performClick()
         tap("Compare")
         tap("Done")
-        tap("Delete")
+        ui.onNodeWithContentDescription("Delete").performClick()
         tap("Delete selected")
         tap("Undo")
         tap("Merge")
@@ -142,6 +144,8 @@ class HomeTest {
         ui.onNodeWithText("Current").assertIsSelected()
         tap("Smooth")
         ui.runOnIdle {assertTrue(ui.activity.prefs.getBoolean("graphSmooth",false))}
+        listOf("Start","End","Width").forEach{ui.onNodeWithText(it).assertIsDisplayed()}
+        ui.onAllNodesWithText("00:00:01.000").onFirst().assertIsDisplayed()
         capture("viewer-dark")
         ui.onNodeWithContentDescription("Back").performClick()
         await("1 recording")
@@ -171,7 +175,8 @@ class HomeTest {
         ui.waitUntil(10000) { ui.onAllNodes(row).fetchSemanticsNodes().size == 1 }
         tap("Select")
         tap("Select all")
-        ui.onNodeWithText("1 selected").assertExists()
+        ui.onNode(hasText("1 of 1 selected") or hasContentDescription("1 of 1 selected")).assertIsDisplayed()
+        ui.onNodeWithContentDescription("Rename").assertIsDisplayed()
         capture("selected")
         ui.onNodeWithContentDescription("Clear selection").performClick()
         ui.onNode(row).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .15f, centerY)) }

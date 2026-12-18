@@ -31,7 +31,7 @@ private val indexName = Regex("c2link-deletions-v1-[0-9a-f]{64}[.]idx")
 private const val PREFIX = "c2link-v1-"
 private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 private val managed =
-    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.]bin|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
+    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
 
 private fun String.hashPart() = substringAfterLast('-').substringBefore('.')
 
@@ -364,6 +364,28 @@ internal class RecordingSync(
                 } finally { tmp.delete() }
             } else continue
             if (deleted(id) || uploadOnly) continue
+            checkActive()
+            // Only an original may backfill a legacy recording. Never promote a download date.
+            val origin=names.filter{it.endsWith(".origin")}.minOrNull()
+            val prefs=app.prefs
+            if(f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
+                val kind=prefs.localKind(f)
+                val info=if(origin!=null){
+                    val cached=prefs.capture(f)
+                    if(cached!=null && cached.bytes().digest()==origin.hashPart())cached
+                    else CaptureOrigin.decode(remote.checked(origin))
+                }else if(!f.name.startsWith("C2-Sync-")){
+                    val local=CaptureOrigin(Review.start(f).time,kind,kind=="USB"||kind=="CSV")
+                    val data=local.bytes()
+                    CaptureOrigin.decode(data)
+                    remote.publish("$PREFIX$id-${data.digest()}.origin",data)
+                    local
+                }else null
+                if(info!=null && !deleted(id)){
+                    verify((kind=="USB")==(info.kind=="USB"))
+                    prefs.edit().putString("origin:$id",info.bytes().decodeToString()).apply()
+                }
+            }
             checkActive()
             val title = names.filter { it.endsWith(".name") }.maxOrNull()
             val known = ledger.getString("name.$id", null)

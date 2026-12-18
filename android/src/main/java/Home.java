@@ -124,7 +124,7 @@ public class Home extends androidx.activity.ComponentActivity {
 
  }
  String stamp(File f){
-  Date date=Review.start(f);
+  Date date=new Date(CsvStoreKt.recorded(prefs,f));
   return new java.text.SimpleDateFormat("EEE, MMM d, yyyy",Locale.getDefault()).format(date)+"   ·   "+android.text.format.DateFormat.getTimeFormat(this).format(date);
  }
  String title(File f){return prefs.getString("label:"+f.getName(),Review.name(f));}
@@ -139,7 +139,7 @@ public class Home extends androidx.activity.ComponentActivity {
   String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(new Date());
   try{
    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.startsWith("C2 Link 2.3 · USB")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
+    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,(text.contains(" · USB offline recordings")?"C2-USB-report-":"C2-BLE-report-")+stamp+".txt"),16);
   }catch(ActivityNotFoundException ex){pendingReport=null;say("File picker unavailable. Use Copy report.");}
  }
  File saving;

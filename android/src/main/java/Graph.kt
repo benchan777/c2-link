@@ -36,7 +36,14 @@ private val night=Color(0xff111924)
 private val panel=Color(0xff192330)
 private val mesh=Color(0xff3a485a)
 private val pale=Color(0xffe8eef7)
-private fun number(v:Double)=if(v.isFinite())java.math.BigDecimal.valueOf(v).round(java.math.MathContext(6)).stripTrailingZeros().toPlainString() else "—"
+// Display precision follows tick spacing. Cursor values still use the raw sample.
+internal fun axisLabel(value:Double,step:Double):String {
+    if(!value.isFinite())return "—"
+    val decimals=if(step>0)ceil(-log10(step)).toInt().coerceIn(0,10) else 0
+    return java.math.BigDecimal.valueOf(value)
+        .setScale(decimals+1,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+}
+
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
 private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     drawText(m,s,Offset(x,y),style=TextStyle(fontSize=12.sp,color=color),maxLines=1,softWrap=false)
@@ -138,7 +145,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,fit:()->Unit,move:(Int,Window)->Unit){
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:()->Unit,move:(Int,Window)->Unit){
     val tint=plotInk
     val paper=panel
     val grid=mesh
@@ -165,12 +172,13 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     @Composable fun axes(group:List<Int>){
         if(!nav&&!stack) for(k in group){
             val axis=model?.frame?.axes?.get(k)
-            Column(Modifier.width(width).height(height).padding(horizontal=1.dp)){
-                Text(Focus.units[k],fontSize=11.sp,color=tint[k],maxLines=1)
+            val align=if(group.first()==ids.first())androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start
+            Column(Modifier.width(width).height(height).padding(horizontal=3.dp)){
+                Reading(Focus.units[k],Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,tint[k],align)
                 Column(Modifier.weight(1f).padding(bottom=16.dp),verticalArrangement=Arrangement.SpaceBetween){
                     for(i in 0..divisions){
-                        val v=if(axis?.present==true)number(axis.top-(axis.top-axis.bottom)*i/divisions) else "—"
-                        Reading(v,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall.copy(fontSize=min(11f,width.value/(.59f*v.length)).sp),tint[k])
+                        val v=if(axis?.present==true)axisLabel(axis.top-(axis.top-axis.bottom)*i/divisions,(axis.top-axis.bottom)/divisions) else "—"
+                        Reading(v,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall.copy(fontSize=min(11f,(width.value-6)/(.59f*v.length)).sp),tint[k],align)
                     }
                 }
             }
@@ -247,16 +255,17 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 for(i in 0..divisions){
                     val y=trace.top+trace.height*i/divisions
                     drawLine(grid,Offset(margin,y),Offset(this.size.width,y),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,6f)))
-                    if(stack)tick(labels,if(a.present)number(a.top-(a.top-a.bottom)*i/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
+                    if(stack)tick(labels,if(a.present)axisLabel(a.top-(a.top-a.bottom)*i/divisions,(a.top-a.bottom)/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
                 }
-                val ticks=min((w/72.dp.toPx()).toInt().coerceIn(1,9),max(1,(r.frame.span/1000).toInt()))
+                val labelWidth=if(r.frame.span<1000)90.dp.toPx() else 72.dp.toPx()
+                val ticks=min((w/labelWidth).toInt().coerceIn(1,9),max(1,(r.frame.span/1000).toInt()))
                 for(i in 0..ticks){
                     val x=margin+w*i/ticks
                     drawLine(grid,Offset(x,trace.top),Offset(x,trace.top+trace.height))
-                    if(trace==r.traces.last()){
+                    if(!stack||trace==r.traces.last()){
                         val t=(r.frame.left+r.frame.span*i/ticks).toLong()
                         val label=if(r.frame.span<1000)time(t).removePrefix("00:00:") else Engine.duration(t).removePrefix("00:")
-                        val style=TextStyle(fontSize=10.sp,color=guide.copy(alpha=.8f))
+                        val style=TextStyle(fontSize=10.dp.toSp(),color=guide.copy(alpha=.8f))
                         val measured=labels.measure(label,style)
                         drawText(measured,topLeft=Offset((x-measured.size.width/2).coerceIn(0f,max(0f,this.size.width-measured.size.width)),this.size.height-17.dp.toPx()))
                     }
@@ -293,9 +302,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
     axes(ids.drop(count))
     }
-    if(!nav)model?.frame?.let{f->
+    if(!nav)Box(Modifier.onSizeChanged{noticeHeight(it.height)}){model?.frame?.let{f->
         if(!f.present||f.clipped>0)Text(if(!f.present)"No readings" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=outputInk(),fontSize=12.sp)
-    }
+    }}
 }
 
 @Composable internal fun Viewer(h:Home,file:File,back:()->Unit){
@@ -379,9 +388,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
             Text(h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=15.sp))
-            Text(h.stamp(file),fontSize=11.sp,maxLines=1)
+            Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
-        if(inline&&!settings)SingleChoiceSegmentedButtonRow{
+        if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(156.dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
                 SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={}){Text(label)}
             }
@@ -401,7 +410,14 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val w=Window(left,span)
     val progress=if(total>0&&part.isFinite())(part/total).coerceIn(0.0,1.0).toFloat() else 0f
     val navPins=remember{DoubleArray(12)}
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+      val viewport=maxHeight
+      val density=LocalDensity.current
+      var controlsPx by remember{mutableIntStateOf(0)}
+      var noticePx by remember{mutableIntStateOf(0)}
+      var footerPx by remember{mutableIntStateOf(0)}
+      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(Modifier.fillMaxWidth().onSizeChanged{controlsPx=it.height},verticalArrangement=Arrangement.spacedBy(6.dp)){
         if(!full){
             for(row in 0 until 6/columns)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 for(k in row*columns until (row+1)*columns){
@@ -449,18 +465,32 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
 
         }
-        CompositionLocalProvider(LocalContentColor provides guide){
-            Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface).padding(horizontal=1.dp)){
-                if(smooth)Small("Smoothed trace · raw readings")
-                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else if(compact)(config.screenHeightDp-250).coerceAtLeast(166) else (config.screenHeightDp-489).coerceIn(215,600)
-                val height=if(stack)max(available,mask.countOneBits()*92) else available
-                Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,{mode=1},::move)
+        if(smooth)Small("Smoothed trace · raw readings")
+        }
+        // Reserve the actual measured controls and navigator before sizing the plot.
+        // Stacked traces and short windows can still scroll to preserve readable lanes.
+        val reserved=with(density){(controlsPx+footerPx+noticePx).toDp()}
+        val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)120.dp else 160.dp
+        val height=(viewport-reserved-12.dp).coerceAtLeast(minimum)
+        Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface).padding(horizontal=1.dp)){
+            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{mode=1},::move)
+            Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
                 Spacer(Modifier.height(2.dp))
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 56.dp,{},::move)
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    Small("Start\n"+time(left.toLong()))
-                    Small("End\n"+time(min(s.end,(left+span).toLong())))
-                    Small("Width\n"+time(min(s.end,(left+span).toLong())-left.toLong()))
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact||full&&landscape)36.dp else 56.dp,fit={},move=::move)
+                val start=left.toLong()
+                val end=min(s.end,(left+span).toLong())
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf("Start" to start,"End" to end,"Width" to end-start).forEachIndexed{i,(label,t)->
+                        val align=when(i){
+                            0->androidx.compose.ui.text.style.TextAlign.Start
+                            1->androidx.compose.ui.text.style.TextAlign.Center
+                            else->androidx.compose.ui.text.style.TextAlign.End
+                        }
+                        Column(Modifier.weight(1f)){
+                            Text(label,Modifier.fillMaxWidth(),textAlign=align,style=MaterialTheme.typography.labelSmall)
+                            Reading(time(t),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,align=align)
+                        }
+                    }
                 }
                 if(full)Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
                 if(full)Text(s.wh(index)+" · "+s.share(index),color=energyInk(),fontSize=14.sp)
@@ -478,6 +508,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             Text("Tap a tile to toggle. Hold to isolate or restore.\nDrag to inspect. Pinch to zoom. Slide two fingers to pan. Double-tap to reset.",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
             TextButton({tips=false;h.prefs.edit().putBoolean("graphTips",false).apply()}){Text("Hide")}
         }
+    }
     }
     LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
     Row(verticalAlignment=Alignment.CenterVertically){

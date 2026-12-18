@@ -94,6 +94,24 @@ import Foundation
         get {(try? JSONDecoder().decode([String:String].self,from:prefs.data(forKey:"labels") ?? Data())) ?? [:]}
         set {prefs.set(try? JSONEncoder().encode(newValue),forKey:"labels")}
     }
+    func origin(_ id:UUID,original:Bool) async -> CaptureOrigin? {
+        guard let p=paths[id],let stamp=prefs.string(forKey:Self.key(p)+".stamp") else{return nil}
+        if let cached=Recording.capture(p,revision:stamp){return cached}
+        guard original,!p.contains("/C2 Link/Synced/") else{return nil}
+        return await Task.detached(priority:.utility){ () -> CaptureOrigin? in
+            let row=Recording(p)
+            guard row.revision==stamp,row.samples>0 else{return nil}
+            let ms=Int64((row.date.timeIntervalSince1970*1000).rounded())
+            guard (1...253402300799999).contains(ms) else{return nil}
+            return CaptureOrigin(start:ms,kind:row.origin ?? "CSV",estimated:row.estimated)
+        }.value
+    }
+    func setOrigin(_ info:CaptureOrigin,_ id:UUID)throws{
+        guard let p=paths[id] else{return}
+        let k=Self.key(p)
+        try checkedSync(prefs.bool(forKey:k+".usb") == (info.kind=="USB"))
+        prefs.set(info.bytes,forKey:"c2sync.origin."+id.uuidString.lowercased())
+    }
     func title(_ id:UUID)->String {labels[paths[id] ?? ""] ?? ""}
     func setTitle(_ text:String,_ id:UUID){if let p=paths[id]{labels[p]=text}}
 }

@@ -102,7 +102,7 @@ actor PreviewCache{
     }
     private var order=[String]()
     func read(_ path:String,revision:String?,live:Bool)->Recording{
-        if !live,let cached=entries[path],cached.revision==revision{return cached}
+        if !live,let cached=entries[path],cached.revision==revision,cached.captureBytes==Recording.capture(path,revision:revision)?.bytes{return cached}
         let row=Recording(path,activeManual:live ? path:nil)
         if !live && revision != nil && row.revision==revision{
             entries[path]=row;order.removeAll{$0==path};order.append(path)
@@ -133,7 +133,17 @@ struct Library:View {
         let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
         let active=Set([info(16),info(17),info(18)])
         return rows.filter{r in (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,names[r.id] ?? "",memo[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
-        .sorted{a,b in if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)};switch sort{case 1:return a.energy>b.energy;case 2:return a.seconds>b.seconds;case 3:return a.peak>b.peak;default:return a.date>b.date}}
+        .sorted{a,b in
+            if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
+            switch sort{
+            case 1 where a.energy != b.energy:return a.energy>b.energy
+            case 2 where a.seconds != b.seconds:return a.seconds>b.seconds
+            case 3 where a.peak != b.peak:return a.peak>b.peak
+            default:
+                if a.date != b.date{return a.date>b.date}
+                return (CsvStore.id(a.id) ?? a.id)<(CsvStore.id(b.id) ?? b.id)
+            }
+        }
     }
     @State private var expanded:String?
     @State private var selection=Set<String>()
@@ -335,10 +345,11 @@ struct Library:View {
         let source=locked(r.id) ? "BLE":r.origin
         let icon:String, label:String, hint:String, color:Color
         switch source{
-        case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","BLE","Recorded via Bluetooth",Ink.input)
+        case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","Bluetooth","Recorded via Bluetooth",Ink.input)
         case "USB":(icon,label,hint,color)=("cable.connector","USB","Imported from C2 Pro storage over USB",aqua)
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
-        default:(icon,label,hint,color)=("doc","CSV","Original capture method unknown",Color.secondary)
+        case "CSV":(icon,label,hint,color)=("doc","CSV","Imported CSV",Color.secondary)
+        default:(icon,label,hint,color)=("questionmark.circle","Unknown","Original capture method unknown",Color.secondary)
         }
         return Label(label,systemImage:icon).labelStyle(.titleAndIcon).font(.callout.bold())
             .foregroundStyle(color).fixedSize().help(hint).accessibilityLabel(hint)
@@ -525,7 +536,8 @@ struct Library:View {
               let existing=Set(rows.map(\.id))
               let revisions=await Task.detached(priority:.utility){paths.map{MeterMerge.stamp($0)}}.value
               let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
-              for (i,path) in paths.enumerated() where active.contains(path) || lastLocked.contains(path) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
+              let origins=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.captureBytes)})
+              for (i,path) in paths.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || active.contains(path) || lastLocked.contains(path) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
                 let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path))
                 guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
