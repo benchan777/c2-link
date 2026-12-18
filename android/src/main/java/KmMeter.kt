@@ -259,9 +259,10 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     LaunchedEffect(entries){selected=selected.filter{k->entries.any{it.key==k}}}
     SettingsPage("Import meter recordings",close){
         Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
+            MeterTabs(h,true,busy)
             Line{
                 Text("KM003C · "+if(m.devices.isEmpty())"Disconnected" else "USB connected",Modifier.weight(1f))
-                TextButton({h.routes.show("C2 slots")},enabled=!busy){Text("C2 Pro")}
+
             }
             if(!busy){
                 if(m.devices.isEmpty())TextButton({m.scan()}){Text("Scan USB")}

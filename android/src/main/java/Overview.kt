@@ -30,11 +30,12 @@ import androidx.compose.ui.text.style.TextAlign
 
 private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-trace","Signal")
 private val units=listOf("V","A","W","Wh","mAh","dBm")
-private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
+private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
 
 @Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,controls:MonitorState?=null,usb:Boolean=false,settings:()->Unit={}){
  val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
  var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
+ var rangeVersion by remember{mutableIntStateOf(0)}
  var range by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewRange",1) else 0)}
  var menu by remember{mutableStateOf(false)}
  var expanded by rememberSaveable{mutableStateOf(!live||h.prefs.getBoolean("liveChart",true))}
@@ -48,13 +49,29 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
  val multi=choice==5&&live
  val metric=if(choice==6)5 else choice
- var scale by rememberSaveable{mutableIntStateOf(0)}
- var large by rememberSaveable{mutableStateOf(false)}
+ var scale by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("monitorScale",0) else 0)}
+ var large by rememberSaveable{mutableStateOf(live&&h.prefs.getBoolean("monitorLarge",false))}
  fun chooseWindow(n:Int){
-   range=n
-   if(live)h.prefs.edit().putInt("previewRange",n).apply()
+   range=n;rangeVersion++
+   if(live)h.prefs.edit().putInt("previewRange",n).remove("monitorZoom").apply()
  }
  val c=MaterialTheme.colorScheme
+ val windows=listOf(1,5,15,0).filter{live||it==0||it*60000L<(points.lastOrNull()?.t?:0L)}
+ @Composable fun ranges(){
+   Row(Modifier.background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
+    for(n in windows){
+     Surface(selected=n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
+      Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
+     }
+    }
+   }
+ }
+ val inlineRanges=!live&&LocalConfiguration.current.screenWidthDp>=380&&LocalDensity.current.fontScale<=1.15f
+ val recording=if(live)h.accepted()?.file else null
+ val narrow=LocalConfiguration.current.screenWidthDp<445 || LocalDensity.current.fontScale>1.15f
+ @Composable fun graphAction(){
+    if(recording!=null)IconButton({h.routes.graph(recording)}){Icon(painterResource(R.drawable.settings_auto_record),"Open recording graph")}
+ }
  Line{
   Box{
    TextButton({menu=true},contentPadding=PaddingValues(2.dp)){
@@ -66,34 +83,26 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    }
   }
   Spacer(Modifier.weight(1f))
+  if(inlineRanges)ranges()
   if(live&&controls!=null){
+   if(!narrow)graphAction()
    IconButton({h.routes.show("Reset session")},enabled=!controls.recording&&(controls.count>0||controls.failed)){
     Icon(Icons.Default.Refresh,if(controls.failed)"Retry save and reset" else "Save and reset session")
    }
   }
   if(live&&!multi){
-   FilledTonalIconButton({large=!large},shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp)){
+   IconButton({large=!large;h.prefs.edit().putBoolean("monitorLarge",large).apply()}){
     Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph",Modifier.size(22.dp))
    }
   }
   if(live){
-   if(controls!=null)SessionActions(h,controls,scale,multi,{scale=it},range,::chooseWindow,settings)
+   if(controls!=null)SessionActions(h,controls,scale,multi,{scale=it;h.prefs.edit().putInt("monitorScale",it).apply()},range,::chooseWindow,settings)
    IconButton({expanded=false;h.prefs.edit().putBoolean("liveChart",false).apply()}){Icon(Icons.Default.KeyboardArrowUp,"Toggle graph")}
   }
  }
- val windows=listOf(1,5,15,0).filter{live||it==0||it*60000L<(points.lastOrNull()?.t?:0L)}
- @Composable fun ranges(){
-   Row(Modifier.background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
-    for(n in windows){
-     Surface(selected=n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
-      Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
-     }
-    }
-   }
- }
- BoxWithConstraints(full){
-   if(maxWidth<scaled(345) && controls!=null){
-      Column{RecordingControl(h,controls,settings);if(!multi)ranges()}
+ if(!inlineRanges) BoxWithConstraints(full){
+   if((maxWidth<scaled(345)||narrow&&recording!=null) && controls!=null){
+      Column{Line{RecordingControl(h,controls,settings);Spacer(Modifier.weight(1f));if(narrow)graphAction()};if(!multi)ranges()}
    }else Line{if(controls!=null)RecordingControl(h,controls,settings);Spacer(Modifier.weight(1f));if(!multi)ranges()}
  }
  if(live && range<0 && !multi)Small("${-range}s")
@@ -109,16 +118,16 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
  if(!expanded)return
  if(multi){LiveGraph(h);return}
- key(metric,range,large){
+ key(metric,range,large,rangeVersion){
   val incoming by rememberUpdatedState(points)
   var held by remember{mutableStateOf<List<Engine.Point>?>(null)}
   val snapshot=held?:points
   val end=snapshot.lastOrNull()?.t?:0L
   val duration=if(range==0)max(1000L,end) else if(range<0)-range*1000L else range*60000L
   var selected by remember{mutableStateOf<Engine.Point?>(null)}
-  var zoom by remember{mutableDoubleStateOf(1.0)}
+  var zoom by remember{mutableDoubleStateOf(if(live)h.prefs.getFloat("monitorZoom",1f).toDouble().coerceAtLeast(1.0) else 1.0)}
   var anchor by remember{mutableStateOf<Long?>(null)}
-  val span=duration/zoom
+  val span=max(1000.0,duration/zoom)
   val right=min(end,anchor?:end)
   val left=right-span
   val visible=remember(snapshot,left,span){snapshot.filter{it.t>=left&&it.t<=right&&it.v[metric].isFinite()}}
@@ -148,8 +157,15 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
   var lastTap by remember{mutableLongStateOf(-1000L)}
-  fun follow(){anchor=null;selected=null;zoom=1.0;held=null}
-  Canvas(full.height(if(large)320.dp else if(LocalConfiguration.current.screenHeightDp<820)164.dp else 200.dp).pointerInput(metric,range){
+  fun follow(){anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
+  val config=LocalConfiguration.current
+  val normal=(148+(config.screenHeightDp-720)/4-(if(h.prefs.getBoolean("showDetails",false))45 else 0)-(if(h.prefs.getBoolean("showSampling",false))24 else 0)).coerceIn(110,280)
+  if(visible.isEmpty()&&snapshot.isNotEmpty()){
+    TextButton({if(metric==5){choice=2;if(live)h.prefs.edit().putInt("previewMetric",2).apply()};follow();chooseWindow(0)}){
+      Text(if(metric==5)"Signal unavailable · Show power" else "No samples in range · Show all")
+    }
+  }
+  Canvas(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)144.dp else normal.dp).pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
     val down=awaitFirstDown()
@@ -183,6 +199,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
      }
      if(drag)event.changes.forEach{it.consume()}
     }while(event.changes.any{it.pressed})
+    if(live&&pinch)h.prefs.edit().putFloat("monitorZoom",zoom.toFloat()).apply()
    }
   }){
    val w=size.width-margin-6.dp.toPx()
@@ -230,7 +247,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   }
   if(anchor!=null||selected!=null||zoom!=1.0)Line{
    Small(selected?.let{Engine.duration(it.t)+" · "+formatValue(it.v[metric],metric)}?:"Pinch to zoom · drag to inspect",Modifier.weight(1f))
-   TextButton({follow()}){Text(if(live)"Latest" else "Fit")}
+   TextButton({follow()}){Text(if(live)"Return to live" else "Fit")}
   }
  }
 }
@@ -242,7 +259,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
 }
 
-@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,interruptions:Long=0,linkGap:Long=0,prefs:android.content.SharedPreferences?=null,extra:@Composable ()->Unit={}){
+@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,interruptions:Long=0,linkGap:Long=0,prefs:android.content.SharedPreferences?=null,samplingDetails:@Composable ()->Unit={},extra:@Composable ()->Unit={}){
  var open by rememberSaveable{mutableStateOf(prefs?.getBoolean("showSummary",true)?:true)}
  var sampling by rememberSaveable{mutableStateOf(prefs?.getBoolean("showSampling",false)?:false)}
  val last=points.lastOrNull()
@@ -261,8 +278,8 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   recent.add(p)
   if(p.split)break
  }
- if(live)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-  Text("Live · 5 s average",style=MaterialTheme.typography.labelLarge)
+ if(live||prefs!=null&&count>0)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
+  Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.labelLarge)
   Line{for(k in listOf(2,0,1))cell(metrics[k],formatValue(recent.map{it.v[k]}.average(),k),listOf(voltageInk(),currentInk(),outputInk())[k])}
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
@@ -275,15 +292,30 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   HorizontalDivider()
   Line{
    cell("Active",Engine.duration(active));cell("Elapsed",Engine.duration(elapsed))
-   cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—")
+   cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—",if(elapsed>active)currentInk() else MaterialTheme.colorScheme.onSurface)
   }
   if(interruptions>0)Text("Bluetooth interruptions · $interruptions · "+Engine.duration(linkGap),color=currentInk(),style=MaterialTheme.typography.labelLarge)
-  if(elapsed>active)Small("Excluded time · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0))
+  if(elapsed>active){
+    var explain by rememberSaveable{mutableStateOf(false)}
+    TextButton({explain=!explain}){Text("Gaps excluded · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0)+" ⓘ",color=currentInk())}
+    if(explain)Small("Excluded intervals count toward elapsed time. Active time and energy omit those intervals.")
+  }
  }
  TextButton({sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
  if(sampling){
-  Line{cell("Charge",formatValue(mah,4),chargeInk());cell("Samples",count.toString())}
-  if(elapsed>0)Small(Engine.fmt("%.2f SPS overall",(count-1)*1000.0/elapsed))
+  Line{
+   cell("Samples",count.toString())
+   cell("Overall rate",if(elapsed>0)Engine.fmt("%.2f SPS",(count-1)*1000.0/elapsed) else "—")
+  }
+  samplingDetails()
+ }
+ var advanced by rememberSaveable{mutableStateOf(false)}
+ TextButton({advanced=!advanced}){
+   Text("Advanced electrical statistics")
+   Icon(if(advanced)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+ }
+ if(advanced){
+  Line{cell("Charge",formatValue(mah,4),chargeInk())}
   extra()
  }
 }

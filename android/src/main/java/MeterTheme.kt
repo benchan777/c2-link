@@ -25,7 +25,12 @@ fun MeterTheme(dark: Boolean = isSystemInDarkTheme(), wallpaper: Boolean = true,
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else if (dark)
                 darkColorScheme(
-                    primary = Color(0xff56dbd8),
+                    primary = Color(0xff38dce6),
+                    background = Color(0xff0d1219),
+                    surface = Color(0xff0d1219),
+                    surfaceContainer = Color(0xff181f28),
+                    surfaceContainerHigh = Color(0xff202b36),
+                    surfaceContainerHighest = Color(0xff283746),
                     primaryContainer = Color(0xff004f50),
                     onPrimary = Color(0xff003737),
                     onPrimaryContainer = Color(0xffa2fffa),
@@ -51,7 +56,7 @@ fun Small(s: String, modifier: Modifier = Modifier) =
     Text(
         s,
         modifier,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize=13.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 

@@ -8,7 +8,7 @@ import java.util.*;
 
 // Temporary fixed-width index for exact lookups. Only block extrema stay on the Java heap.
 final class Series {
- static final int STEP=64, BLOCK=256, PAGE=262144;
+ static final int STEP=64, BLOCK=256, PAGE=4096;
  final List<ByteBuffer> pages=new ArrayList<>();
  final List<Block> blocks=new ArrayList<>();
  static class Block{
@@ -37,6 +37,7 @@ final class Series {
   }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
  }
  boolean knownCadence=false;boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
+ long consumed;
  int size;long end;double span,left;int at;
  static Series load(File file,File cache,long length)throws IOException{
   Series s=new Series();File temp=File.createTempFile("trace-",".tmp",cache);
@@ -49,21 +50,10 @@ final class Series {
     int b=in.read();if(b<0)break;
     if(b!=10){if(b!=13&&used<line.length)line[used++]=(byte)b;continue;}
     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+    s.consumed=i+1;
     long t=parse(line,used,v,energy);used=0;
-    if(t<0||(s.size>0&&t<s.sourceEnd))continue;
-    s.sourceEnd=t;
-    if(s.size>0){t=Math.max(s.end+1,t);if(s.size>1&&t-s.end!=s.minStep)s.regular=false;s.minStep=Math.min(s.minStep,t-s.end);}else s.first=t;
-    if(v[2]>s.maxPower){s.maxPower=v[2];s.peak=s.size;}
     if(out.remaining()<STEP){index.write(out.array(),0,out.position());out.clear();}
-    if(s.size%BLOCK==0)s.blocks.add(new Block());
-    Block block=s.blocks.get(s.size/BLOCK);
-    if(t-s.end>1500)block.gap=true;
-    out.putLong(t);
-    for(int k=0;k<3;k++){
-     out.putDouble(v[k]);block.lo[k]=Math.min(block.lo[k],(float)v[k]);block.hi[k]=Math.max(block.hi[k],(float)v[k]);
-    }
-    out.putLong(energy[0]).putLong(energy[1]).putDouble(v[3]).putLong(s.sourceEnd);
-    s.finalMicroAh=energy[1];s.size++;s.end=t;
+    s.add(t,v,energy,out);
    }
    index.write(out.array(),0,out.position());
    if(s.size==0)throw new IOException("No complete samples");
@@ -71,6 +61,59 @@ final class Series {
     s.pages.add(index.getChannel().map(FileChannel.MapMode.READ_ONLY,start*STEP,Math.min(PAGE,s.size-start)*STEP));
   }finally{temp.delete();}
   s.readJoins(file);if(s.size==1)s.minStep=1;s.full();s.at=s.peak;return s;
+ }
+ private void add(long t,double[] v,long[] energy,ByteBuffer out){
+    if(t<0||(size>0&&t<sourceEnd))return;
+    sourceEnd=t;
+    if(size>0){t=Math.max(end+1,t);if(size>1&&t-end!=minStep)regular=false;minStep=Math.min(minStep,t-end);}else first=t;
+    if(v[2]>maxPower){maxPower=v[2];peak=size;}
+    if(size%BLOCK==0)blocks.add(new Block());
+    Block block=blocks.get(size/BLOCK);
+    if(t-end>1500)block.gap=true;
+    out.putLong(t);
+    for(int k=0;k<3;k++){
+     out.putDouble(v[k]);block.lo[k]=Math.min(block.lo[k],(float)v[k]);block.hi[k]=Math.max(block.hi[k],(float)v[k]);
+    }
+    out.putLong(energy[0]).putLong(energy[1]).putDouble(v[3]).putLong(sourceEnd);
+    finalMicroAh=energy[1];size++;end=t;
+ }
+
+ // Completed index pages and extrema are immutable. Copy only the partial
+ // page and block, so renders in flight can finish on the preceding snapshot.
+ Series append(File file,long limit)throws IOException{
+  if(limit<consumed)throw new IOException("Recording replaced");
+  if(limit==consumed)return this;
+  Series s=new Series();
+  s.size=size;s.end=end;s.first=first;s.sourceEnd=sourceEnd;s.consumed=consumed;
+  s.maxPower=maxPower;s.peak=peak;s.regular=regular;s.minStep=size==1?Long.MAX_VALUE:minStep;
+  s.knownCadence=knownCadence;s.joins.or(joins);s.finalMicroAh=finalMicroAh;
+  s.pages.addAll(pages);s.blocks.addAll(blocks);
+  if(size%BLOCK!=0){
+   Block old=s.blocks.remove(s.blocks.size()-1),copy=new Block();
+   copy.gap=old.gap;copy.lo=old.lo.clone();copy.hi=old.hi.clone();s.blocks.add(copy);
+  }
+  ByteBuffer out=null;
+  if(size%PAGE!=0){
+   out=ByteBuffer.allocate(PAGE*STEP);
+   ByteBuffer last=s.pages.remove(s.pages.size()-1).duplicate();
+   last.position(0);last.limit((size%PAGE)*STEP);out.put(last);s.pages.add(out);
+  }
+  try(FileInputStream stream=new FileInputStream(file)){
+   stream.getChannel().position(consumed);
+   BufferedInputStream in=new BufferedInputStream(stream);
+   byte[] line=new byte[512];int used=0;double[] v=new double[4];long[] energy=new long[2];
+   for(long pos=consumed;pos<limit;pos++){
+    int b=in.read();if(b<0)break;
+    if(b!=10){if(b!=13&&used<line.length)line[used++]=(byte)b;continue;}
+    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+    long t=parse(line,used,v,energy);used=0;
+    if(t<sourceEnd||t<s.sourceEnd)throw new IOException("Unexpected recording boundary");
+    if(out==null||out.remaining()<STEP){out=ByteBuffer.allocate(PAGE*STEP);s.pages.add(out);}
+    s.add(t,v,energy,out);s.consumed=pos+1;
+   }
+  }
+  if(s.size==size)return this;
+  s.full();s.at=s.size-1;return s;
  }
  static long parse(byte[] a,int n,double[] v,long[] energy){
   if(n==0||n==a.length)return -1;

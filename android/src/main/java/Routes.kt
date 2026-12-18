@@ -69,6 +69,7 @@ class Routes {
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
     if(title=="Recording sync"){SyncSheet(h,::close);return}
+    if(title=="Bluetooth diagnostics"){BluetoothReport(h,::close);return}
     if(title=="KM diagnostics"){KmDiagnostics(h,::close);return}
     if(title=="C2 slots"){Transfer(h,true,::close);return}
     if(title=="USB recordings" && !r.transferring && androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java].devices.isNotEmpty()){
@@ -362,8 +363,8 @@ private fun parseSetting(i:Int,raw:String):Double?{
         Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
-            Text(if(h.routes.title=="C2 slots")"C2 Pro · USB recordings" else h.routes.title,style=MaterialTheme.typography.headlineSmall)
-            if(usb)FilledTonalButton({h.routes.show("KM003C")},enabled=!busy){Text("POWER-Z KM003C · USB")}
+            Text(if(usb)"Import meter recordings" else "Experimental slot retrieval",style=MaterialTheme.typography.headlineSmall)
+            if(usb)MeterTabs(h,false,busy)
             Text(if(usb)"Retrieve recordings saved locally on the C2 Pro. Connect its PC port via USB. Both originals stay on the meter. Existing imports open without a second copy." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
             Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
             Text(status)
@@ -383,12 +384,51 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 }
             }
             TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
+            var showReport by rememberSaveable{mutableStateOf(false)}
+            TextButton({showReport=!showReport}){Text(if(showReport)"Hide diagnostics" else "Diagnostics")}
+            if(showReport){
             Text(if(usb)"Reports include USB IDs and transfer timings. Sample values are omitted." else "Reports include phone details and raw Bluetooth data. Review before sharing.")
             Row{
                 TextButton({h.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("C2 Link",report))},enabled=!busy&&report.isNotEmpty()){Text("Copy report")}
                 TextButton({h.saveReport(report)},enabled=!busy&&report.isNotEmpty()){Text("Save report")}
-                TextButton(close,enabled=!busy){Text("Close")}
             }
+            }
+            TextButton(close,enabled=!busy){Text("Close")}
+        }
+    }
+}
+
+@Composable internal fun MeterTabs(h:Home,km:Boolean,busy:Boolean){
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+        listOf("C2 Pro","KM003C").forEachIndexed{i,label->
+            SegmentedButton(selected=km==(i==1),enabled=!busy,onClick={
+                if(km!=(i==1))h.routes.show(if(km)"C2 slots" else "KM003C")
+            },shape=SegmentedButtonDefaults.itemShape(i,2)){Text(label)}
+        }
+    }
+}
+
+@Composable private fun BluetoothReport(h:Home,close:()->Unit){
+    var frozen by remember{mutableStateOf(false)}
+    var report by remember{mutableStateOf("")}
+    LaunchedEffect(frozen){
+        while(!frozen){
+            report=h.s?.diagnostics().orEmpty()
+            delay(1000)
+        }
+    }
+    SettingsPage("Bluetooth diagnostics",close){
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
+            Small("Local only · latest 600 events. Device IDs, payloads and electrical readings are omitted.")
+            Line{
+                TextButton({frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze view")}
+                TextButton({h.s?.clearEvents();report=h.s?.diagnostics().orEmpty()}){Text("Clear log")}
+            }
+            Line{
+                TextButton({h.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("C2 Link",report))},enabled=report.isNotEmpty()){Text("Copy report")}
+                TextButton({h.saveReport(report)},enabled=report.isNotEmpty()){Text("Save report")}
+            }
+            Text(report.ifEmpty{"Connect a C2 Pro to collect diagnostics."},style=MaterialTheme.typography.bodySmall,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
         }
     }
 }

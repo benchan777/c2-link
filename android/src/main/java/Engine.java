@@ -105,7 +105,7 @@ final class Engine {
  }
  final Preview preview=new Preview();
  Totals all=new Totals(),rec=new Totals();
- long linkGap,breaks;
+ long linkGap,breaks,excludedIntervals;
  boolean linkLost;
  int signal;
  boolean recording,paused,cut=true;
@@ -133,7 +133,9 @@ final class Engine {
    if(all.count==1||high[i]<a.v[i])high[i]=a.v[i];
    mean[i]+=(a.v[i]-mean[i])/all.count;
   }
-  a.time=all.elapsed;a.split=good==0;previous=t;latest=a;cut=false;
+  a.time=all.elapsed;a.split=good==0;
+  if(a.split && all.count>1)excludedIntervals++;
+  previous=t;latest=a;cut=false;
   preview.add(new Point(a.time,a.v[0],a.v[1],a.v[2],all.wh,all.mah,a.split));
   if(signal<0)preview.recent.getLast().v[5]=signal;
   graph.addLast(a);while(graph.size()>800||a.time-graph.peekFirst().time>60000)graph.removeFirst();

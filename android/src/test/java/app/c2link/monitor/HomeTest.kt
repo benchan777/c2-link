@@ -54,6 +54,9 @@ class HomeTest {
         tap("5m")
         ui.onNodeWithText("5m").assertIsSelected()
         capture("compact")
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithText("5m").assertIsSelected()
+        assertEquals(5,ui.activity.prefs.getInt("previewRange",0))
     }
 
     @Test @Config(qualifiers="w864dp-h1872dp-notnight-mdpi")
@@ -85,7 +88,10 @@ class HomeTest {
         ui.onNodeWithText("Accumulated charge").assertDoesNotExist()
         ui.onNodeWithText("Charge").assertDoesNotExist()
         scrollTap("Sampling")
+        ui.onNodeWithText("Samples").assertExists()
+        scrollTap("Advanced electrical statistics")
         ui.onNodeWithText("Charge").assertExists()
+        scrollTap("Advanced electrical statistics")
         scrollTap("Sampling")
         ui.onAllNodesWithText("Power").onFirst().performScrollTo()
         capture("monitor")
@@ -256,6 +262,9 @@ class HomeTest {
         tap("Recordings")
         val row = hasText("Recording") and hasClickAction()
         ui.waitUntil(10000) { ui.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+        ui.onNodeWithContentDescription("Inspect graph").performTouchInput{longClick()}
+        ui.onNodeWithContentDescription("Measurement plot").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Clear selection").performClick()
         tap("Select")
         tap("Select all")
         ui.onNode(hasText("1 of 1 selected") or hasContentDescription("1 of 1 selected")).assertIsDisplayed()
@@ -263,10 +272,11 @@ class HomeTest {
         capture("selected")
         ui.onNodeWithContentDescription("Clear selection").performClick()
         ui.onNode(row).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .15f, centerY)) }
-        ui.onNodeWithText("Export CSV").assertExists()
+        ui.onNodeWithText("CSV").assertExists()
         await("All")
         ui.onNodeWithText("1m").assertDoesNotExist()
         capture("expanded")
+        ui.onNodeWithContentDescription("Recording actions").performClick()
         tap("Rename")
         ui.onNode(hasSetTextAction()).performTextReplacement("Desk charger")
         ui.onNodeWithText("Save").performClick()
@@ -387,5 +397,48 @@ class HomeTest {
             tap("Use processed counters")
             await("Processed counters")
         } finally {dir.deleteRecursively();f.delete()}
+    }
+
+    @Test fun privateSyncDisclosure(){
+        val saved=ui.activity.getSharedPreferences("test-account",0)
+        saved.edit().putString("target","[\"192.0.2.1\",\"5001\",\"private-user\",\"/example\",\"\"]").commit()
+        ui.runOnIdle{Synology.restoreAccount(saved);ui.activity.routes.show("Recording sync")}
+        await("Connection details")
+        ui.onNodeWithText("private-user").assertDoesNotExist()
+        tap("Connection details")
+        await("private-user")
+        ui.runOnIdle{ui.activity.routes.show("")}
+        ui.waitForIdle()
+        ui.runOnIdle{ui.activity.routes.show("Recording sync")}
+        await("Connection details")
+        ui.onNodeWithText("private-user").assertDoesNotExist()
+        ui.runOnIdle{saved.edit().clear().commit();Synology.restoreAccount(saved)}
+    }
+
+    @Test fun acceptedSamplesFollowInspectAndRollOver(){
+        val a=File(Exports.folder(ui.activity),"C2-Recording-test-a.csv")
+        val b=File(Exports.folder(ui.activity),"C2-Recording-test-b.csv")
+        a.writeText(Engine.HEADER+"10,1,10,10,0,0,0\n10,1,10,10,0.002778,0.000278,1000\n10,1,10,10,0.005556,0.000556,2000\n")
+        val service=ui.runOnIdle{
+            val m=ui.activity.s?:org.robolectric.Robolectric.buildService(Monitor::class.java).create().get()
+            ui.activity.s=m
+            m.record.file=a;m.e.recording=true
+            ui.activity.routes.graph(a)
+            m
+        }
+        await("Sample 3 of 3")
+        tap("‹")
+        await("Return to live")
+        a.appendText("10,1,10,10,0.008333,0.000833,3000\n")
+        ui.mainClock.advanceTimeBy(1100)
+        await("Sample 2 of 4")
+        tap("Return to live")
+        await("Sample 4 of 4")
+        b.writeText(Engine.HEADER+"3,1,3,3,0,0,0\n")
+        ui.runOnIdle{service.record.file=b}
+        ui.mainClock.advanceTimeBy(1200)
+        ui.waitForIdle()
+        ui.onNodeWithText("Sample 4 of 4").assertExists()
+        ui.runOnIdle{service.e.recording=false;service.record.file=null}
     }
 }

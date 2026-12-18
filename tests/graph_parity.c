@@ -50,6 +50,18 @@ static const double expected[4][6][4]={
  },
 };
 int main(void){
+    const char *header="Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)\n";
+    char fixture[512]; Series first={0},next={0},invalid={0};
+    snprintf(fixture,sizeof fixture,"%s10,1,10,10,0,0,0\n10,1,10,10,0.002778,0.000278,1000\n10,1,10,10,0.005556,0.000556,2000\n",header);
+    assert(parseCSV(NULL,fixture,&first));
+    snprintf(fixture,sizeof fixture,"%s10,1,10,10,0.008333,0.000833,3000\n",header);
+    assert(appendSeries(&first,fixture,&next));
+    assert(first.n==3 && next.n==4 && nearest(next,1000)==1);
+    assert(next.v[1].val[2]==10 && next.v[3].raw==3000 && next.v[3].wh==0.008333);
+    snprintf(fixture,sizeof fixture,"%s0,0,0,,0,0,0\n",header);
+    assert(!appendSeries(&next,fixture,&invalid));
+    free(first.v);free(next.v);
+
  FILE *fp=fopen("parity.csv","r");Series android={0};
  assert(fp && parseCSV(fp,NULL,&android));fclose(fp);
  assert(android.n==601 && isnan(value(android,0,5)));

@@ -48,6 +48,7 @@ void *kmSeries(const char *csv){
  return s;
 }
 
+#ifdef __OBJC__
 // Hand each window its own immutable CSV and metadata, including merged boundaries.
 void *c2graphData(void){return [graphBytes retain];}
 void *c2librarySnapshot(const char *path,void **bytes,void **meter){
@@ -69,3 +70,4 @@ void *c2appendSnapshot(void *ptr,const char *rows){
  if(!appendSeries(ptr,rows,s)){free(s);return NULL;}
  return s;
 }
+#endif

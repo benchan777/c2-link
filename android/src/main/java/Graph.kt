@@ -65,8 +65,9 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     var change by remember{mutableIntStateOf(0)}
     LaunchedEffect(h){while(true){delay(240);if(frozen?.owner!==h.s?.e)frozen=null; change++}}
     var range by rememberSaveable{mutableIntStateOf(h.prefs.getInt("rangeSec",60))}
-    fun current(e:Engine)=Review(e).apply{zoom(60.0/range,1.0,1.0)}
-    val v=remember(change,frozen,range){frozen?:h.s?.e?.let{current(it)}}
+    var spanMs by rememberSaveable{mutableDoubleStateOf(h.prefs.getFloat("multiZoom",range*1000f).toDouble())}
+    fun current(e:Engine)=Review(e).apply{zoom(60000.0/spanMs,1.0,1.0)}
+    val v=remember(change,frozen,range,spanMs){frozen?:h.s?.e?.let{current(it)}}
     val measure=rememberTextMeasurer()
     val visible=v?.points?.filter{it.time>=v.left&&it.time<=v.left+v.span}.orEmpty()
     val lows=DoubleArray(3){k->min(0.0,(visible.minOfOrNull{it.v[k]}?:0.0)*1.06)}
@@ -76,15 +77,15 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     Column(Modifier.fillMaxWidth()){
         if(frozen!=null)Line{
             Small(Engine.fmt("Inspecting · %.1f s",(v?.span?:60000.0)/1000.0),Modifier.weight(1f))
-            TextButton({frozen=null}){Text("Latest")}
+            TextButton({frozen=null}){Text("Return to live")}
         }else{
             Line{
                 for(n in listOf(15,30,60)){
-                    FilterChip(range==n,{range=n;h.prefs.edit().putInt("rangeSec",n).apply()},{Text("${n}s")},Modifier.weight(1f))
+                    FilterChip(spanMs==n*1000.0,{range=n;spanMs=n*1000.0;h.prefs.edit().putInt("rangeSec",n).remove("multiZoom").apply()},{Text("${n}s")},Modifier.weight(1f))
                 }
             }
         }
-        Canvas(Modifier.fillMaxWidth().height(168.dp).pointerInput(range){
+        Canvas(Modifier.fillMaxWidth().height((150+(LocalConfiguration.current.screenHeightDp-720)/4).coerceIn(110,280).dp).pointerInput(range){
             fun freeze():Review? {
                 val e=h.s?.e?:return null
                 if(e.graph.isEmpty())return null
@@ -108,6 +109,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                         review.select(at);old=at;change++;event.changes.forEach{it.consume()}
                     }
                 }while(event.changes.any{it.pressed})
+                frozen?.let{if(it.span!=spanMs){spanMs=it.span;h.prefs.edit().putFloat("multiZoom",it.span.toFloat()).apply()}}
             }
         }){
             val l=gutter
@@ -167,7 +169,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:()->Unit,move:(Int,Window)->Unit){
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit){
     val tint=plotInk
     val paper=panel
     val grid=mesh
@@ -192,15 +194,17 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }
     }
     val area by rememberUpdatedState(model?.area)
+    val updatedData by rememberUpdatedState(data)
     Canvas(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(6.dp)).background(if(nav)panel else night)
         .semantics{contentDescription=if(nav)"Recording timeline" else "Measurement plot"}
         .onSizeChanged{size=it}
-        .pointerInput(data,nav){
-            fun pos(x:Float)=(area?.fraction(x)?:0f).toDouble()
+        .pointerInput(nav){
             var lastTap=-1000L;var lastX=0.0;var lastTick=-1000L
             awaitEachGesture{
                 val down=awaitFirstDown(requireUnconsumed=false)
-                if(area==null)return@awaitEachGesture
+                val coordinates=area?:return@awaitEachGesture
+                val data=updatedData
+                fun pos(x:Float)=coordinates.fraction(x).toDouble()
                 down.consume()
                 val base=current
                 val total=data.durationMs()
@@ -313,7 +317,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }
     }
     if(!nav)Box(Modifier.onSizeChanged{noticeHeight(it.height)}){model?.frame?.let{f->
-        if(!f.present||f.clipped>0)Text(if(!f.present)"No readings" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=outputInk(),fontSize=12.sp)
+        if(!f.present||f.clipped>0)Text(if(!f.present) (if(f.l==f.r)"No samples in range · Show power" else if(mask==32)"Resistance unavailable · Show power" else "No readings in range · Show power") else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable{fit(!f.present)},color=outputInk(),fontSize=12.sp)
     }}
 }
 
@@ -322,8 +326,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     var alternate by remember(file){mutableStateOf<Series?>(null)}
     var events by remember(file){mutableStateOf(emptySet<Int>())}
     var uncertain by remember(file){mutableStateOf(emptySet<Int>())}
-    val length=rememberSaveable(file){file.length()}
-    var data by remember(file){mutableStateOf<Series?>(null)}
+    var active by rememberSaveable(file){mutableStateOf(!km && h.accepted()?.file==file)}
+    var data by remember(file){mutableStateOf(h.model.viewer?.takeIf{it.first==file&&!km}?.second)}
+    DisposableEffect(file){onDispose{if(!h.isChangingConfigurations)h.model.viewer=null}}
     var failed by remember{mutableStateOf(false)}
     LaunchedEffect(file){
         try{
@@ -337,9 +342,20 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     val list=org.json.JSONArray(File(dir,name).readText())
                     return (0 until list.length()).map{list.getInt(it)}.toSet()
                 }
-                events=marks("events");uncertain=marks("uncertain")
+                events=withContext(Dispatchers.IO){marks("events")};uncertain=withContext(Dispatchers.IO){marks("uncertain")}
             }
-            data=withContext(Dispatchers.IO){runInterruptible{Series.load(file,h.cacheDir,length).apply{if(km)knownCadence=true}}}
+            do {
+                val accepted=h.accepted()?.takeIf{it.file==file}
+                val previous=data
+                val refreshed=withContext(Dispatchers.IO){runInterruptible{
+                    val length=accepted?.offset?:file.length()
+                    previous?.append(file,length)?:Series.load(file,h.cacheDir,length).apply{if(km)knownCadence=true}
+                }}
+                data=refreshed
+                if(!km)h.model.viewer=file to refreshed
+                if(!active||accepted==null && h.s!=null){active=false;break}
+                delay(1000)
+            }while(true)
         }
         catch(e:java.io.IOException){failed=true}
         catch(e:org.json.JSONException){failed=true}
@@ -349,14 +365,17 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             val s=data
             if(s==null){
                 TextButton(back){Text("Back")}
-                Text(if(failed)"Could not read this recording." else "Loading samples…")
-            }else RecordingGraph(h,file,s,alternate,events,uncertain,back)
+                Text(if(failed)"No readable samples. Check the recording or import the original again." else "Loading samples…")
+            }else {
+                if(failed)Text("Refresh failed · showing last saved samples")
+                RecordingGraph(h,file,s,alternate,events,uncertain,back,active&&!failed)
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
-@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,back:()->Unit){
+@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,back:()->Unit,active:Boolean){
     var original by rememberSaveable(file){mutableStateOf(false)}
     val s=if(original && alternate!=null)alternate else processed
     val tint=plotInk
@@ -379,7 +398,14 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     var full by rememberSaveable{mutableStateOf(false)}
     val layer=rememberGraphicsLayer()
     val scope=rememberCoroutineScope()
+    var following by rememberSaveable(file){mutableStateOf(active)}
+    fun follow(){
+        following=true
+        left=s.first.toDouble();span=s.durationMs();index=s.size-1
+    }
+    LaunchedEffect(s.size,following){if(following)follow()}
     fun move(i:Int,w:Window){
+        following=false
         span=w.span
         s.span=span
         s.move(w.left)
@@ -392,6 +418,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         index=s.at
     }
     fun step(i:Int){
+        following=false
         index=i.coerceIn(0,s.size-1)
         val t=s.time(index).toDouble()
         if(t !in left..left+span){s.span=span;s.move(t-span/2);left=s.left}
@@ -441,7 +468,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
-            Text(if(alternate!=null)h.prefs.getString("label:"+file.name,null) ?: h.prefs.getString("km.name:"+file.name,null) ?: "KM003C · USB" else h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
+            Text(if(alternate!=null)h.prefs.getString("label:"+file.name,null) ?: h.prefs.getString("km.name:"+file.name,null) ?: "KM003C · USB" else h.prefs.getString("label:"+file.name,null) ?: if(file.name.startsWith("C2-Automatic-")||file.name.startsWith("C2-Sync-"))sessionTitle(s.maxPower) else h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
             if(alternate!=null)Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
             else if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
@@ -459,7 +486,13 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 if(!inline)DropdownMenuItem({Text(if(smooth)"Use raw samples" else "Smooth traces")},{more=false;smoothing(!smooth)})
                 DropdownMenuItem({Text(if(precision)"Hide precision controls" else "Precision controls")},{more=false;precision=!precision})
                 DropdownMenuItem({Text(if(tips)"Hide instructions" else "Show instructions")},{more=false;tips=!tips;h.prefs.edit().putBoolean("graphTips",tips).apply()})
-                DropdownMenuItem({Text("Peak")},{more=false;step(s.peak)})
+                DropdownMenuItem({Text(if(stack)"Overlay traces" else "Stacked traces")},{more=false;stack=!stack;h.prefs.edit().putBoolean("graphStack",stack).apply()})
+                DropdownMenuItem({Text("Energy and charge")},{more=false;preset(24)})
+                HorizontalDivider()
+                DropdownMenuItem({Text("Jump to peak")},{more=false;step(s.peak)})
+                DropdownMenuItem({Text(if(ref<0)"Set reference" else "Clear reference")},{more=false;following=false;ref=if(ref<0)index else -1})
+                HorizontalDivider()
+                if(!file.isKm)DropdownMenuItem({Text("Export CSV")},{more=false;h.saveCSV(file)})
                 if(file.isKm){
                     DropdownMenuItem({Text("Export processed CSV")},{more=false;h.saveCSV(file)})
                     KmExport(h,file,true)
@@ -471,6 +504,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     if(alternate!=null && events.isNotEmpty())Text(if(index in uncertain)"Uncertain counter change" else if(index in events)"Counter event" else "${events.size} counter events · ${uncertain.size} uncertain",style=MaterialTheme.typography.labelSmall)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
+    if(active)Line{
+        Text(if(following)"● Following live" else "Inspecting · recording continues",Modifier.weight(1f),color=voltageInk())
+        if(!following)TextButton({follow()}){Text("Return to live")}
+    }
     val w=Window(left,span)
     val progress=if(total>0&&part.isFinite())(part/total).coerceIn(0.0,1.0).toFloat() else 0f
     val navPins=remember{DoubleArray(12)}
@@ -517,7 +554,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         }
                         Spacer(Modifier.height(if(compact)1.dp else 3.dp))
                         val v=s.value(index,k)
-                        val formatted=if(!v.isFinite())"—" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)+" "+Focus.units[k]
+                        val formatted=if(!v.isFinite())"—" else if(v==0.0)"0 "+Focus.units[k] else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)+" "+Focus.units[k]
                         val size=min(if(compact)15f else 18f,(config.screenWidthDp-24f-20*columns)/columns/(.58f*formatted.length))
                         Reading(formatted,Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold,fontSize=with(LocalDensity.current){size.dp.toSp()}),ink,androidx.compose.ui.text.style.TextAlign.Start)
                     }
@@ -560,7 +597,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)120.dp else 160.dp
         val height=(viewport-reserved).coerceAtLeast(minimum)
         Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
-            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{mode=1},::move)
+            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move)
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
                 Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move)
                 val start=left.toLong()
@@ -587,6 +624,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
         val first=s.lower(left).coerceAtMost(s.size-1)
         val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
+        if(!compact)Small("Full session · "+shortDuration(s.sourceEnd-s.raw(0))+" · "+s.wh(s.size-1)+" · "+(if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—"))
         if(last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
         if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
         h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
@@ -597,14 +635,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
     if(precision)LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
     Row(verticalAlignment=Alignment.CenterVertically){
-        TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
+        TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Previous sample"})}
         Column(Modifier.weight(1f).clickable{precision=!precision}){
             if(precision)Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
             Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
         }
-        TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
-        TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp)}
+        TextButton({following=false;ref=if(ref<0)index else -1}){Text(if(ref<0 && config.screenWidthDp>=480)"Set reference" else if(ref<0)"Ref" else "Clear")}
+        TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Next sample"})}
     }
+
     if(ref>=0)Text(Engine.fmt("Δ %+.3f s   %+.6f Wh   %+.4f W",(s.raw(index)-s.raw(ref))/1000.0,part-s.value(ref,3),s.value(index,2)-s.value(ref,2)),fontSize=13.sp)
     if(settings){
         var choice by remember{mutableIntStateOf(mode)}

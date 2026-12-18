@@ -20,6 +20,13 @@ class HistoryTest{
   s.move(s.end);assert s.left+s.span==s.end;s.pick(s.end);assert s.at==s.size-1;
   s.full();assert s.left==0&&s.span==s.end;
   for(int i=0;i<s.size;i+=7919)assert s.lower(s.time(i))==i;
+  assert s.append(file,file.length())==s;
+  try(FileWriter writer=new FileWriter(file,true)){writer.write("\r\n5,3,15,1.67,2.123456,2.000001,86408600\r\n");}
+  Series next=s.append(file,file.length());
+  assert s.size==864001 && next.size==864003 && next.pages.get(0)==s.pages.get(0);
+  assert next.gap(next.size-1) && next.wh(next.size-1).equals("2.123456 Wh");
+  assert next.at==next.size-1 && next.first==s.first && next.peak==s.peak;
+  assert next.finalMicroAh==2000001 && s.finalMicroAh==0;
   file.delete();
   Series one=Series.load(new File("tests/paused.csv"),folder,new File("tests/paused.csv").length());
   assert one.end==8000&&one.size==8;

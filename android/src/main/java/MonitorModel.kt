@@ -16,6 +16,7 @@ data class MonitorState(
 )
 
 class MonitorModel:ViewModel(){
+    internal var viewer:Pair<java.io.File,Series>?=null
     val state=MutableStateFlow(MonitorState())
     fun refresh(h:Home){
         val s=h.s ?: run{state.value=MonitorState();return}
@@ -32,7 +33,7 @@ class MonitorModel:ViewModel(){
             !h.getSystemService(NotificationManager::class.java).areNotificationsEnabled()->"Enable notifications for live readings and alerts."
             else->s.error.orEmpty()
         }
-        fun number(i:Int,n:Double)=Engine.fmt(if(i==2)"%.3f" else "%.4f",n)
+        fun number(i:Int,n:Double)=if(n==0.0)"0" else Engine.fmt(if(i==2)"%.3f" else "%.4f",n)
         state.value=MonitorState(
             chip=when{!s.running->"";s.phase!=6->if(s.retry>0)"Reconnecting" else "Connecting";e.paused->"Paused";fresh->"Connected";s.lastReading==0L||e.cut->"Initializing";else->"Delayed"},
             fresh=fresh,receiving=s.gate.active&&s.gate.remaining==0L&&fresh&&!s.gate.failed,
@@ -48,4 +49,18 @@ class MonitorModel:ViewModel(){
             connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.restorePending && !s.gate.failed && (!e.paused||e.recording)
         )
     }
+}
+
+// Read on the service owner thread. Never use the provisional Monitor totals.
+internal data class Accepted(val file:java.io.File,val count:Long,val elapsed:Long,val wh:Double,val mah:Double,val offset:Long?)
+internal fun Home.accepted():Accepted? {
+    val service=s?:return null
+    val manual=service.e.recording
+    val file=when{
+        manual->service.record.file
+        service.gate.active->service.archive.file
+        else->null
+    }?:return null
+    val t=if(manual)service.e.rec else service.archive.totals
+    return Accepted(file,t.count,t.elapsed,t.wh,t.mah,if(manual)null else service.archive.offset)
 }

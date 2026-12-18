@@ -133,6 +133,23 @@ public class Monitor extends Service {
  boolean running,known,busy,waiting;
  String address="",state="Scan for your C2 Pro",error="";
  long replyMs=-1,pollRetries;
+ // Service-thread only. Deliberately exclude addresses, device names, sample values and payloads.
+ final ArrayDeque<String> events=new ArrayDeque<>();
+ long polls,replies,checksumErrors,linkErrors,retryBase;
+ void event(String summary){
+  if(events.size()>=600)events.removeLast();
+  events.addFirst(now()+" ms  "+summary+"  RSSI "+(rssi==0?"—":rssi+" dBm"));
+ }
+ void clearEvents(){events.clear();polls=replies=checksumErrors=linkErrors=0;retryBase=pollRetries;}
+ String diagnostics(){
+  return "C2 Link · Bluetooth diagnostics\n"+(running?(phase==6?"Connected":"Connecting"):"Disconnected")+
+    " · "+rates[rate]+" SPS requested · "+fmt("%.2f SPS received",e.sps())+
+    "\n"+polls+" polls · "+replies+" replies · "+(pollRetries-retryBase)+" retries"+
+    "\n"+checksumErrors+" checksum failures · "+linkErrors+" link errors"+
+    "\nSession · "+e.excludedIntervals+" excluded intervals · "+e.breaks+" link losses"+
+    "\nLast response · "+(replyMs<0?"—":replyMs+" ms")+
+    "\nNewest first · milliseconds since boot\n"+String.join("\n",events);
+ }
  int retry,rssi,rate,phase;
  long next,last,rssiDue,notifyDue,widgetDue,deadline,renew,alertDue,sent;
  BluetoothGatt g;
@@ -196,6 +213,7 @@ public class Monitor extends Service {
  }
  private void acceptLive(Sample a)throws IOException{
   e.signal=rssi;e.accept(a,last);
+  if(a.split&&e.all.count>1)event("Excluded interval");
   if(armed()&&!e.recording&&!gate.failed){
    Engine before=e;
    try{
@@ -359,6 +377,7 @@ public class Monitor extends Service {
  }
  public void onDestroy(){checkpoint();try{archive.detach();}catch(IOException ignored){}live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
  void lost(){
+  linkErrors++;event("Link unavailable · phase "+phase);
   if(verifiedLive&&!testing&&running){
    e.breaks++;e.linkLost=!e.paused;
    if(prefs.getBoolean("disconnectAlert",false))try{
@@ -424,12 +443,17 @@ public class Monitor extends Service {
     }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
      lastReading=last=now();if(waiting)replyMs=last-sent;verifiedLive=true;waiting=false;state="Live";retry=0;
+     replies++;
+     if(replies==1||replies%60==0||replyMs>500)event("Reply "+replies+" after "+replyMs+" ms");
      if(!known){known=true;prefs.edit().putString("last",address).apply();}
      if(e.paused)return;
      if(e.latest!=null&&last-e.removed<=e.previous)return;
      try{acceptLive(a);}catch(IOException ex){error="CSV write failed. Check storage and reset the session.";stop("Storage error");}
     }
    });
+   if(!captured && parser.errors>errors){
+    checksumErrors+=parser.errors-errors;event("Checksum failure");
+   }
    if(captured&&trial.tx>=0){
     int pending=0;for(Parser v:streams.values())pending+=v.used;
     trial.parserStats(now(),parser.errors-errors,parser.discarded-noise,pending);
@@ -459,7 +483,9 @@ public class Monitor extends Service {
   if(t-last>8000){lost();return;}
   if(busy)return;
   if(t>=next&&(!waiting||t-sent>=750)){
-   if(waiting)pollRetries++;waiting=true;sent=t;next+=periods[rate];if(next<t+periods[rate]/2)next=t+periods[rate];send(4);
+   polls++;
+   if(waiting){pollRetries++;event("Retry after "+(t-sent)+" ms");}
+   waiting=true;sent=t;next+=periods[rate];if(next<t+periods[rate]/2)next=t+periods[rate];send(4);
   }else if(t>=rssiDue&&!waiting){busy=g.readRemoteRssi();rssiDue=t+1500;}
  }
  boolean[] latched=new boolean[4];
