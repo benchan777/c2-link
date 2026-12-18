@@ -32,13 +32,7 @@ private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-
 private val units=listOf("V","A","W","Wh","mAh","dBm")
 private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
 
-@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,status:String="",green:Boolean=false,failed:Boolean=false,interrupted:Boolean=false){
- val statusInk=when{
-    failed->MaterialTheme.colorScheme.error
-    interrupted->currentInk()
-    green->voltageInk()
-    else->MaterialTheme.colorScheme.onSurfaceVariant
- }
+@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,controls:MonitorState?=null,usb:Boolean=false,settings:()->Unit={}){
  val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
  var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
  var range by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewRange",1) else 0)}
@@ -47,7 +41,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  if(live&&!expanded){
    Row(full.heightIn(min=48.dp).clickable{expanded=true;h.prefs.edit().putBoolean("liveChart",true).apply()},verticalAlignment=Alignment.CenterVertically){
       Text("Live graph",Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
-      Text("●  "+status,Modifier.weight(1.5f),style=MaterialTheme.typography.labelMedium,color=statusInk)
+      if(controls!=null)RecordingControl(h,controls,settings)
       Icon(Icons.Default.KeyboardArrowDown,"Toggle graph")
    }
    return
@@ -56,7 +50,10 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  val metric=if(choice==6)5 else choice
  var scale by rememberSaveable{mutableIntStateOf(0)}
  var large by rememberSaveable{mutableStateOf(false)}
- var options by remember{mutableStateOf(false)}
+ fun chooseWindow(n:Int){
+   range=n
+   if(live)h.prefs.edit().putInt("previewRange",n).apply()
+ }
  val c=MaterialTheme.colorScheme
  Line{
   Box{
@@ -70,28 +67,14 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   }
   Spacer(Modifier.weight(1f))
   if(live&&!multi){
-   Box{
-    TextButton({options=true},contentPadding=PaddingValues(2.dp)){Text(listOf("Auto","Zero","Detail")[scale]);Icon(Icons.Default.ArrowDropDown,null)}
-    DropdownMenu(options,{options=false}){
-     listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->
-      DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false},trailingIcon={if(scale==i)Icon(Icons.Default.Check,"Selected")})
-     }
-    }
-   }
    FilledTonalIconButton({large=!large},shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp)){
     Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph",Modifier.size(22.dp))
    }
   }
   if(live){
-   IconButton({h.routes.show("Reset session")}){Icon(Icons.Default.Refresh,"Reset session")}
+   if(controls!=null)SessionActions(h,controls,scale,multi,{scale=it},range,::chooseWindow,settings)
    IconButton({expanded=false;h.prefs.edit().putBoolean("liveChart",false).apply()}){Icon(Icons.Default.KeyboardArrowUp,"Toggle graph")}
   }
- }
- var shortMenu by remember{mutableStateOf(false)}
- fun chooseWindow(n:Int){
-   range=n
-   if(live)h.prefs.edit().putInt("previewRange",n).apply()
-   shortMenu=false
  }
  val windows=listOf(1,5,15,0).filter{live||it==0||it*60000L<(points.lastOrNull()?.t?:0L)}
  @Composable fun ranges(){
@@ -101,24 +84,23 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
       Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
      }
     }
-    if(live)Box{
-      IconButton({shortMenu=true},Modifier.size(44.dp)){
-        if(range<0)Text("${-range}s",color=c.primary,style=MaterialTheme.typography.labelMedium)
-        else Icon(Icons.Default.ArrowDropDown,"Short time ranges")
-      }
-      DropdownMenu(shortMenu,{shortMenu=false}){
-        for(n in listOf(15,30))DropdownMenuItem({Text("${n}s")},{chooseWindow(-n)},trailingIcon={if(range == -n)Icon(Icons.Default.Check,"Selected")})
-      }
-    }
    }
  }
  BoxWithConstraints(full){
-   val narrow=maxWidth<scaled(328)
-   @Composable fun statusLabel(mod:Modifier){
-     Text("●  "+status,mod,style=MaterialTheme.typography.labelMedium,color=statusInk)
-   }
-   if(narrow)Column{if(live)statusLabel(full);if(!multi)ranges()}
-   else Line{if(live)statusLabel(Modifier.weight(1f)) else Spacer(Modifier.weight(1f));if(!multi)ranges()}
+   if(maxWidth<scaled(345) && controls!=null){
+      Column{RecordingControl(h,controls,settings);if(!multi)ranges()}
+   }else Line{if(controls!=null)RecordingControl(h,controls,settings);Spacer(Modifier.weight(1f));if(!multi)ranges()}
+ }
+ if(live && range<0 && !multi)Small("${-range}s")
+ if(live && points.isEmpty() && controls?.chip.isNullOrEmpty()){
+    Column(full.heightIn(min=128.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+      if(usb){
+        Text("KM003C connected via USB",style=MaterialTheme.typography.titleSmall)
+        Small("Live monitoring requires a C2 Pro.")
+        FilledTonalButton({h.routes.show("KM003C")}){Text("Import recordings")}
+      }else Small("Waiting for live readings")
+    }
+    return
  }
  if(!expanded)return
  if(multi){LiveGraph(h);return}

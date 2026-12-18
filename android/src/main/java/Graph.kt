@@ -442,7 +442,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
-            Text(if(alternate!=null)"KM003C · USB" else h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
+            Text(if(alternate!=null)h.prefs.getString("label:"+file.name,null) ?: h.prefs.getString("km.name:"+file.name,null) ?: "KM003C · USB" else h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
             if(alternate!=null)Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
             else if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
@@ -461,6 +461,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 DropdownMenuItem({Text(if(precision)"Hide precision controls" else "Precision controls")},{more=false;precision=!precision})
                 DropdownMenuItem({Text(if(tips)"Hide instructions" else "Show instructions")},{more=false;tips=!tips;h.prefs.edit().putBoolean("graphTips",tips).apply()})
                 DropdownMenuItem({Text("Peak")},{more=false;step(s.peak)})
+                if(file.isKm){
+                    DropdownMenuItem({Text("Export processed CSV")},{more=false;h.saveCSV(file)})
+                    KmExport(h,file,true)
+                }
                 DropdownMenuItem({Text("Export image")},{more=false;export()})
             }
         }

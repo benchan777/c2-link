@@ -1,4 +1,4 @@
-# C2 Link · macOS and Android 2.18
+# C2 Link · macOS and Android 2.19
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. It also imports completed POWER-Z KM003C recordings over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
@@ -15,6 +15,9 @@ C2 Link 2.18 adds existing 2.17 KM003C imports to Recordings on startup and reta
 Find KM003C USB diagnostics in Settings. If a transfer fails, reconnect, refresh the catalog and select the entry again. The session log includes timing, sample counts and retry or failure details and omits measurements.
 
 ## Monitor and recording viewer
+
+- Use the live graph overflow menu for scale, sample rate, short time ranges, pause and recording settings. The recording indicator opens actions for the current session.
+- Filter Recordings by meter or connection using the source menu on Mac or Search and sort on Android. KM003C recordings show local import dates. Their full-size viewer shows the meter filename or your custom name.
 
 - Click the Mac live plot to hold a reading. Click again to resume hover inspection or double-click to return to live. Holding the display leaves recording running.
 - Expand **Session summary → Sampling** for charge and the live voltage-to-current ratio in ohms. The main summary prioritizes Wh.

@@ -206,7 +206,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     }
 }
 
-@Composable internal fun KmExport(h:Home,f:File){
+@Composable internal fun KmExport(h:Home,f:File,inMenu:Boolean=false){
     val scope=rememberCoroutineScope()
     val launcher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
         if(uri!=null)scope.launch{
@@ -222,7 +222,8 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             }
         }
     }
-    TextButton({launcher.launch("KM003C.json")}){Text("Export signed JSON")}
+    if(inMenu)DropdownMenuItem({Text("Export signed JSON")},{launcher.launch("KM003C.json")})
+    else TextButton({launcher.launch("KM003C.json")}){Text("Export signed JSON")}
 }
 
 @Composable internal fun KmDiagnostics(h:Home,close:()->Unit){
@@ -283,10 +284,20 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             }else{
                 Row(Modifier.horizontalScroll(rememberScrollState())){
                     if(entries.isNotEmpty()){
-                        TextButton({sort=(sort+1)%3}){Text(listOf("Name","Duration","Meter Wh")[sort]+" ▾")}
+                        val pending=remember(entries,selected,m.version,Synology.last){
+                            entries.filter{(selected.isEmpty() || it.key in selected) && m.saved(it)==null}
+                        }
+                        var sorting by remember{mutableStateOf(false)}
+                        Box{
+                            val labels=listOf("Name","Duration","Meter Wh")
+                            TextButton({sorting=true}){Text(labels[sort]+" ▾")}
+                            DropdownMenu(sorting,{sorting=false}){
+                                labels.forEachIndexed{i,label->DropdownMenuItem({Text(label)},{sort=i;sorting=false},trailingIcon={if(sort==i)Text("✓")})}
+                            }
+                        }
                         TextButton({selected=if(selected.size==entries.size)emptyList() else entries.map{it.key}}){Text(if(selected.size==entries.size)"Clear" else "Select all")}
-                        FilledTonalButton({m.read(if(selected.isEmpty())entries else entries.filter{it.key in selected});selected=emptyList()}){
-                            Text(if(selected.isEmpty())"Import all new" else "Import (${selected.size})")
+                        FilledTonalButton({m.read(pending);selected=emptyList()},enabled=pending.isNotEmpty()){
+                            Text(if(selected.isEmpty())"Import all new" else "Import (${pending.size})")
                         }
                     }
                 }
@@ -299,11 +310,15 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                     fun toggle(){selected=if(checked)selected-e.key else selected+e.key}
                     Card(Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onLongClick={toggle()},onClick={
                         if(selected.isNotEmpty())toggle() else if(saved!=null)h.routes.graph(saved) else toggle()
+                    }),colors=CardDefaults.cardColors(containerColor=when{
+                        checked->MaterialTheme.colorScheme.secondaryContainer
+                        saved!=null->MaterialTheme.colorScheme.primaryContainer
+                        else->MaterialTheme.colorScheme.surfaceContainer
                     })){
                         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                             if(selected.isNotEmpty())Checkbox(checked,{toggle()},enabled=!busy)
                             Column(Modifier.weight(1f)){
-                                Text(e.name+(if(saved!=null)" · ✓ Imported" else ""),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text((if(saved!=null)"✓ Imported · " else "")+e.name,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 Text("%,d samples · %ds · %s".format(e.n,e.ms/1000,if(e.ms>0)Engine.duration((e.n-1)*e.ms) else "JSON only"),style=MaterialTheme.typography.bodySmall)
                                 Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelSmall)
                             }

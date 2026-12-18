@@ -80,7 +80,7 @@ fun mount(h:Home){
     MeterTheme(dark,wallpaper){
       val c=MaterialTheme.colorScheme
       BackHandler { if(drawer.isOpen)scope.launch{drawer.close()} else if(page!=0)page=0 else h.quit() }
-      remember(h){androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
+      val km=remember(h){androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
       RoutesContent(h)
       if(h.routes.graphPath.isNotEmpty()) return@MeterTheme
       ModalNavigationDrawer(drawerState=drawer,drawerContent={
@@ -175,7 +175,10 @@ fun mount(h:Home){
         Scaffold(containerColor=c.surface,topBar={
           Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
             TopAppBar(expandedHeight=56.dp,navigationIcon={IconButton({scope.launch{drawer.open()}}){Icon(Icons.Default.Menu,"Settings")}},
-              title={Text("C2 Link",fontWeight=FontWeight.Bold,maxLines=1)},
+              title={Column{
+                 Text("C2 Link",fontWeight=FontWeight.Bold,maxLines=1)
+                 if(km.devices.isNotEmpty())Text("KM003C · USB",style=MaterialTheme.typography.labelSmall,color=voltageInk(),maxLines=1)
+              }},
               actions={ConnectionActions(h,ui)})
             Row(Modifier.widthIn(max=840.dp).fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
               listOf("Monitor","Recordings").forEachIndexed{i,label->
@@ -191,7 +194,9 @@ fun mount(h:Home){
         }){pad->
           Box(Modifier.fillMaxSize().padding(pad).imePadding(),contentAlignment=Alignment.TopCenter){
             Column(Modifier.widthIn(max=840.dp).fillMaxSize()){
-              state.SaveableStateProvider(page){ if(page==0)MonitorPage(h,ui) else Library(h) }
+              state.SaveableStateProvider(page){ if(page==0)MonitorPage(h,ui,km.devices.isNotEmpty()){
+                 expandedCard.value="Recording activity";scope.launch{drawer.open()}
+              } else Library(h) }
             }
           }
         }
@@ -241,7 +246,7 @@ fun mount(h:Home){
  }
 }
 
-@Composable private fun MonitorPage(h:Home,ui:MonitorState){
+@Composable private fun MonitorPage(h:Home,ui:MonitorState,usb:Boolean,settings:()->Unit){
  val ink=listOf(voltageInk(),currentInk(),outputInk())
  var main by rememberSaveable{mutableIntStateOf(2)}
  var details by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
@@ -276,11 +281,11 @@ fun mount(h:Home){
        }
      }
    }
-   Panel(outputInk().copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surfaceContainer),compact=true){
+   if(!usb || ui.chip.isNotEmpty())Panel(outputInk().copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surfaceContainer),compact=true){
      Line{
        Icon(painterResource(R.drawable.settings_cable),null,Modifier.size(18.dp),tint=outputInk())
        Text("Alientek C2 Pro",Modifier.weight(1f),color=outputInk(),style=MaterialTheme.typography.titleSmall)
-       Small(if(live&&engine!=null)Engine.fmt("%.2f SPS received",engine.sps()) else ui.status)
+       Small(if(ui.chip.isEmpty())"Bluetooth disconnected" else "Bluetooth")
      }
      Line{
        Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
@@ -292,19 +297,10 @@ fun mount(h:Home){
    }
    Panel(compact=true){
      key(engine){
-      Overview(h,points,origin,true,when{
-       ui.failed->"Save failed"
-       engine?.paused==true->"Paused"
-       ui.chip in listOf("Delayed","Reconnecting","Initializing")->ui.chip
-       ui.recording->ui.recTitle.removePrefix("● ")+" · "+Engine.duration(engine?.rec?.elapsed?:0L)
-       ui.activity.isNotEmpty()->ui.activity.substringBefore(" · Saved")
-       else->ui.status
-      },green=ui.fresh&&(ui.recording||ui.receiving),failed=ui.failed,
-        interrupted=engine?.paused==true||ui.chip in listOf("Delayed","Reconnecting","Initializing"))
+      Overview(h,points,origin,true,controls=ui,usb=usb,settings=settings)
      }
-   MonitorControls(h,ui)
    }
-   Panel{
+   if(live)Panel{
      Row(full.clickable{details=!details;h.prefs.edit().putBoolean("showDetails",details).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
        Column(Modifier.weight(1f)){
          Text("USB Power Delivery",style=MaterialTheme.typography.titleSmall)
@@ -363,7 +359,10 @@ private fun clearPreviews()=synchronized(cards){
 private fun displayName(h:Home,e:Entry):String{
  val f=e.file
  if(h.prefs.contains("label:"+f.name))return e.name
- if(f.isKm)return h.prefs.getString("km.name:"+f.name,null) ?: "KM003C recording"
+ if(f.isKm){
+    val peak=e.trace.maxOfOrNull{kotlin.math.abs(it.watts)}?.toDouble()?:0.0
+    return if(peak>0)Engine.fmt("KM003C · %.2f W session",peak) else "KM003C · Idle session"
+ }
  return when{
    f.name.startsWith("C2-Sync-")->{
      val peak=e.trace.maxOfOrNull{kotlin.math.abs(it.watts)}?:return source(h,f)+" recording"
@@ -401,6 +400,7 @@ private fun entry(h:Home,f:File):Entry {
 }
 
 @Composable private fun Library(h:Home){
+ var filter by rememberSaveable{mutableStateOf("All sources")}
  var query by rememberSaveable{mutableStateOf("")}
  var order by rememberSaveable{mutableIntStateOf(0)}
  var stars by rememberSaveable{mutableStateOf(false)}
@@ -433,7 +433,16 @@ private fun entry(h:Home,f:File):Entry {
  fun clear(){selecting=false;selected=emptyList()}
 
  BackHandler(selecting){clear()}
- val rows=entries.filter{(!stars||it.favorite)&&(query.isEmpty()||("${displayName(h,it)} ${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
+ val rows=entries.filter{e->
+   val origin=source(h,e.file)
+   when(filter){
+     "C2 Pro"->origin.startsWith("Bluetooth") || origin.startsWith("USB")
+     "Bluetooth"->origin.startsWith("Bluetooth")
+     "C2 Pro USB"->origin.startsWith("USB")
+     "KM003C"->e.file.isKm
+     else->true
+   }
+ }.filter{(!stars||it.favorite)&&(query.isEmpty()||("${displayName(h,it)} ${h.prefs.getString("km.name:"+it.file.name,"")} ${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
    .sortedBy{h.prefs.getString("sync:"+it.file.name,it.file.name)}
    .sortedByDescending{when(order){1->it.wh.takeIf{w->w.isFinite()}?:Double.NEGATIVE_INFINITY;2->it.duration.toDouble();3->it.trace.maxOfOrNull{p->kotlin.math.abs(p.watts)}?.toDouble()?:0.0;else->starts.getValue(it.file).toDouble()}}
    .sortedByDescending{h.isOpen(it.file)}
@@ -512,11 +521,20 @@ private fun entry(h:Home,f:File):Entry {
    }
    if(search){
      OutlinedTextField(query,{query=it},full,placeholder={Text("Search names, sources, dates and notes")},singleLine=true)
-     Line{
+     Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+       var dropdown by remember{mutableStateOf(false)}
+       Box{
+         TextButton({dropdown=true}){Text(filter);Icon(Icons.Default.ArrowDropDown,null)}
+         DropdownMenu(dropdown,{dropdown=false}){
+           for(name in listOf("All sources","C2 Pro","Bluetooth","C2 Pro USB","KM003C"))
+             DropdownMenuItem({Text(name)},{filter=name;dropdown=false;clear()},trailingIcon={if(filter==name)Icon(Icons.Default.Check,"Selected")})
+         }
+       }
        FilterChip(stars,{stars=!stars},{Text("★ Favorites")})
        TextButton({order=(order+1)%4}){Text(listOf("Newest","Energy","Duration","Peak preview")[order]+" ↓")}
      }
    }
+   if(!search && filter!="All sources")TextButton({filter="All sources"}){Text("$filter  ×")}
    marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
      if(rows.isEmpty())item{Small("No matching recordings. Record a session or import from USB.")}
@@ -590,7 +608,10 @@ private fun entry(h:Home,f:File):Entry {
               }
               TextButton({rename(f)},contentPadding=PaddingValues(4.dp)){Text("Rename")}
             }
-            if(f.isKm)KmExport(h,f)
+            if(f.isKm)Line{
+              Small(h.prefs.getString("km.name:"+f.name,"").orEmpty(),Modifier.weight(1f))
+              KmExport(h,f)
+            }
             if(!f.jsonOnly)RecordingPreview(h,f,e.bytes)
             if(a!=null&&a!=e)Spark(e,a,power,blue,full.height(110.dp))
             Small(h.stamp(f))
@@ -876,62 +897,76 @@ internal fun shortDuration(ms:Long):String{
     }
 }
 
-@Composable private fun MonitorControls(h:Home,ui:MonitorState){
- BoxWithConstraints(full){
-  val stacked=maxWidth<172.dp+scaled(135)
-  val muted=MaterialTheme.colorScheme.onSurface.copy(alpha=.60f)
-  val compactRate=maxWidth<124.dp+scaled(80)
-  val shape=RoundedCornerShape(14.dp)
-  Column(full,verticalArrangement=Arrangement.spacedBy(4.dp)){
-   val automatic=ui.activity.isNotEmpty()&&!ui.recording
-   val stopping=automatic||ui.recording
-   val action=when{
-     automatic&&ui.failed->"Retry and stop"
-     automatic->"Stop automatic recording"
-     else->ui.record
-   }
-   val recordButton:@Composable (Modifier)->Unit={modifier->
-    Button({
-      if(automatic){
-         if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
-      }else h.s?.toggleRecord()
-      h.refresh()
-    },modifier.heightIn(min=40.dp).semantics{contentDescription=action},
-      enabled=if(automatic)h.s!=null else ui.recordEnabled,shape=shape,
-      colors=if(stopping)ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.errorContainer,contentColor=MaterialTheme.colorScheme.onErrorContainer) else ButtonDefaults.buttonColors(disabledContentColor=muted),
-      contentPadding=PaddingValues(horizontal=4.dp)){
-       Box(Modifier.size(13.dp).background(LocalContentColor.current, RoundedCornerShape(if(stopping)3.dp else 7.dp)))
-         Spacer(Modifier.width(7.dp))
-         Text(when{automatic&&ui.failed->"Retry";automatic->"Stop auto";ui.recording->"Stop";else->"Record"},maxLines=1)
-    }
-   }
-   if(stacked)recordButton(full)
-   Row(full,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(stacked)Arrangement.SpaceBetween else Arrangement.spacedBy(4.dp)){
-    if(!stacked)recordButton(Modifier.weight(1f))
-    FilledTonalIconButton({h.s?.pause();h.refresh()},enabled=ui.pauseEnabled,shape=shape,
-       colors=IconButtonDefaults.filledTonalIconButtonColors(disabledContentColor=muted)){
-       if(ui.pause=="Resume")Icon(Icons.Default.PlayArrow,ui.pause)
-       else Row(Modifier.semantics{contentDescription=ui.pause},horizontalArrangement=Arrangement.spacedBy(4.dp)){
-           repeat(2){Box(Modifier.size(4.dp,16.dp).background(LocalContentColor.current,RoundedCornerShape(1.5.dp)))}
+@Composable internal fun SessionActions(h:Home,ui:MonitorState,scale:Int,multi:Boolean,changeScale:(Int)->Unit,window:Int,choose:(Int)->Unit,settings:()->Unit){
+ var menu by remember{mutableStateOf("")}
+ val auto=ui.activity.isNotEmpty()&&!ui.recording
+ Box{
+   IconButton({menu="main"}){Icon(Icons.Default.MoreVert,"Session actions")}
+   DropdownMenu(menu!="",{menu=""}){
+     @Composable fun item(label:String,checked:Boolean=false,enabled:Boolean=true,action:()->Unit){
+       DropdownMenuItem({Text(label)},{menu="";action()},enabled=enabled,trailingIcon={if(checked)Icon(Icons.Default.Check,"Selected")})
+     }
+     when(menu){
+       "scale"->listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->item(label,scale==i){changeScale(i)}}
+       "rate"->Engine.rates.forEachIndexed{i,v->item("$v SPS",ui.rate=="$v SPS"){
+          h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh()
+       }}
+       "range"->for(n in listOf(-15,-30,1,5,15,0))item(if(n<0)"${-n}s" else if(n==0)"All" else "${n}m",window==n){choose(n)}
+       "record"->{
+          if(auto)item(if(ui.failed)"Retry save and stop" else "Stop automatic recording"){
+             if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
+             h.refresh()
+          }
+          if(!auto||ui.recordEnabled)item(ui.record,enabled=ui.recordEnabled){h.s?.toggleRecord();h.refresh()}
+          item("Recording settings",action=settings)
        }
-    }
-    RateMenu(h,ui.rate,compact=compactRate)
-    var actions by remember{mutableStateOf(false)}
-    Box{
-      FilledTonalIconButton({actions=true},shape=shape){Icon(Icons.Default.MoreVert,"Session actions",Modifier.size(22.dp))}
-      DropdownMenu(actions,{actions=false}){
-         if(automatic&&ui.recordEnabled)DropdownMenuItem({Text("Start manual recording")},{
-            actions=false;h.s?.toggleRecord();h.refresh()
-         })
-         DropdownMenuItem({Text("Export session")},{
-            actions=false
-            try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
-         })
-         DropdownMenuItem({Text("Reset session")},{actions=false;h.routes.show("Reset session")})
-      }
-    }
+       else->{
+          if(!multi)item("Y-axis scale · "+listOf("Auto","Zero-based","Detail")[scale]){menu="scale"}
+          item("Sample rate · "+ui.rate){menu="rate"}
+          if(!multi)item("Time range"){menu="range"}
+          item(ui.pause,enabled=ui.pauseEnabled){h.s?.pause();h.refresh()}
+          item("Recording"){menu="record"}
+          HorizontalDivider()
+          item("Export session"){
+             try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
+          }
+          item("Reset session"){h.routes.show("Reset session")}
+       }
+     }
    }
-  }
+ }
+}
+
+@Composable internal fun RecordingControl(h:Home,ui:MonitorState,settings:()->Unit){
+ val auto=ui.activity.isNotEmpty()&&!ui.recording
+ val paused=ui.pause=="Resume"
+ if(ui.chip.isEmpty()&&!ui.recording&&!ui.failed&&!paused)return
+ if(!paused&&!auto&&!ui.recording){
+   FilledTonalButton({h.s?.toggleRecord();h.refresh()},enabled=ui.recordEnabled){Text("Record")}
+   return
+ }
+ var open by remember{mutableStateOf(false)}
+ val text=when{
+   ui.failed->"Save failed"
+   paused->"Paused"
+   ui.recording->"Recording "+Engine.duration(h.s?.e?.rec?.elapsed?:0L)
+   ui.receiving || ui.activity.startsWith("Idle")->ui.activity.substringBefore(" · Saved")
+   else->"Auto"
+ }
+ Box{
+    TextButton({open=true},contentPadding=PaddingValues(4.dp)){
+       Text("● $text",color=if(ui.failed)MaterialTheme.colorScheme.error else if(paused)currentInk() else voltageInk())
+       Icon(Icons.Default.ArrowDropDown,null)
+    }
+    DropdownMenu(open,{open=false}){
+       if(auto)DropdownMenuItem({Text(if(ui.failed)"Retry save and stop" else "Stop automatic recording")},{
+          open=false;if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
+          h.refresh()
+       })
+       if(ui.recordEnabled)DropdownMenuItem({Text(ui.record)},{open=false;h.s?.toggleRecord();h.refresh()})
+       DropdownMenuItem({Text(ui.pause)},{open=false;h.s?.pause();h.refresh()},enabled=ui.pauseEnabled)
+       DropdownMenuItem({Text("Recording settings")},{open=false;settings()})
+    }
  }
 }
 
