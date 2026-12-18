@@ -12,6 +12,11 @@ def sdk_check(root):
     settings = json.loads((root / 'SDKSettings.json').read_text())
     if settings.get('Version') != '26.1':
         raise SystemExit('C2 Link requires the full MacOSX26.1.sdk')
+    includes = root / 'usr/include'
+    xml = includes / 'libxml/module.modulemap'
+    nested = includes / 'libxml2/libxml/module.modulemap'
+    if xml.exists() and nested.exists() and not xml.samefile(nested):
+        raise SystemExit('Duplicate libxml2 module maps. See signing/README.md for SDK symlink checks.')
     paths = ['usr/include/os.apinotes', 'usr/lib/swift/libswiftCore.tbd']
     for name in ('SwiftUI', 'SwiftUICore', 'AppKit', 'CoreBluetooth', 'IOKit', 'CryptoKit'):
         framework = f'System/Library/Frameworks/{name}.framework'

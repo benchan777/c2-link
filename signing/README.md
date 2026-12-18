@@ -47,6 +47,21 @@ bash mac/linux/build.sh check
 python3 signing/local.py build mac --rebuild
 ```
 
+Some archives expand the `usr/include/libxml` symlink into a second directory, causing a duplicate libxml2 module error. If the SDK check reports that issue, work only on a private extracted copy. Verify identical directory contents before restoring the link. Leave different trees untouched and obtain a complete SDK instead.
+
+```sh
+(
+  set -eu
+  cd "$SDK/usr/include"
+  test ! -L libxml
+  test ! -e "$SDK/../libxml-backup"
+  diff -qr libxml libxml2/libxml
+  mv libxml "$SDK/../libxml-backup"
+  ln -s libxml2/libxml libxml
+)
+python3 mac/linux/verify.py sdk "$SDK"
+```
+
 The probe links minimal C and Rust executables with throwaway test inputs. It does not compile the app. The check command requires the real SDK, compiles Objective-C and type-checks SwiftUI with Bridge.h. The full build uses a fresh module cache, a temporary SwiftUI re-export overlay for LLD 17 and LLVM compiler-rt availability checks (see mac/linux/LLVM-LICENSE.txt). The KM003C helper is tested on Linux, then cross-compiled separately. Both executables receive ad hoc signatures. The build checks code page hashes, target, SDK version and linked library paths before packaging. Existing local signing and publication commands remain separate.
 
 Before relying on a new cross-build for distribution, verify it on an Apple Silicon Mac. Run `bash signing/mac-checks.sh`, `codesign --verify --deep --strict "C2 Link.app"` and `"C2 Link.app/Contents/MacOS/offline-log" --version`. Check both executables with otool -L and vtool -show-build. Launch from Finder and check SwiftUI, Bluetooth permissions and reconnect, C2 Pro and KM003C USB imports, recording, graph windows, storage and relaunch. Linux tests cannot establish these behaviors.

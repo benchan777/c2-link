@@ -57,23 +57,6 @@ swift=(swiftc -import-objc-header Bridge.h -resource-dir "$tmp/res" -sdk "$SDK"
   -Xfrontend -disable-autolink-framework -Xfrontend SwiftUICore)
 if [[ ${1:-} == check ]]; then
   "${swift[@]}" -typecheck *.swift
-  # Exercise rustc and the actual Cargo linker driver without Apple inputs.
-  # This throwaway test library contains no Apple code or framework symbols.
-  export SDK="$tmp/probe-sdk"
-  mkdir -p "$SDK/usr/lib"
-  printf '%s\n' '{"Version":"26.1","CanonicalName":"macosx26.1","MaximumDeploymentTarget":"26.1.99"}' > "$SDK/SDKSettings.json"
-  "$LD64_LLD" -arch arm64 -platform_version macos 27.0 26.1 -dylib \
-    -install_name /usr/lib/libSystem.B.dylib -o "$SDK/usr/lib/libSystem.dylib" "$tmp/probe.o"
-  SDKROOT="$SDK" rustc --target aarch64-apple-darwin -C linker="$here/darwin-cc.sh" \
-    -C panic=abort -O -o "$tmp/rust-probe" - <<'RS'
-#![no_std]
-#![no_main]
-#[no_mangle]
-pub extern "C" fn main() -> i32 { 0 }
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }
-RS
-  (cd "$here" && python3 -B -c 'import verify,sys; verify.inspect(verify.Path(sys.argv[1]))' "$tmp/rust-probe")
   exit 0
 fi
 "${swift[@]}" -O -whole-module-optimization -c *.swift -o "$tmp/UI.o"
