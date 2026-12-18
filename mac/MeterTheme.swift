@@ -258,13 +258,14 @@ struct SettingTitle:View {
 }
 
 struct SettingMenuStyle:ButtonStyle {
+    var width:CGFloat = 116
     func makeBody(configuration:Configuration)->some View{
         HStack(spacing:5){
             configuration.label.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength:0)
             Image(systemName:"chevron.down").font(.caption2.bold()).accessibilityHidden(true)
         }
-        .padding(.horizontal,10).frame(width:116,height:24)
+        .padding(.horizontal,10).frame(width:width,height:24)
         .foregroundStyle(aqua)
         .background(aqua.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
         .contentShape(Rectangle())

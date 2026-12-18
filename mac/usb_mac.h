@@ -160,7 +160,7 @@ static void *usbWorker(void *arg){
   time_t ts=time(NULL);struct tm utc;
   if(gmtime_r(&ts,&utc))strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S UTC",&utc);
   double started=monotime();
-  usbLog(j,"C2 Link 2.14 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
+  usbLog(j,"C2 Link 2.15 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
   usbLog(j,"Action: %s\n",j->selected==USB_SCAN_ONLY?"scan only":j->selected==USB_LIST?"check slots":j->selected?"download slot 2":"download slot 1");
   if(usbOpen(j,&port)&&usbExchange(j,&port,1)&&usbExchange(j,&port,8)&&j->selected>=0){
    for(int attempt=0;attempt<2;attempt++){

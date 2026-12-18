@@ -174,7 +174,20 @@ struct LiveTraces:View{
         }.accessibilityLabel("Session measurements over the selected time range")
     }
 }
+private struct MonitorIconStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label
+            .font(.system(size:13,weight:.semibold))
+            .frame(width:38,height:24)
+            .foregroundStyle(enabled ? Ink.output : Color.secondary)
+            .background(Ink.output.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
+            .contentShape(Rectangle())
+    }
+}
+
 struct RatePicker:View{
+    var compact = false
     private let choices=["1","2","3.33","5","10"]
     var body:some View{
         TimelineView(.periodic(from:.now,by:1)){_ in
@@ -188,8 +201,10 @@ struct RatePicker:View{
                     }
                 }
             }label:{Text(choices.indices.contains(rate) ? choices[rate]+" SPS":"—")}
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle())
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle(width:compact ? 94:116))
             .accessibilityLabel("Bluetooth sample rate")
+            .accessibilityValue(choices.indices.contains(rate) ? choices[rate]+" samples per second":"Unavailable")
+            .help("Bluetooth sample rate")
         }
     }
 }
@@ -397,25 +412,28 @@ struct MonitorPage:View{
         let recording=flag(1)
         return HStack(spacing:8){
             if flag(14) && !recording{
-                Button(flag(16) ? "Retry save and stop":"Stop automatic recording"){c2action(115)}
+                Button(flag(16) ? "Retry save and stop":"Stop auto",systemImage:"stop.fill"){c2action(115)}
+                    .help(flag(16) ? "Retry save and stop":"Stop automatic recording")
             }
             if recording || !flag(15){
-                Button(recording ? "Stop manual recording":"Start manual recording…"){c2action(101)}.buttonStyle(.borderedProminent)
+                Button(recording ? "Stop":"Record…",systemImage:recording ? "stop.fill":"record.circle"){c2action(101)}
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(recording ? "Stop manual recording":"Start manual recording")
                     .keyboardShortcut("r",modifiers:[.command,.shift]).help("Start or stop manual CSV recording (⇧⌘R)")
                     .disabled((flag(0) && !recording) || flag(16))
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
-                .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
+                .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
             if pinned != nil || heldFraction != nil {
                 Button("Return to Live"){follow()}.buttonStyle(.borderedProminent).help("Restore the selected live range")
             }else{
                 Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
-                    .labelStyle(.iconOnly).help("Reset zoom to 1 minute").disabled(seconds==60).opacity(seconds==60 ? 0.45:1)
+                    .labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Reset zoom to 1 minute").disabled(seconds==60)
             }
             Button(expanded ? "Restore graph":"Expand graph",systemImage:expanded ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right"){
                 expanded.toggle();curve=true
-            }.labelStyle(.iconOnly).help(expanded ? "Restore dashboard":"Expand graph")
-            RatePicker()
+            }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(expanded ? "Restore dashboard":"Expand graph")
+            RatePicker(compact:true)
             MoreActions(title:"Export and reset session"){
                 Button("Export session…"){c2action(105)}.disabled(!flag(7))
                 Button("Export graph…"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
