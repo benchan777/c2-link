@@ -38,6 +38,18 @@ class LocalReleaseTests(unittest.TestCase):
                 self.assertFalse(dest.exists())
                 self.assertFalse(dest.with_suffix('.sha256').exists())
 
+    def test_mac_sdk_cache_isolation(self):
+        with patch.object(local, 'fingerprint', return_value='same-source'), \
+             patch.dict(local.os.environ, C2_MAC_SDK_VERSION='26.1'):
+            old = local.artifact('mac')
+            android = local.artifact('android')
+            local.os.environ['C2_MAC_SDK_VERSION'] = '27.0'
+            self.assertNotEqual(old, local.artifact('mac'))
+            self.assertEqual(android, local.artifact('android'))
+            local.os.environ['C2_MAC_SDK_VERSION'] = 'unsupported'
+            with self.assertRaises(SystemExit):
+                local.artifact('mac')
+
     def test_cache_corruption(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/'example.apk'

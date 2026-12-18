@@ -1,6 +1,7 @@
 """Check target and load commands without executing Darwin code on Linux."""
 import hashlib
 import json
+import os
 import struct
 from pathlib import Path
 import plistlib
@@ -8,10 +9,15 @@ import subprocess
 import sys
 
 
+SDK_VERSION = os.environ.get('C2_MAC_SDK_VERSION', '27.0')
+if SDK_VERSION not in ('27.0', '26.1'):
+    raise SystemExit('Unsupported SDK version')
+
+
 def sdk_check(root):
     settings = json.loads((root / 'SDKSettings.json').read_text())
-    if settings.get('Version') != '26.1':
-        raise SystemExit('C2 Link requires the full MacOSX26.1.sdk')
+    if settings.get('Version') != SDK_VERSION:
+        raise SystemExit(f'C2 Link requires the full MacOSX{SDK_VERSION}.sdk')
     includes = root / 'usr/include'
     xml = includes / 'libxml/module.modulemap'
     nested = includes / 'libxml2/libxml/module.modulemap'
@@ -65,7 +71,7 @@ def inspect(binary):
     if header.count('LC_BUILD_VERSION') != 1:
         raise SystemExit('Missing or ambiguous build version')
     fields = header.split('LC_BUILD_VERSION')[1].split('Load command')[0].split()
-    for key, value in [('platform', 'macos'), ('minos', '27.0'), ('sdk', '26.1')]:
+    for key, value in [('platform', 'macos'), ('minos', '27.0'), ('sdk', SDK_VERSION)]:
         if fields[fields.index(key)+1] != value:
             raise SystemExit(f'Unexpected {key} for {binary}')
     for block in header.split('Load command'):
@@ -78,7 +84,7 @@ def inspect(binary):
         path = line.strip().split(' (compatibility')[0]
         if not path.startswith(('/usr/lib/', '/System/Library/Frameworks/')) or 'SwiftUICore.framework' in path:
             raise SystemExit(f'Unexpected dependency {path}')
-    print(f'Checked {binary.name}, arm64 macOS 27.0 SDK 26.1, {len(libs)} dependencies')
+    print(f'Checked {binary.name}, arm64 macOS 27.0 SDK {SDK_VERSION}, {len(libs)} dependencies')
 
 
 if __name__ == '__main__':

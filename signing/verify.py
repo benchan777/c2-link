@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,tempfile,sys
 if not __debug__:raise RuntimeError("Assertions required")
-import hashlib,plistlib,struct,zipfile
+import os,hashlib,plistlib,struct,zipfile
 z=zipfile.ZipFile(sys.argv[1])
 assert not z.testzip()
 prefix='C2 Link.app/Contents/'
@@ -21,12 +21,31 @@ assert plistlib.loads(info)['LSMinimumSystemVersion']=='27.0'
 assert z.getinfo(prefix+'MacOS/C2 Link').external_attr>>16&0o111
 icon=z.read(prefix+'Resources/C2Link.icns')
 assert plistlib.loads(res)['files2']['Resources/C2Link.icns']['hash2']==hashlib.sha256(icon).digest()
+# Both executables must be built for the same supported macOS SDK.
+supported={'27.0':27<<16, '26.1':(26<<16)+256}
+def sdk_version(binary):
+ pos=32
+ versions=[]
+ for _ in range(struct.unpack_from('<I',binary,16)[0]):
+  cmd,size=struct.unpack_from('<II',binary,pos)
+  assert size>=8 and pos+size<=len(binary)
+  if cmd==50:
+   platform,minimum,sdk=struct.unpack_from('<III',binary,pos+8)
+   assert platform==1 and minimum==27<<16 and sdk in supported.values()
+   versions.append(sdk)
+  pos+=size
+ assert len(versions)==1
+ return versions[0]
+
+sdk=sdk_version(b)
+assert sdk_version(z.read(helper))==sdk
+if 'C2_MAC_SDK_VERSION' in os.environ:
+ assert sdk==supported[os.environ['C2_MAC_SDK_VERSION']]
 platform=False
 o=32
 for _ in range(struct.unpack_from('<I',b,16)[0]):
  cmd,size=struct.unpack_from('<II',b,o)
  if cmd==50:
-  assert struct.unpack_from('<III',b,o+8)==(1,27<<16,(26<<16)+256)
   platform=True
  if cmd==29:
   assert platform

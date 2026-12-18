@@ -30,22 +30,25 @@ If using two hosts, copy the entire printed Mac cache subdirectory, including it
 
 ## Linux to Apple Silicon
 
-Use a private Linux x86-64 workspace. No hosted runner, private key or GitHub token is needed to compile. The cross-build targets arm64 macOS 27.0 with SDK 26.1. The native Xcode path remains available for validation and fallback.
+Use a private Linux x86-64 workspace. No hosted runner, private key or GitHub token is needed to compile. The cross-build targets arm64 macOS 27.0 with SDK 27.0 by default. The native Xcode path remains available for validation and fallback.
 
-1. Install the signed Swift 6.2.3 Ubuntu 22.04 toolchain and the separate Swift 6.0.3 Ubuntu 22.04 linker from [Swift releases](https://www.swift.org/install/linux/). Verify their signatures and preserve the ld64.lld symlink to lld. The 6.2.3 linker can report the same LLD 17 version while rejecting macOS.
+1. Install the signed Swift 6.4.4 Ubuntu 22.04 toolchain and the separate Swift 6.0.3 Ubuntu 22.04 linker from [Swift releases](https://www.swift.org/install/linux/). Verify their signatures and preserve the ld64.lld symlink to lld. Use the linker probe below to check Darwin support.
 2. Install the shared build prerequisites above, libssl-dev, zip, unzip and rcodesign 0.29.0 on PATH. Use Rust stable 1.97+ with the Apple Silicon target.
-3. Where permitted, privately provision the complete MacOSX26.1.sdk from an authorized installation. Locate it on the Mac with `xcrun --sdk macosx26.1 --show-sdk-path`. Preserve case, permissions and symlinks. Keep the SDK and both toolchains outside the checkout. Use absolute paths without spaces.
+3. Where permitted, privately provision the complete MacOSX27.0.sdk from an authorized installation. Locate it on the Mac with `xcrun --sdk macosx27.0 --show-sdk-path`. Preserve case, permissions and symlinks. Keep the SDK and both toolchains outside the checkout. Use absolute paths without spaces.
 
 ```sh
-export SWIFT=/opt/swift-6.2.3/usr
+export C2_MAC_SDK_VERSION=27.0
+export SWIFT=/opt/swift-6.4.4/usr
 export LD64_LLD=/opt/swift-6.0.3/usr/bin/ld64.lld
 rustup target add aarch64-apple-darwin
 bash mac/linux/host-tests.sh
 bash mac/linux/build.sh probe
-export SDK=/opt/apple/MacOSX26.1.sdk
+export SDK=/opt/apple/MacOSX27.0.sdk
 bash mac/linux/build.sh check
 python3 signing/local.py build mac --rebuild
 ```
+
+For the Linux fallback set `C2_MAC_SDK_VERSION=26.1`, `SWIFT=/opt/swift-6.2.3/usr` and `SDK=/opt/apple/MacOSX26.1.sdk` together. SDK 27 uses its own Swift shims. SDK 26.1 uses the 6.2.3 toolchain shims. Both keep the macOS 27.0 deployment target. Keep the selected version set through signing. When transferring a native Xcode 26.1.1 build to Linux for signing, select 26.1 on the signing host as well. Cache paths include the SDK version.
 
 Some archives expand the `usr/include/libxml` symlink into a second directory, causing a duplicate libxml2 module error. If the SDK check reports that issue, work only on a private extracted copy. Verify identical directory contents before restoring the link. Leave different trees untouched and obtain a complete SDK instead.
 
@@ -62,7 +65,11 @@ Some archives expand the `usr/include/libxml` symlink into a second directory, c
 python3 mac/linux/verify.py sdk "$SDK"
 ```
 
-The probe links minimal C and Rust executables with throwaway test inputs. It does not compile the app. The check command requires the real SDK, compiles Objective-C and type-checks SwiftUI with Bridge.h. The full build uses a fresh module cache, a temporary SwiftUI re-export overlay for LLD 17 and LLVM compiler-rt availability checks (see mac/linux/LLVM-LICENSE.txt). The KM003C helper is tested on Linux, then cross-compiled separately. Both executables receive ad hoc signatures. The build checks code page hashes, target, SDK version and linked library paths before packaging. Existing local signing and publication commands remain separate.
+The Linux Swift 6.4 toolchain lacks Xcode’s SwiftUIMacros plugin. For SDK 27 only, the build uses temporary Swift source copies with an alias for the existing SwiftUI.State property wrapper. Keep @State declarations at the start of a line. Native Xcode builds use the original source files.
+
+LLD 17 does not recognize the additional arm64e.x1 architecture in SDK 27. The Linux build generates temporary .tbd files for linking only. Each target list keeps its original non-x1 slices. Exclusive x1 symbol groups cause the build to fail. The compiler uses the original headers and Swift modules. Both the app and the KM003C helper must report the same SDK and minimum OS.
+
+The probe links minimal C and Rust executables with throwaway test inputs. It does not compile the app. The check command requires the real SDK, compiles Objective-C and type-checks SwiftUI with Bridge.h. The module cache is fresh by default. For repeated builds set C2_SWIFT_MODULE_CACHE to an absolute private directory. Caches are separated by target, SDK version and Swift compiler version. Clear the cache if replacing an SDK or toolchain in place. The build uses a temporary SwiftUI re-export overlay for LLD 17 and LLVM compiler-rt availability checks (see mac/linux/LLVM-LICENSE.txt). The KM003C helper is tested on Linux, then cross-compiled separately. Both executables receive ad hoc signatures. The build checks code page hashes, target, SDK version and linked library paths before packaging. Existing local signing and publication commands remain separate.
 
 Before relying on a new cross-build for distribution, verify it on an Apple Silicon Mac. Run `bash signing/mac-checks.sh`, `codesign --verify --deep --strict "C2 Link.app"` and `"C2 Link.app/Contents/MacOS/offline-log" --version`. Check both executables with otool -L and vtool -show-build. Launch from Finder and check SwiftUI, Bluetooth permissions and reconnect, C2 Pro and KM003C USB imports, recording, graph windows, storage and relaunch. Linux tests cannot establish these behaviors.
 

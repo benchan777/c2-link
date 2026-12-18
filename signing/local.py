@@ -87,7 +87,12 @@ def version(app):
 
 def artifact(app):
     name = 'C2-Link-Mac-'+version(app)+'.zip' if app == 'mac' else 'android-unsigned.apk'
-    return CACHE/app/fingerprint(app)/name
+    folder = CACHE/app
+    if app == 'mac':
+        sdk = os.environ.get('C2_MAC_SDK_VERSION', '26.1' if sys.platform == 'darwin' else '27.0')
+        require(sdk in ('27.0', '26.1'), 'Unsupported macOS SDK')
+        folder = folder/('sdk-'+sdk)
+    return folder/fingerprint(app)/name
 
 
 def cached(path):

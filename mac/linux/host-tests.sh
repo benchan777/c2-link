@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 export CLANG_MODULE_CACHE_PATH="$tmp/cache" XDG_CACHE_HOME="$tmp/cache"
 trap 'rm -rf "$tmp"' EXIT
 if [[ -n ${SWIFT:-} ]]; then export PATH="$SWIFT/bin:$PATH"; fi
+python3 mac/linux/test_link_sdk.py
 swiftc -frontend -parse mac/*.swift
 swiftc -parse-as-library mac/{Wire,Merge,LiveScale,Recording}.swift tests/MergeChecks.swift -lcrypto -o "$tmp/merge"
 "$tmp/merge"

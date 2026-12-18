@@ -11,6 +11,8 @@ case "$1" in
 mac)
   if [[ $(uname) == Linux ]]; then
     : "${C2_MAC_CONTENTS:?use mac/linux/build.sh}" "${SDK:?}"
+    # Cargo can otherwise reuse the previous SDK's linked helper.
+    export CARGO_TARGET_DIR="$work/target/mac-${C2_MAC_SDK_VERSION:?}"
     rustc -Vv
     cargo -V
     sha256sum "$licenses/Cargo.lock"
