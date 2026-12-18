@@ -10,7 +10,7 @@ public final class Exports extends ContentProvider {
  static Uri uri(File f){return Uri.parse("content://app.c2link.monitor.export/"+f.getName());}
  private File file(Uri u){
   String n=u.getLastPathSegment();
-  if(n==null||!n.matches("C2-(Session|Recording|Automatic|Import|Sync)-[0-9a-f-]+[.]csv"))throw new SecurityException();
+  if(n==null||!n.matches("C2-(Session|Recording|Automatic|Import|Sync|Merged)-[0-9a-f-]+[.]csv"))throw new SecurityException();
   return new File(folder(getContext()),n);
  }
  public boolean onCreate(){return true;}

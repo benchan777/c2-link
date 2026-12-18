@@ -140,3 +140,5 @@ fun MeterSummary(watts: String, energy: String, volts: String, amps: String) {
         }
     }
 }
+
+@Composable internal fun chargeInk()=if(LocalDark.current)Color(0xffffa5cd) else Color(0xff9c245e)

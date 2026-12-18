@@ -154,6 +154,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
     val labels=listOf("Low battery (%)","High battery (%)","High power (W)","Low current (A)")
     val values=remember{keys.map{h.prefs.getFloat(it,0f).takeIf{v->v>0}?.toString().orEmpty()}.toMutableStateList()}
     var auto by rememberSaveable{mutableStateOf(h.prefs.getBoolean("auto",false))}
+    var alert by rememberSaveable{mutableStateOf(h.prefs.getBoolean("disconnectAlert",false))}
     var awake by rememberSaveable{mutableStateOf(h.prefs.getBoolean("awake",true))}
     val pm=h.getSystemService(PowerManager::class.java)
     val uri=Uri.parse("package:"+h.packageName)
@@ -180,6 +181,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
             }
             if(section=="Connection"){
             ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(horizontal=16.dp)){
+            SettingSwitch("Notify on unexpected disconnect",alert){alert=it}
             SettingSwitch("Auto-connect",auto){auto=it}
             SettingSwitch("Keep screen on",awake){awake=it}
             }}
@@ -203,7 +205,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     return@Button
                 }
                 val edit=h.prefs.edit()
-                if(section=="Connection")edit.putBoolean("auto",auto).putBoolean("awake",awake)
+                if(section=="Connection")edit.putBoolean("auto",auto).putBoolean("awake",awake).putBoolean("disconnectAlert",alert)
                 if(section=="Settings"){
                 edit.putBoolean("ActivityEnabled",armed).putBoolean("KeepIdle",!discard)
                 activityKeys.forEachIndexed{i,k->parseSetting(i,fields[i])?.let{v->
@@ -236,7 +238,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
             // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
             Text(h.routes.title,style=MaterialTheme.typography.headlineSmall)
-            Text(if(usb)"Keep the PC port connected during import. Both slots stay on the meter." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
+            Text(if(usb)"Retrieve recordings saved locally on the C2 Pro. Connect its PC port via USB. Both originals stay on the meter. Existing imports open without a second copy." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
             Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
             Text(status)
             if(busy){

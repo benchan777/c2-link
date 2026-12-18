@@ -15,6 +15,27 @@ final class Series {
   float[] lo={Float.MAX_VALUE,Float.MAX_VALUE,Float.MAX_VALUE},hi=new float[3];
   boolean gap;
  }
+ final BitSet joins=new BitSet();
+ private void readJoins(File file)throws IOException {
+  File map=new File(file.getPath()+".joins");
+  if(!map.isFile())return;
+  try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(map)))){
+   java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
+   try(InputStream csv=new FileInputStream(file)){
+    byte[] buf=new byte[16384];
+    for(int n;(n=csv.read(buf))>0;)hash.update(buf,0,n);
+   }
+   if(!in.readUTF().equals(String.format(Locale.ROOT,"%064x",new java.math.BigInteger(1,hash.digest()))))return;
+   in.readLong();
+   int count=in.readInt();
+   if(count<0||count>size)throw new IOException("Invalid merge index");
+   while(count-->0){
+    int i=in.readInt();
+    if(i<1||i>=size)throw new IOException("Invalid merge boundary");
+    joins.set(i);blocks.get(i/BLOCK).gap=true;
+   }
+  }catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
+ }
  boolean regular=true;long finalMicroAh=-1,minStep=Long.MAX_VALUE,first,sourceEnd;int peak; double maxPower=Double.NEGATIVE_INFINITY;
  int size;long end;double span,left;int at;
  static Series load(File file,File cache,long length)throws IOException{
@@ -49,7 +70,7 @@ final class Series {
    for(long start=0;start<s.size;start+=PAGE)
     s.pages.add(index.getChannel().map(FileChannel.MapMode.READ_ONLY,start*STEP,Math.min(PAGE,s.size-start)*STEP));
   }finally{temp.delete();}
-  if(s.size==1)s.minStep=1;s.full();s.at=s.peak;return s;
+  s.readJoins(file);if(s.size==1)s.minStep=1;s.full();s.at=s.peak;return s;
  }
  static long parse(byte[] a,int n,double[] v,long[] energy){
   if(n==0||n==a.length)return -1;
@@ -107,7 +128,7 @@ final class Series {
  }
  long time(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP);}
  long raw(int i){return pages.get(i/PAGE).getLong(i%PAGE*STEP+56);}
- boolean gap(int i){return !(regular&&size>2)&&i>0&&raw(i)-raw(i-1)>1500;}
+ boolean gap(int i){return joins.get(i)||!(regular&&size>2)&&i>0&&raw(i)-raw(i-1)>1500;}
  double value(int i,int k){
   ByteBuffer b=pages.get(i/PAGE);int p=i%PAGE*STEP;
   if(k<3||k==5)return b.getDouble(p+(k==5?48:8+8*k));

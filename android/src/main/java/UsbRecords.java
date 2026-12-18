@@ -91,6 +91,7 @@ final class UsbRecords {
      if(message.startsWith("Import failed"))throw new IOException(message);
      String saved=h.prefs.getString("import:"+t.fingerprint(),"");
      File imported=new File(Exports.folder(h),saved);
+     if(message.contains("already"))h.h.post(()->{if(!closed)h.say("Already imported · opening saved recording");});
      if(imported.isFile())h.h.post(()->{if(!closed&&!h.isDestroyed()){h.history();h.routes.graph(imported);}});
     }
     ok=true;

@@ -107,6 +107,27 @@ class HomeTest {
         assertFalse(Synology.automatic)
     }
 
+    @Test fun mergePreviewAndUndoKeepOriginals(){
+        val dir=Exports.folder(ui.activity)
+        val csv=Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n"
+        val sources=listOf("010000","020000").map{File(dir,"C2-Session-20261216-$it-000.csv").apply{writeText(csv)}}
+        tap("Recordings")
+        await("2 recordings")
+        tap("Select")
+        tap("Select all")
+        tap("Compare")
+        tap("Done")
+        tap("Delete")
+        tap("Delete selected")
+        tap("Undo")
+        tap("Merge")
+        tap("Preview")
+        await("Save merge")
+        tap("Save merge")
+        await("3 recordings")
+        sources.forEach{assertEquals(csv,it.readText())}
+    }
+
     @Test fun historySelectionRenameAndViewer() {
         val file = File(Exports.folder(ui.activity),"C2-Recording-20261216-230326-029.csv")
         file.writeText(Engine.HEADER + "5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n5,1,5,5,0.002778,0.000556,2000\n")
@@ -120,6 +141,8 @@ class HomeTest {
         ui.onNodeWithContentDescription("Clear selection").performClick()
         ui.onNode(row).performClick()
         ui.onNodeWithText("Export CSV").assertExists()
+        await("All")
+        ui.onNodeWithText("1m").assertDoesNotExist()
         capture("expanded")
         tap("Rename")
         ui.onNode(hasSetTextAction()).performTextReplacement("Desk charger")

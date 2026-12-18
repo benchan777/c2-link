@@ -132,6 +132,7 @@ public class Monitor extends Service {
  Engine e=new Engine();
  boolean running,known,busy,waiting;
  String address="",state="Scan for your C2 Pro",error="";
+ long replyMs=-1,pollRetries;
  int retry,rssi,rate,phase;
  long next,last,rssiDue,notifyDue,widgetDue,deadline,renew,alertDue,sent;
  BluetoothGatt g;
@@ -194,7 +195,7 @@ public class Monitor extends Service {
   }
  }
  private void acceptLive(Sample a)throws IOException{
-  e.accept(a,last);
+  e.signal=rssi;e.accept(a,last);
   if(armed()&&!e.recording&&!gate.failed){
    Engine before=e;
    try{
@@ -353,6 +354,15 @@ public class Monitor extends Service {
  }
  public void onDestroy(){checkpoint();try{archive.detach();}catch(IOException ignored){}live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
  void lost(){
+  if(verifiedLive&&!testing&&running){
+   e.breaks++;e.linkLost=!e.paused;
+   if(prefs.getBoolean("disconnectAlert",false))try{
+    nm.notify(30,new Notification.Builder(this,"limits").setSmallIcon(R.drawable.bolt)
+      .setContentTitle("C2 Pro disconnected").setContentText("Retrying the Bluetooth connection.")
+      .setAutoCancel(true).setContentIntent(MeterWidget.launch(this)).build());
+   }catch(SecurityException ignored){}
+  }
+  replyMs=-1;
   checkpoint();closeGatt();
   if(!known&&!e.recording&&retry>=2){stop("No response. Disconnect other clients and scan again.");return;}
   next=now()+Math.min(8000,500L<<Math.min(4,retry++));state="Reconnecting · attempt "+retry;widgetDue=0;
@@ -408,7 +418,7 @@ public class Monitor extends Service {
      phase=5;state="C2 identified";next=0;
     }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
-     lastReading=last=now();verifiedLive=true;waiting=false;state="Live";retry=0;
+     lastReading=last=now();if(waiting)replyMs=last-sent;verifiedLive=true;waiting=false;state="Live";retry=0;
      if(!known){known=true;prefs.edit().putString("last",address).apply();}
      if(e.paused)return;
      if(e.latest!=null&&last-e.removed<=e.previous)return;
@@ -444,7 +454,7 @@ public class Monitor extends Service {
   if(t-last>8000){lost();return;}
   if(busy)return;
   if(t>=next&&(!waiting||t-sent>=750)){
-   waiting=true;sent=t;next+=periods[rate];if(next<t+periods[rate]/2)next=t+periods[rate];send(4);
+   if(waiting)pollRetries++;waiting=true;sent=t;next+=periods[rate];if(next<t+periods[rate]/2)next=t+periods[rate];send(4);
   }else if(t>=rssiDue&&!waiting){busy=g.readRemoteRssi();rssiDue=t+1500;}
  }
  boolean[] latched=new boolean[4];

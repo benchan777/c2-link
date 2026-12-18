@@ -237,7 +237,13 @@ internal class RecordingSync(
         return report
     }
 
+    var uploads=0
+        private set
+    var downloads=0
+        private set
     fun run(store: SyncFolder, deferCompaction: Boolean = false, progress: (String?) -> Unit = {}, checkActive: () -> Unit = {}) {
+        uploads=0
+        downloads=0
         val remote = LibraryFolder(store)
         val snapshot = remote.names()
         val indexes = snapshot.filter { indexName.matches(it) }
@@ -338,7 +344,7 @@ internal class RecordingSync(
                     val key = "$PREFIX$id-${bytes.digest()}.bin"
                     if (remoteData != null) {
                         verify(CsvWire.equivalent(id,bytes,remote.checked(remoteData)))
-                    } else if (!deleted(id)) remote.publish(key, bytes)
+                    } else if (!deleted(id)) { remote.publish(key, bytes); uploads++ }
                     if (!deleted(id)) ledger.edit().putString("data.$id", remoteData ?: key).putString("stamp.$id",stamp).apply()
                 }
             } else if (remoteData != null) {
@@ -351,7 +357,7 @@ internal class RecordingSync(
                     checkActive()
                     main {
                         if (!locked(id) && !deleted(id) && !f.exists()) {
-                            app.install(id,tmp,decoded)
+                            app.install(id,tmp,decoded);downloads++
                             ledger.edit().putString("data.$id", remoteData).putString("stamp.$id",app.stamp(f)).apply()
                         }
                     }

@@ -71,7 +71,7 @@ final class Engine {
  static final class Point {
   final long t; final double[] v; boolean split;
   Point(long t,double volts,double amps,double watts,double wh,double mah,boolean split){
-   this.t=t;v=new double[]{volts,amps,watts,wh,mah};this.split=split;
+   this.t=t;v=new double[]{volts,amps,watts,wh,mah,Double.NaN};this.split=split;
   }
  }
  static final class Preview {
@@ -105,6 +105,9 @@ final class Engine {
  }
  final Preview preview=new Preview();
  Totals all=new Totals(),rec=new Totals();
+ long linkGap,breaks;
+ boolean linkLost;
+ int signal;
  boolean recording,paused,cut=true;
  long pauseStart,removed,previous;
  Sample latest;
@@ -121,6 +124,7 @@ final class Engine {
   long t=wall-removed;
   long delta=all.count==0?0:Math.max(1,t-previous);
   long good=cut||latest==null||delta>1500?0:delta;
+  if(linkLost){linkGap+=delta-good;linkLost=false;}
   double energy=good==0?0:(a.v[2]+latest.v[2])*good/7200000;
   double charge=good==0?0:(a.v[1]+latest.v[1])*good/7200;
   all.step(delta,good,energy,charge);if(recording)rec.step(delta,good,energy,charge);
@@ -131,6 +135,7 @@ final class Engine {
   }
   a.time=all.elapsed;a.split=good==0;previous=t;latest=a;cut=false;
   preview.add(new Point(a.time,a.v[0],a.v[1],a.v[2],all.wh,all.mah,a.split));
+  if(signal<0)preview.recent.getLast().v[5]=signal;
   graph.addLast(a);while(graph.size()>800||a.time-graph.peekFirst().time>60000)graph.removeFirst();
  }
  double sps(){

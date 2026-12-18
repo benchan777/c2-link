@@ -24,7 +24,7 @@ import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.*
 
-@Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),currentInk(),inputInk())
+@Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
 private fun number(v:Double)=if(v.isFinite())java.math.BigDecimal.valueOf(v).round(java.math.MathContext(6)).stripTrailingZeros().toPlainString() else "—"
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
 private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
@@ -127,7 +127,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,move:(Int,Window)->Unit){
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,fit:()->Unit,move:(Int,Window)->Unit){
     val tint=palette()
     val paper=MaterialTheme.colorScheme.surfaceContainer
     val grid=MaterialTheme.colorScheme.outlineVariant
@@ -147,7 +147,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             Render(data,f,stack,smooth,size.width,size.height,margin,inset)
         }
     }
-    Canvas(Modifier.fillMaxWidth().height(height).onSizeChanged{size=it}
+    Row(Modifier.fillMaxWidth()){
+    Canvas(Modifier.weight(1f).height(height).onSizeChanged{size=it}
         .pointerInput(data,nav,margin){
             fun pos(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f).toDouble()
             var lastTap=-1000L;var lastX=0.0
@@ -242,8 +243,17 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }
     }
+    if(!nav&&!stack&&mask.countOneBits()>1){
+        val k=31-mask.countLeadingZeroBits()
+        val axis=model?.frame?.axes?.get(k)
+        Column(Modifier.width(58.dp).height(height).padding(vertical=2.dp),verticalArrangement=Arrangement.SpaceBetween){
+            for(i in 0..4)Reading(if(axis?.present==true)number(axis.top-(axis.top-axis.bottom)*i/4)+" "+Focus.units[k] else "—",
+                Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,tint[k])
+        }
+    }
+    }
     if(!nav)model?.frame?.let{f->
-        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · use Fit all",color=tint[2],fontSize=12.sp)
+        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=tint[2],fontSize=12.sp)
         if(!stack&&mask.countOneBits()>1)Text(buildAnnotatedString{
             for(k in 0..5)f.axes[k]?.let{axis->withStyle(SpanStyle(color=tint[k])){
                 append(number(axis.bottom)+"–"+number(axis.top)+" "+Focus.units[k]+"   ")
@@ -320,7 +330,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton(back){Text("Back")}
         Text(h.title(file),Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.titleMedium)
-        if(config.screenWidthDp>=500)FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
+
         TextButton({settings=true}){Text("Chart")}
         TextButton({full=!full}){Text(if(full)"Restore" else "Expand")}
     }
@@ -331,38 +341,68 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val navPins=remember{DoubleArray(12)}
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(!full){
-            Text(h.stamp(file)+" · "+Engine.fmt("%,d samples",s.size)+" · "+time(s.end-s.first),style=MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(h.stamp(file)+" · "+time(s.end-s.first),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                if(!settings)SingleChoiceSegmentedButtonRow{
+                    listOf("Raw","Smooth").forEachIndexed{i,label->
+                        SegmentedButton(selected=smooth==(i==1),onClick={smooth=i==1},shape=SegmentedButtonDefaults.itemShape(i,2)){Text(label)}
+                    }
+                }
+            }
             for(row in 0..1)Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 for(k in row*3 until row*3+3){
                     val bit=1 shl k
                     val on=mask and bit!=0
                     fun change(n:Int){mask=n;h.prefs.edit().putInt("graphMask",mask).apply()}
-                    Column(Modifier.weight(1f).heightIn(min=56.dp).background(if(on)tint[k].copy(alpha=.09f).compositeOver(paper) else paper,MaterialTheme.shapes.medium)
+                    Column(Modifier.weight(1f).heightIn(min=60.dp).border(1.dp,if(on)tint[k] else MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.medium).background(if(on)tint[k].copy(alpha=.09f).compositeOver(paper) else paper,MaterialTheme.shapes.medium)
                         .combinedClickable(onClick={if(mask!=bit){solo=0;change(mask xor bit)}},onLongClick={if(mask==bit&&solo!=0){change(solo);solo=0}else if(mask!=bit){if(solo==0)solo=mask;change(bit)}}).padding(9.dp)){
                         val ink=if(on)tint[k] else MaterialTheme.colorScheme.onSurfaceVariant
-                        Text((if(on)"✓ " else "○ ")+Focus.names[k],fontSize=12.sp,color=ink)
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Checkbox(on,null,Modifier.size(20.dp),colors=CheckboxDefaults.colors(checkedColor=ink))
+                            Spacer(Modifier.width(4.dp))
+                            Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium,ink,androidx.compose.ui.text.style.TextAlign.Start)
+                        }
                         Reading(number(s.value(index,k))+" "+Focus.units[k],Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,ink,androidx.compose.ui.text.style.TextAlign.Start)
                     }
                 }
             }
         }
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.horizontalScroll(rememberScrollState())){
+            Column{
+                Text(time(s.raw(index)),style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
+                Small("Sample "+(index+1)+" of "+s.size)
+            }
+            var menu by remember{mutableStateOf(false)}
+            Box{
+                TextButton({menu=true}){Text(Focus.modes[mode]+" ▾")}
+                DropdownMenu(menu,{menu=false}){Focus.modes.forEachIndexed{i,label->
+                    DropdownMenuItem(text={Text(label)},onClick={mode=i;menu=false})
+                }}
+            }
+            IconButton({zoom(.5)},enabled=span<s.durationMs()){Text("−",fontSize=22.sp)}
+            IconButton({zoom(2.0)}){Text("+",fontSize=22.sp)}
+            TextButton({zoom(0.0)}){Text("Reset")}
+            TextButton({step(s.peak)}){Text("Peak")}
+        }
         CompositionLocalProvider(LocalContentColor provides guide){
             Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(paper,MaterialTheme.shapes.medium).padding(9.dp)){
-                Text(time(left.toLong())+" – "+time((left+span).toLong())+" · "+Focus.modes[mode]+if(smooth)" · Smooth" else "",fontSize=12.sp)
-                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else (config.screenHeightDp-535).coerceIn(210,470)
+                if(smooth)Small("Smoothed trace · raw readings")
+                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else (config.screenHeightDp-565).coerceIn(210,470)
                 val height=if(stack)max(available,mask.countOneBits()*92) else available
-                Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,::move)
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,::move)
-                Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
+                Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,{mode=1},::move)
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,{},::move)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    Small("Start\n"+time(left.toLong()))
+                    Small("End\n"+time(min(s.end,(left+span).toLong())))
+                    Small("Width\n"+time(min(span.toLong(),s.end-s.first)))
+                }
+                if(full)Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
                 if(full)Text(s.wh(index)+" · "+s.share(index),color=tint[3],fontSize=14.sp)
             }
         }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-            TextButton({zoom(.5)}){Text("−")}
-            FilledTonalButton({zoom(0.0)}){Text("Reset")}
-            TextButton({zoom(2.0)}){Text("+")}
-            TextButton({step(s.peak)}){Text("Peak")}
-        }
+        val first=s.lower(left).coerceAtMost(s.size-1)
+        val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
+        if(last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
         Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
         h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
         TextButton({export()}){Text("Export PNG")}

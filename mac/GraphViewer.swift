@@ -1,12 +1,41 @@
 import SwiftUI
 import AppKit
 
-// Receive wheel events only. SwiftUI keeps clicks, inspection, drag and pinch.
+// Track ordinary movement independently of SwiftUI drag recognition.
+// Only wheel events participate in hit testing, leaving clicks and gestures to SwiftUI.
 struct PlotWheel: NSViewRepresentable {
+    var inspect: ((Double?) -> Void)? = nil
     var scroll: (NSEvent, Double, Double) -> Void
 
     final class Receiver: NSView {
         var deliver: ((NSEvent, Double, Double) -> Void)?
+
+        var inspect: ((Double?) -> Void)?
+        private var tracking: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            tracking = nil
+            guard inspect != nil else { return }
+            let area = NSTrackingArea(rect: .zero,
+                options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+                owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseExited(with event: NSEvent) { inspect?(nil) }
+        override func mouseMoved(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard let window, window === event.window, window.isKeyWindow,
+                  bounds.width > 0, visibleRect.contains(point) else {
+                inspect?(nil)
+                return
+            }
+            inspect?((point.x - bounds.minX) / bounds.width)
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
@@ -25,7 +54,12 @@ struct PlotWheel: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Receiver { Receiver(frame: .zero) }
-    func updateNSView(_ view: Receiver, context: Context) { view.deliver = scroll }
+    func updateNSView(_ view: Receiver, context: Context) {
+        let changed = (view.inspect == nil) != (inspect == nil)
+        view.deliver = scroll
+        view.inspect = inspect
+        if changed { view.updateTrackingAreas() }
+    }
 }
 
 final class Snapshot:@unchecked Sendable {
@@ -550,23 +584,25 @@ struct GraphViewer:View {
         ZStack{
             if let chart{plot(chart,width)}else{ProgressView()}
         }.frame(width:width).frame(maxHeight:.infinity).contentShape(Rectangle())
-        .onContinuousHover{phase in
-            switch phase{
-            case .active(let p):
-                guard active == .active else{return}
-                NSCursor.crosshair.set()
-                let f=min(1,max(0,p.x/width))
-                hover=f
-                if drag==nil{cursor=snapped(range.left+range.span*f)}
-            case .ended:hover=nil;NSCursor.arrow.set()
-            }
+        .onChange(of: active) { _, state in
+            if state == .inactive { hover=nil; drag=nil; NSCursor.arrow.set() }
         }.gesture(pan(width)).simultaneousGesture(pinch)
         .onTapGesture(count:2){p in
             cursor=snapped(range.left+range.span*p.x/width)
             zoom(0.5,cursorAnchor,range)
         }.onTapGesture{focused=true}
         .overlay {
-            PlotWheel { event, anchor, width in
+            PlotWheel(inspect: { fraction in
+                guard let fraction, !settings else {
+                    hover=nil
+                    NSCursor.arrow.set()
+                    return
+                }
+                NSCursor.crosshair.set()
+                highlight=nil
+                hover=fraction
+                if drag == nil { cursor=snapped(range.left + range.span * fraction) }
+            }) { event, anchor, width in
                 guard !settings, file.count > 1 else { return }
                 let x = event.scrollingDeltaX, y = event.scrollingDeltaY
                 guard x.isFinite, y.isFinite, x != 0 || y != 0 else { return }
@@ -583,7 +619,7 @@ struct GraphViewer:View {
             }
         }
         .overlay(alignment:.topLeading){
-            if let chart,hover != nil,drag==nil,highlight==nil,active == .active{tooltip(chart,width)}
+            if let chart,hover != nil,drag==nil,highlight==nil,active != .inactive{tooltip(chart,width)}
         }
     }
     private func strip(_ width:Double,_ height:Double)->some View{

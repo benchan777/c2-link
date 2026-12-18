@@ -27,48 +27,67 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.text.style.TextAlign
 
-private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-trace")
-private val units=listOf("V","A","W","Wh","mAh")
-private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f")[k],x)+" "+units[k] else "—"
+private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-trace","Signal")
+private val units=listOf("V","A","W","Wh","mAh","dBm")
+private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
 
 @Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,status:String="",green:Boolean=false){
- val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),currentInk())
- var metric by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
+ val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
+ var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
  var range by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewRange",1) else 0)}
  var menu by remember{mutableStateOf(false)}
  var expanded by rememberSaveable{mutableStateOf(!live||h.prefs.getBoolean("liveChart",true))}
- val multi=metric==5&&live
+ val multi=choice==5&&live
+ val metric=if(choice==6)5 else choice
+ var scale by rememberSaveable{mutableIntStateOf(0)}
+ var large by rememberSaveable{mutableStateOf(false)}
+ var options by remember{mutableStateOf(false)}
  val c=MaterialTheme.colorScheme
  Line{
   Box{
    TextButton({menu=true},contentPadding=PaddingValues(2.dp)){
-    Text(metrics[metric]);Icon(Icons.Default.ArrowDropDown,null)
+    Text(metrics[choice]);Icon(Icons.Default.ArrowDropDown,null)
    }
    DropdownMenu(menu,{menu=false}){
-    for(k in listOf(2,0,1,3,4,5))if(live||k!=5)
-     DropdownMenuItem(text={Text(metrics[k])},onClick={metric=k;menu=false;if(live)h.prefs.edit().putInt("previewMetric",k).apply()})
+    for(k in listOf(2,0,1,3,4,5,6))if(live||k<5)
+     DropdownMenuItem(text={Text(metrics[k])},onClick={choice=k;menu=false;if(live)h.prefs.edit().putInt("previewMetric",k).apply()})
    }
   }
   if(!multi&&expanded){
-   Row(Modifier.weight(1f).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape)){
-    for(n in listOf(1,5,15,0)){
+   val windows=listOf(1,5,15,0).filter{live || it==0 || it*60000L < (points.lastOrNull()?.t?:0L)}
+   Row(Modifier.weight(1f),horizontalArrangement=Arrangement.End){
+    Row(Modifier.widthIn(max=(windows.size*56).dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape)){
+    for(n in windows){
      Surface(selected=n==range,onClick={range=n;if(live)h.prefs.edit().putInt("previewRange",n).apply()},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
       Box(Modifier.heightIn(min=36.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
      }
     }
+   }
    }
   }else Spacer(Modifier.weight(1f))
   if(live)IconButton({expanded=!expanded;h.prefs.edit().putBoolean("liveChart",expanded).apply()}){Icon(if(expanded)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle graph")}
  }
  if(live)Line{
   Text("●  "+status,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=if(green)voltageInk() else c.onSurfaceVariant)
+  if(!multi&&expanded){
+   Box{
+    TextButton({options=true}){Text(listOf("Auto","Zero","Detail")[scale]+ " ▾")}
+    DropdownMenu(options,{options=false}){
+     listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->
+      DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false})
+     }
+     for(sec in listOf(15,30))DropdownMenuItem(text={Text("$sec seconds")},onClick={range=-sec;options=false})
+     DropdownMenuItem(text={Text(if(large)"Compact graph" else "Expand graph")},onClick={large=!large;options=false})
+    }
+   }
+  }
   IconButton({h.routes.show("Reset session")}){Icon(Icons.Default.Refresh,"Reset session")}
  }
  if(!expanded)return
  if(multi){LiveGraph(h);return}
  key(metric,range){
   val end=points.lastOrNull()?.t?:0L
-  val duration=if(range==0)max(1000L,end) else range*60000L
+  val duration=if(range==0)max(1000L,end) else if(range<0)-range*1000L else range*60000L
   var selected by remember{mutableStateOf<Engine.Point?>(null)}
   var zoom by remember{mutableDoubleStateOf(1.0)}
   var anchor by remember{mutableStateOf<Long?>(null)}
@@ -82,7 +101,10 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   val tint=colors[metric]
   val labels=rememberTextMeasurer()
   val clock=remember{java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault())}
-  Canvas(full.height(164.dp).pointerInput(metric,range){
+  if(!live)Text("●  "+metrics[metric]+" · "+formatValue(points.lastOrNull()?.v?.get(metric)?:Double.NaN,metric),style=MaterialTheme.typography.labelSmall,color=tint)
+  if(range<0)Small((-range).toString()+" seconds")
+  if(metric==5&&visible.isEmpty())Small("Waiting for Bluetooth signal readings")
+  Canvas(full.height(if(large)320.dp else 164.dp).pointerInput(metric,range){
    val margin=64.dp.toPx()
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f)
    awaitEachGesture{
@@ -118,8 +140,12 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    if(w<=0)return@Canvas
    val bottom=size.height-24.dp.toPx()
    val top=10.dp.toPx()
-   val low=min(0.0,visible.minOfOrNull{it.v[metric]}?:0.0)
-   val high=max(.001,visible.maxOfOrNull{it.v[metric]}?:0.0)
+   val lo=visible.minOfOrNull{it.v[metric]}?:0.0
+   val hi=visible.maxOfOrNull{it.v[metric]}?:0.0
+   val detail=scale==2||scale==0&&(metric==5||metric==0&&lo>1)
+   val pad=max(if(metric==5)1.0 else .0005,(hi-lo)*.06)
+   val low=if(detail)lo-pad else min(0.0,lo)
+   val high=if(detail)hi+pad else max(.001,hi)
    val step=10.0.pow(floor(log10((high-low)/4)))
    val tick=listOf(1.0,2.0,2.5,5.0,10.0).firstOrNull{it*step*4>=high-low}?.times(step)?:10*step
    val base=floor(low/tick)*tick
@@ -146,7 +172,10 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    for((i,p) in visible.withIndex()){
     val px=x(p);val py=y(p.v[metric])
     if(i==0||p.split){
-     if(i>0){fill.lineTo(prev,bottom);fill.lineTo(start,bottom);fill.close()}
+     if(i>0){
+      drawRect(c.error.copy(alpha=.12f),Offset(prev,top),Size(max(2.dp.toPx(),px-prev),bottom-top))
+      if(px-prev>42.dp.toPx())label("Gap",(px+prev)/2,top+10.dp.toPx(),.5f)
+      fill.lineTo(prev,bottom);fill.lineTo(start,bottom);fill.close()}
      start=px;line.moveTo(px,py);fill.moveTo(px,bottom)
     }else line.lineTo(px,py)
     fill.lineTo(px,py);prev=px
@@ -199,9 +228,9 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
   Text("Session totals",style=MaterialTheme.typography.labelLarge)
-  Line{cell("Energy",formatValue(wh,3),energyInk());cell("Charge",formatValue(mah,4),currentInk())}
+  Line{cell("Energy",formatValue(wh,3),energyInk());cell("Charge",formatValue(mah,4),chargeInk())}
   Line{
-   cell("Average",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
+   cell("Time avg",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
    cell("Peak",if(count>0)formatValue(peak,2) else "—",outputInk())
    cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—")
   }

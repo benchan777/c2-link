@@ -97,7 +97,9 @@ internal object Synology {
         val d=target?:return false
         val id=labels.getString("sync:"+f.name,null)?:return false
         val l=ledger(d)
-        return l.contains("data.$id") && !l.contains("dirty.$id") && !l.contains("delete.$id")
+        val stamp=f.revision()
+        return f.isFile && labels.getString("stamp:sync:"+f.name,null)==stamp &&
+            l.getString("stamp.$id",null)==stamp && l.contains("data.$id") && !l.contains("dirty.$id") && !l.contains("delete.$id")
     }
     fun renamed(f:File){
         val d=target?:return
@@ -107,10 +109,16 @@ internal object Synology {
         next=android.os.SystemClock.elapsedRealtime()+3000
     }
     fun delete(f:File):Boolean{
+        if(!deleteRecording(f))return false
+        File(f.path+".joins").delete()
+        return true
+    }
+    private fun deleteRecording(f:File):Boolean{
         if(busy)return false
         val d=target?:return f.delete()
         val id=labels.getString("sync:"+f.name,null)?:return f.delete()
         val l=ledger(d)
+        if(labels.getString("stamp:sync:"+f.name,null)!=f.revision() || !l.contains("data.$id"))return f.delete()
         if(!l.edit().putBoolean("delete.$id",false).commit())return false
         if(!f.delete()){l.edit().remove("delete.$id").apply();return false}
         next=0
@@ -146,7 +154,11 @@ internal object Synology {
                             val sync=RecordingSync(local,ledger(d))
                             withContext(Dispatchers.Main){status="Syncing recordings…"}
                             station.exchange{folder->
-                                sync.run(folder,deferCompaction=cleanup)
+                                var checked=0
+                                sync.run(folder,deferCompaction=cleanup,progress={ id->
+                                    if(id!=null)status="Checking recording "+(++checked)+"…"
+                                })
+                                report+=" · "+sync.uploads+" uploaded · "+sync.downloads+" downloaded"
                                 if(cleanup)report=sync.cleanup(folder).summary()
                                 if(local.skipped>0)report+=" · ${local.skipped} over 16 MiB kept local"
                             }
