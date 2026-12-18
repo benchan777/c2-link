@@ -410,7 +410,7 @@ struct Library:View {
         case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","BLE","Recorded via Bluetooth",Ink.input)
         case "USB":(icon,label,hint,color)=("cable.connector","USB","Imported from C2 Pro storage over USB",aqua)
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
-        default:(icon,label,hint,color)=("doc","CSV","Original capture method unknown",TileInk.secondary)
+        default:(icon,label,hint,color)=("doc","CSV","Original capture method unknown",Color.secondary)
         }
         return Label(label,systemImage:icon).labelStyle(.titleAndIcon).font(.caption.bold())
             .foregroundStyle(color).fixedSize().help(hint).accessibilityLabel(hint)
