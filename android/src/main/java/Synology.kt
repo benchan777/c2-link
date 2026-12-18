@@ -57,6 +57,7 @@ internal object Synology {
         private set
     var busy by mutableStateOf(false)
         private set
+    var failed by mutableStateOf(false)
     var status by mutableStateOf("Sync off")
     var automatic by mutableStateOf(false)
         private set
@@ -86,7 +87,7 @@ internal object Synology {
         if(busy)return
         auto(false)
         prefs.edit().clear().apply()
-        target=null;status="Sync off";last=0
+        failed=false;target=null;status="Sync off";last=0
     }
     private fun store()=CsvStore(Exports.folder(context),labels){f->
         Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
@@ -127,7 +128,7 @@ internal object Synology {
     fun run(setup:NasTarget?=null,password:String="",otp:String="",cleanup:Boolean=false){
         if(busy)return
         val raw=setup?:target?:return
-        busy=true;status="Connecting…"
+        failed=false;busy=true;status="Connecting…"
         scope.launch{
             try{
                 val result=withContext(Dispatchers.IO){
@@ -170,12 +171,12 @@ internal object Synology {
                 if(setup==null){last=System.currentTimeMillis();prefs.edit().putLong("last",last).apply()}
             }catch(e:NasError){
                 if(e.authFailure)auto(false)
-                status=e.detail
+                failed=true;status=e.detail
             }catch(e:java.security.GeneralSecurityException){
-                auto(false);status="Unlock the phone or turn off sync and sign in again."
-            }catch(e:javax.net.ssl.SSLException){status="Check the HTTPS certificate and SHA-256 fingerprint."}
-            catch(e:java.io.IOException){status="Could not complete transfer. Check the NAS connection and storage."}
-            catch(e:Exception){status="Could not verify recording or NAS response. Check files and retry."}
+                auto(false);failed=true;status="Unlock the phone or turn off sync and sign in again."
+            }catch(e:javax.net.ssl.SSLException){failed=true;status="Check the HTTPS certificate and SHA-256 fingerprint."}
+            catch(e:java.io.IOException){failed=true;status="Could not complete transfer. Check the NAS connection and storage."}
+            catch(e:Exception){failed=true;status="Could not verify recording or NAS response. Check files and retry."}
             finally{busy=false;next=android.os.SystemClock.elapsedRealtime()+if(followUp)3000 else if(visible)45000 else 120000;followUp=false}
         }
     }
@@ -198,35 +199,46 @@ internal object Synology {
     var renew by remember{mutableStateOf(false)}
     var clean by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Recording sync",style=MaterialTheme.typography.headlineSmall)
+    var details by remember{mutableStateOf(false)}
+    SettingsPage("Recording sync",close){
+        Column(Modifier.widthIn(max=640.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Panel{
             Text("Synology File Station",style=MaterialTheme.typography.titleMedium)
             if(needsLan)TextButton({lan.launch("android.permission.ACCESS_LOCAL_NETWORK")}){Text("Allow local network access for LAN servers")}
-            Text("Use a dedicated folder. Sync shares completed recordings, names and deletions. Back up first. Meter slots are never erased.")
+            if(d==null)Text("Use a dedicated folder. Sync shares completed recordings, names and deletions. Back up first. Meter slots are never erased.")
             if(sync.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(sync.status,color=MaterialTheme.colorScheme.primary)
+            Text(sync.status,color=when{
+                sync.failed->MaterialTheme.colorScheme.error
+                sync.status.startsWith("Up to date")->voltageInk()
+                else->MaterialTheme.colorScheme.primary
+            })
             if(d!=null){
-                Text("${d.user} @ ${d.ip}:${d.port}\n${d.folder}")
-                if(sync.last>0)Text("Last synced "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.last)))
+                if(sync.last>0)Small("Last synced · "+android.text.format.DateUtils.getRelativeTimeSpanString(sync.last))
+                HorizontalDivider()
+                TextButton({details=!details},full){Text(if(details)"Hide connection details" else "Connection details ⌄")}
+                if(details)Text("${d.user} @ ${d.ip}:${d.port}\n${d.folder}")
+            }
+            }
+            if(d!=null)Panel{
                 SettingSwitch("Automatic sync",sync.automatic,change=sync::auto)
-                Button({sync.run()},enabled=!sync.busy){Text("Sync now")}
-                TextButton({clean=true},enabled=!sync.busy){Text("Clean up NAS metadata")}
+                Small("Sync completed recordings, names and deletions. Meter slots stay unchanged.")
+                Button({sync.run()},full,enabled=!sync.busy){Text(if(sync.failed)"Retry sync" else "Sync now")}
+                OutlinedButton({clean=true},full,enabled=!sync.busy){Text("Clean up NAS metadata")}
                 TextButton({renew=!renew},enabled=!sync.busy){Text("Sign in again")}
                 if(renew){
-                    OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                    OutlinedTextField(otp,{otp=it},label={Text("New one-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(password,{password=it},full,label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(otp,{otp=it},full,label={Text("New one-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
                     Button({sync.run(d,password,otp);password="";otp="";renew=false},enabled=!sync.busy){Text("Update credentials")}
                 }
                 TextButton({sync.off();renew=false},enabled=!sync.busy){Text("Turn off sync")}
-            }else{
-                OutlinedTextField(ip,{ip=it},label={Text("DSM IPv4 address")},singleLine=true)
-                OutlinedTextField(port,{port=it},label={Text("HTTPS port")},singleLine=true)
-                OutlinedTextField(folder,{folder=it},label={Text("Existing folder")},singleLine=true)
-                OutlinedTextField(user,{user=it},label={Text("DSM account")},singleLine=true)
-                OutlinedTextField(password,{password=it},label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                OutlinedTextField(otp,{otp=it},label={Text("One-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                OutlinedTextField(pin,{pin=it},label={Text("SHA-256 (blank for system trust)")})
+            }else Panel{
+                OutlinedTextField(ip,{ip=it},full,label={Text("DSM IPv4 address")},singleLine=true)
+                OutlinedTextField(port,{port=it},full,label={Text("HTTPS port")},singleLine=true)
+                OutlinedTextField(folder,{folder=it},full,label={Text("Existing folder")},singleLine=true)
+                OutlinedTextField(user,{user=it},full,label={Text("DSM account")},singleLine=true)
+                OutlinedTextField(password,{password=it},full,label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                OutlinedTextField(otp,{otp=it},full,label={Text("One-time code (optional)")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                OutlinedTextField(pin,{pin=it},full,label={Text("SHA-256 (blank for system trust)")})
                 TextButton({
                     val t=NasTarget(ip,port,user,folder,pin)
                     scope.launch{preview=try{withContext(Dispatchers.IO){retrieveCertificate(t.endpoint()).hash}}catch(e:Exception){"Cannot retrieve certificate."}}
@@ -234,7 +246,7 @@ internal object Synology {
                 if(preview.isNotEmpty())SelectionContainer{Text("Verify independently before copying into SHA-256\n$preview")}
                 Button({sync.run(NasTarget(ip,port,user,folder,pin),password,otp);password="";otp=""},enabled=!sync.busy){Text("Test and save account")}
             }
-            TextButton(close){Text("Close")}
+
         }
     }
     if(clean)AlertDialog(onDismissRequest={clean=false},title={Text("Consolidate deletion history and remove obsolete titles?")},confirmButton={TextButton({clean=false;sync.run(cleanup=true)}){Text("Clean up")}},dismissButton={TextButton({clean=false}){Text("Cancel")}})

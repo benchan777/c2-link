@@ -37,6 +37,14 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  var range by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewRange",1) else 0)}
  var menu by remember{mutableStateOf(false)}
  var expanded by rememberSaveable{mutableStateOf(!live||h.prefs.getBoolean("liveChart",true))}
+ if(live&&!expanded){
+   Row(full.heightIn(min=48.dp).clickable{expanded=true;h.prefs.edit().putBoolean("liveChart",true).apply()},verticalAlignment=Alignment.CenterVertically){
+      Text(metrics[choice],Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
+      Small(status)
+      Icon(Icons.Default.KeyboardArrowDown,"Toggle graph")
+   }
+   return
+ }
  val multi=choice==5&&live
  val metric=if(choice==6)5 else choice
  var scale by rememberSaveable{mutableIntStateOf(0)}
@@ -76,7 +84,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
      listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->
       DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false})
      }
-     for(sec in listOf(15,30))DropdownMenuItem(text={Text("$sec seconds")},onClick={range=-sec;options=false})
+     for(sec in listOf(15,30))DropdownMenuItem(text={Text("$sec seconds")},onClick={range=-sec;if(live)h.prefs.edit().putInt("previewRange",range).apply();options=false})
      DropdownMenuItem(text={Text(if(large)"Compact graph" else "Expand graph")},onClick={large=!large;options=false})
     }
    }

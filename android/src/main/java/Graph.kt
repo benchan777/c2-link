@@ -1,6 +1,12 @@
 package app.c2link.monitor
 
 import android.content.Intent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -25,6 +31,11 @@ import kotlin.math.*
 import kotlinx.coroutines.*
 
 @Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
+private val plotInk=listOf(0xff76ed91,0xffff974a,0xff38dce6,0xffd5b4ff,0xffffa5cd,0xff81afff).map{Color(it)}
+private val night=Color(0xff111924)
+private val panel=Color(0xff192330)
+private val mesh=Color(0xff3a485a)
+private val pale=Color(0xffe8eef7)
 private fun number(v:Double)=if(v.isFinite())java.math.BigDecimal.valueOf(v).round(java.math.MathContext(6)).stripTrailingZeros().toPlainString() else "—"
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
 private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
@@ -32,9 +43,9 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
 }
 
 @Composable fun LiveGraph(h:Home){
-    val tint=palette()
-    val paper=MaterialTheme.colorScheme.surfaceContainer
-    val grid=MaterialTheme.colorScheme.outlineVariant
+    val tint=plotInk
+    val paper=panel
+    val grid=mesh
     val guide=MaterialTheme.colorScheme.onSurface
     var frozen by remember{mutableStateOf<Review?>(null)}
     var change by remember{mutableIntStateOf(0)}
@@ -128,12 +139,12 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 }
 
 @Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,fit:()->Unit,move:(Int,Window)->Unit){
-    val tint=palette()
-    val paper=MaterialTheme.colorScheme.surfaceContainer
-    val grid=MaterialTheme.colorScheme.outlineVariant
-    val guide=MaterialTheme.colorScheme.onSurface
-    val margin=with(LocalDensity.current){if(nav)0f else 78.dp.toPx()}
-    val inset=with(LocalDensity.current){if(nav)4.dp.toPx() else 10.dp.toPx()}
+    val tint=plotInk
+    val paper=panel
+    val grid=mesh
+    val guide=pale
+    val margin=with(LocalDensity.current){if(nav||!stack)0f else 70.dp.toPx()}
+    val inset=with(LocalDensity.current){if(nav)4.dp.toPx() else 24.dp.toPx()}
     val viewport=if(nav)Window(data.first.toDouble(),data.durationMs()) else window
     var size by remember{mutableStateOf(IntSize.Zero)}
     val current by rememberUpdatedState(window)
@@ -141,23 +152,43 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val send by rememberUpdatedState(move)
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
+    val divisions=((height.value-52)/54).toInt().coerceIn(3,8)
     val model by produceState<Render?>(null,data,viewport,size,mask,style,pins,stack,smooth){
         if(size.width>margin && size.height>0)value=withContext(Dispatchers.Default){
-            val f=Focus.Frame(data,mask,viewport.left,viewport.span,style,pins,4)
+            val f=Focus.Frame(data,mask,viewport.left,viewport.span,style,pins,if(nav)8 else divisions)
             Render(data,f,stack,smooth,size.width,size.height,margin,inset)
         }
     }
-    Row(Modifier.fillMaxWidth()){
+    val ids=(0..5).filter{mask and (1 shl it)!=0}
+    val count=(ids.size+1)/2
+    val width=min(52f,LocalConfiguration.current.screenWidthDp*.42f/ids.size).dp
+    @Composable fun axes(group:List<Int>){
+        if(!nav&&!stack) for(k in group){
+            val axis=model?.frame?.axes?.get(k)
+            Column(Modifier.width(width).height(height).padding(horizontal=1.dp)){
+                Text(Focus.units[k],fontSize=11.sp,color=tint[k],maxLines=1)
+                Column(Modifier.weight(1f).padding(bottom=16.dp),verticalArrangement=Arrangement.SpaceBetween){
+                    for(i in 0..divisions){
+                        val v=if(axis?.present==true)number(axis.top-(axis.top-axis.bottom)*i/divisions) else "—"
+                        Reading(v,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall.copy(fontSize=min(11f,width.value/(.59f*v.length)).sp),tint[k])
+                    }
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().background(if(nav)panel else night,RoundedCornerShape(6.dp))){
+    axes(ids.take(count))
     Canvas(Modifier.weight(1f).height(height).onSizeChanged{size=it}
         .pointerInput(data,nav,margin){
             fun pos(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f).toDouble()
-            var lastTap=-1000L;var lastX=0.0
+            var lastTap=-1000L;var lastX=0.0;var lastTick=-1000L
             awaitEachGesture{
                 val down=awaitFirstDown()
+                if(!nav)down.consume()
                 val base=current
                 val total=data.durationMs()
                 val anchor=data.first+pos(down.position.x)*total
-                val tolerance=20.dp.toPx()/size.width*total
+                val tolerance=if(base.span/total*size.width>36.dp.toPx()) min(24.dp.toPx()/size.width*total,.28*base.span) else -1.0
                 val end=base.left+base.span
                 val action=when{
                     base.span>=total->0
@@ -168,12 +199,14 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
                 var drag=false;var pinch=false
                 data.left=base.left;data.span=base.span;data.at=pointer
+                val before=pointer
+                if(!nav){data.pick(base.left+pos(down.position.x)*base.span);send(data.at,base)}
                 do{
                     val event=awaitPointerEvent()
                     val p=event.changes.first()
                     val delta=p.position-down.position
-                    if(!nav&&!drag&&event.changes.size==1&&abs(delta.y)>max(abs(delta.x),viewConfiguration.touchSlop))break
-                    if(abs(delta.x)>viewConfiguration.touchSlop||event.changes.size>1)drag=true
+                    if(!nav&&!pinch&&event.changes.size==1&&abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.x)<2.dp.toPx())break
+                    if(abs(delta.x)>(if(nav)4.dp.toPx() else 0f)||event.changes.size>1)drag=true
                     val x=pos(p.position.x)
                     if(nav){
                         val t=data.first+x*total
@@ -190,11 +223,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         if(center.x.isFinite()){
                             val now=pos(center.x)
                             data.zoom(event.calculateZoom().toDouble(),pos(center.x-event.calculatePan().x),now)
-                            data.pick(data.left+data.span*now)
+                            data.pick(data.time(before).toDouble().coerceIn(data.left,data.left+data.span))
                         }
                     }else if(!pinch&&(drag||!p.pressed)){
                         if(!drag&&p.uptimeMillis-lastTap<280&&abs(x-lastX)<.08){data.full();lastTap=0}
-                        else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;lastX=x;haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)}}
+                        else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;lastX=x}
+                            if(pointer!=data.at&&p.uptimeMillis-lastTick>80){
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                lastTick=p.uptimeMillis
+                            }}
                     }
                     if(drag||nav||!p.pressed){event.changes.forEach{it.consume()};send(data.at,Window(data.left,data.span))}
                 }while(event.changes.any{it.pressed})
@@ -206,15 +243,26 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             val k=trace.k
             val a=r.frame.axes[k]
             if(!nav&&(stack||trace==r.traces.first())){
-                val divisions=if(trace.height<90.dp.toPx())1 else 4
+                val divisions=if(stack) (if(trace.height<90.dp.toPx())1 else 4) else divisions
                 for(i in 0..divisions){
                     val y=trace.top+trace.height*i/divisions
-                    drawLine(grid,Offset(margin,y),Offset(this.size.width,y))
-                    tick(labels,if(a.present)number(a.top-(a.top-a.bottom)*i/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
+                    drawLine(grid,Offset(margin,y),Offset(this.size.width,y),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,6f)))
+                    if(stack)tick(labels,if(a.present)number(a.top-(a.top-a.bottom)*i/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
                 }
-                for(i in 0..4){val x=margin+w*i/4;drawLine(grid,Offset(x,trace.top),Offset(x,trace.top+trace.height))}
+                val ticks=min((w/72.dp.toPx()).toInt().coerceIn(1,9),max(1,(r.frame.span/1000).toInt()))
+                for(i in 0..ticks){
+                    val x=margin+w*i/ticks
+                    drawLine(grid,Offset(x,trace.top),Offset(x,trace.top+trace.height))
+                    if(trace==r.traces.last()){
+                        val t=(r.frame.left+r.frame.span*i/ticks).toLong()
+                        val label=if(r.frame.span<1000)time(t).removePrefix("00:00:") else Engine.duration(t).removePrefix("00:")
+                        val style=TextStyle(fontSize=10.sp,color=guide.copy(alpha=.8f))
+                        val measured=labels.measure(label,style)
+                        drawText(measured,topLeft=Offset((x-measured.size.width/2).coerceIn(0f,max(0f,this.size.width-measured.size.width)),this.size.height-17.dp.toPx()))
+                    }
+                }
             }
-            drawPath(trace.line,tint[k],style=Stroke(if(nav)1.dp.toPx() else 1.5.dp.toPx()))
+            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(ids.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
             drawPath(trace.marks,tint[k],style=Stroke(2.dp.toPx()))
         }
         if(nav){
@@ -223,7 +271,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             val shade=paper.copy(alpha=.76f)
             drawRect(shade,size=Size(x,this.size.height))
             drawRect(shade,Offset(x+dx,0f),Size(max(0f,w-x-dx),this.size.height))
-            drawRect(tint[0],Offset(x,0f),Size(dx,this.size.height),style=Stroke(2.dp.toPx()))
+            drawRect(guide.copy(alpha=.9f),Offset(x,0f),Size(dx,this.size.height),style=Stroke(1.dp.toPx()))
         }
         if(ref>=0){
             val fx=margin+w*((data.time(ref)-r.frame.left)/r.frame.span).toFloat()
@@ -232,7 +280,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val frac=if(data.size==1).5 else (data.time(index)-r.frame.left)/r.frame.span
         if(frac in 0.0..1.0){
             val x=margin+w*frac.toFloat()
-            drawLine(guide,Offset(x,0f),Offset(x,this.size.height),1.dp.toPx())
+            drawLine(if(nav)guide else Color(0xffffc56b),Offset(x,0f),Offset(x,this.size.height),1.dp.toPx())
             if(!nav)for(t in r.traces){
                 val v=data.value(index,t.k)
                 if(v.isFinite()){
@@ -243,22 +291,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }
     }
-    if(!nav&&!stack&&mask.countOneBits()>1){
-        val k=31-mask.countLeadingZeroBits()
-        val axis=model?.frame?.axes?.get(k)
-        Column(Modifier.width(58.dp).height(height).padding(vertical=2.dp),verticalArrangement=Arrangement.SpaceBetween){
-            for(i in 0..4)Reading(if(axis?.present==true)number(axis.top-(axis.top-axis.bottom)*i/4)+" "+Focus.units[k] else "—",
-                Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,tint[k])
-        }
-    }
+    axes(ids.drop(count))
     }
     if(!nav)model?.frame?.let{f->
-        if(!f.present||!f.active||f.clipped>0)Text(if(!f.present)"No readings" else if(!f.active)"No activity here" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=tint[2],fontSize=12.sp)
-        if(!stack&&mask.countOneBits()>1)Text(buildAnnotatedString{
-            for(k in 0..5)f.axes[k]?.let{axis->withStyle(SpanStyle(color=tint[k])){
-                append(number(axis.bottom)+"–"+number(axis.top)+" "+Focus.units[k]+"   ")
-            }}
-        },fontSize=12.sp)
+        if(!f.present||f.clipped>0)Text(if(!f.present)"No readings" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=outputInk(),fontSize=12.sp)
     }
 }
 
@@ -283,13 +319,14 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
 @Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,s:Series,back:()->Unit){
-    val tint=palette()
-    val paper=MaterialTheme.colorScheme.surfaceContainer
+    val tint=plotInk
+    val paper=panel
     val guide=MaterialTheme.colorScheme.onSurface
-    var mask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphMask",7) and 63).coerceAtLeast(1))}
+    var mask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphMask",15) and 63).coerceAtLeast(1))}
     var solo by rememberSaveable{mutableIntStateOf(0)}
     var stack by rememberSaveable{mutableStateOf(h.prefs.getBoolean("graphStack",false))}
-    var smooth by rememberSaveable{mutableStateOf(false)}
+    var smooth by rememberSaveable{mutableStateOf(h.prefs.getBoolean("graphSmooth",false))}
+    fun smoothing(value:Boolean){smooth=value;h.prefs.edit().putBoolean("graphSmooth",value).apply()}
     var mode by rememberSaveable{mutableIntStateOf(0)}
     var pins by rememberSaveable{mutableStateOf(DoubleArray(12){Double.NaN})}
     var index by rememberSaveable{mutableIntStateOf(s.peak)}
@@ -299,12 +336,19 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     var settings by remember{mutableStateOf(false)}
     val config=LocalConfiguration.current
     val landscape=config.screenWidthDp>config.screenHeightDp
-    var full by remember(landscape){mutableStateOf(landscape)}
+    var full by rememberSaveable{mutableStateOf(false)}
     val layer=rememberGraphicsLayer()
     val scope=rememberCoroutineScope()
     fun move(i:Int,w:Window){
-        left=w.left;span=w.span
-        s.pick(s.time(i).toDouble().coerceIn(left,left+span))
+        span=w.span
+        s.span=span
+        s.move(w.left)
+        s.pick(s.time(i).toDouble().coerceIn(s.left,s.left+span))
+        val lo=s.lower(s.left)
+        val hi=s.lower(floor(s.left+span)+1)-1
+        if(lo<=hi)s.at=s.at.coerceIn(lo,hi)
+        else s.move(s.time(s.at)-span/2)
+        left=s.left
         index=s.at
     }
     fun step(i:Int){
@@ -327,12 +371,30 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }catch(e:Exception){h.say("Could not export graph")}
         }
     }
+    val columns=if(config.screenWidthDp>=660)6 else 3
+    val compact=columns==6 && config.screenHeightDp<540
+    val inline=!compact && config.screenWidthDp>=370 && LocalDensity.current.fontScale<=1.15f
+    var more by remember{mutableStateOf(false)}
     Row(verticalAlignment=Alignment.CenterVertically){
-        TextButton(back){Text("Back")}
-        Text(h.title(file),Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.titleMedium)
-
-        TextButton({settings=true}){Text("Chart")}
-        TextButton({full=!full}){Text(if(full)"Restore" else "Expand")}
+        IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
+        Column(Modifier.weight(1f)){
+            Text(h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=15.sp))
+            Text(h.stamp(file),fontSize=11.sp,maxLines=1)
+        }
+        if(inline&&!settings)SingleChoiceSegmentedButtonRow{
+            listOf("Raw","Smooth").forEachIndexed{i,label->
+                SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={}){Text(label)}
+            }
+        }
+        Box{
+            IconButton({more=true}){Icon(Icons.Default.MoreVert,"Viewer options")}
+            DropdownMenu(more,{more=false}){
+                DropdownMenuItem({Text("Chart")},{more=false;settings=true})
+                DropdownMenuItem({Text(if(full)"Restore" else "Expand")},{more=false;full=!full})
+                DropdownMenuItem({Text("Peak")},{more=false;step(s.peak)})
+                DropdownMenuItem({Text("Export image")},{more=false;export()})
+            }
+        }
     }
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
@@ -341,28 +403,27 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val navPins=remember{DoubleArray(12)}
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(!full){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text(h.stamp(file)+" · "+time(s.end-s.first),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                if(!settings)SingleChoiceSegmentedButtonRow{
-                    listOf("Raw","Smooth").forEachIndexed{i,label->
-                        SegmentedButton(selected=smooth==(i==1),onClick={smooth=i==1},shape=SegmentedButtonDefaults.itemShape(i,2)){Text(label)}
-                    }
-                }
-            }
-            for(row in 0..1)Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                for(k in row*3 until row*3+3){
+            for(row in 0 until 6/columns)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for(k in row*columns until (row+1)*columns){
                     val bit=1 shl k
                     val on=mask and bit!=0
                     fun change(n:Int){mask=n;h.prefs.edit().putInt("graphMask",mask).apply()}
-                    Column(Modifier.weight(1f).heightIn(min=60.dp).border(1.dp,if(on)tint[k] else MaterialTheme.colorScheme.outlineVariant,MaterialTheme.shapes.medium).background(if(on)tint[k].copy(alpha=.09f).compositeOver(paper) else paper,MaterialTheme.shapes.medium)
-                        .combinedClickable(onClick={if(mask!=bit){solo=0;change(mask xor bit)}},onLongClick={if(mask==bit&&solo!=0){change(solo);solo=0}else if(mask!=bit){if(solo==0)solo=mask;change(bit)}}).padding(9.dp)){
-                        val ink=if(on)tint[k] else MaterialTheme.colorScheme.onSurfaceVariant
+                    val shape=RoundedCornerShape(11.dp)
+                    Column(Modifier.weight(1f).height(if(compact)52.dp else 64.dp)
+                        .semantics{selected=on}
+                        .border(1.dp,if(on)tint[k].copy(alpha=.74f) else mesh,shape)
+                        .background(if(on)tint[k].copy(alpha=.12f).compositeOver(paper) else paper,shape)
+                        .combinedClickable(onClick={if(mask!=bit){solo=0;change(mask xor bit)}},onLongClick={if(mask==bit){mask=if(solo!=0)solo else 63;solo=0}else{if(solo==0)solo=mask;mask=bit}}).padding(horizontal=7.dp),verticalArrangement=Arrangement.Center){
+                        val ink=if(on)tint[k] else Color(0xffb2c0d2)
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            Checkbox(on,null,Modifier.size(20.dp),colors=CheckboxDefaults.colors(checkedColor=ink))
+                            Checkbox(on,null,Modifier.size(14.dp).graphicsLayer{scaleX=.65f;scaleY=.65f},colors=CheckboxDefaults.colors(checkedColor=ink,uncheckedColor=ink,checkmarkColor=night))
                             Spacer(Modifier.width(4.dp))
                             Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium,ink,androidx.compose.ui.text.style.TextAlign.Start)
                         }
-                        Reading(number(s.value(index,k))+" "+Focus.units[k],Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,ink,androidx.compose.ui.text.style.TextAlign.Start)
+                        val v=s.value(index,k)
+                        val formatted=if(!v.isFinite())"—" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)+" "+Focus.units[k]
+                        val size=min(if(compact)15f else 18f,(config.screenWidthDp-24f-20*columns)/columns/(.60f*formatted.length))
+                        Reading(formatted,Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()}),ink,androidx.compose.ui.text.style.TextAlign.Start)
                     }
                 }
             }
@@ -379,25 +440,30 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     DropdownMenuItem(text={Text(label)},onClick={mode=i;menu=false})
                 }}
             }
-            IconButton({zoom(.5)},enabled=span<s.durationMs()){Text("−",fontSize=22.sp)}
-            IconButton({zoom(2.0)}){Text("+",fontSize=22.sp)}
-            TextButton({zoom(0.0)}){Text("Reset")}
-            TextButton({step(s.peak)}){Text("Peak")}
+            Row(Modifier.background(panel,RoundedCornerShape(12.dp)),verticalAlignment=Alignment.CenterVertically){
+            CompositionLocalProvider(LocalContentColor provides pale){
+            IconButton({zoom(.5)},enabled=span<s.durationMs()){Text("−",fontSize=22.sp,color=if(span<s.durationMs())pale else mesh)}
+            IconButton({zoom(2.0)}){Text("+",fontSize=22.sp,color=plotInk[2])}
+            TextButton({zoom(0.0)}){Text("Reset",color=pale)}
+            }
+            }
+
         }
         CompositionLocalProvider(LocalContentColor provides guide){
-            Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(paper,MaterialTheme.shapes.medium).padding(9.dp)){
+            Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface).padding(horizontal=1.dp)){
                 if(smooth)Small("Smoothed trace · raw readings")
-                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else (config.screenHeightDp-565).coerceIn(210,470)
+                val available=if(full)(config.screenHeightDp-if(landscape)224 else 320).coerceAtLeast(142) else if(compact)(config.screenHeightDp-250).coerceAtLeast(166) else (config.screenHeightDp-489).coerceIn(215,600)
                 val height=if(stack)max(available,mask.countOneBits()*92) else available
                 Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height.dp,{mode=1},::move)
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 58.dp,{},::move)
+                Spacer(Modifier.height(2.dp))
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(full&&landscape)36.dp else 56.dp,{},::move)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Small("Start\n"+time(left.toLong()))
                     Small("End\n"+time(min(s.end,(left+span).toLong())))
-                    Small("Width\n"+time(min(span.toLong(),s.end-s.first)))
+                    Small("Width\n"+time(min(s.end,(left+span).toLong())-left.toLong()))
                 }
                 if(full)Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
-                if(full)Text(s.wh(index)+" · "+s.share(index),color=tint[3],fontSize=14.sp)
+                if(full)Text(s.wh(index)+" · "+s.share(index),color=energyInk(),fontSize=14.sp)
             }
         }
         val first=s.lower(left).coerceAtMost(s.size-1)
@@ -407,14 +473,18 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
         TextButton({export()}){Text("Export PNG")}
         Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
-        Text("Percentage uses calculated energy. Drag to inspect, pinch to zoom or double-tap to reset. Drag the overview to select or move a range. Hold a trace to isolate it.",style=MaterialTheme.typography.bodySmall)
+        var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
+        if(tips&&!compact)Line{
+            Text("Tap a tile to toggle. Hold to isolate or restore.\nDrag to inspect. Pinch to zoom. Slide two fingers to pan. Double-tap to reset.",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+            TextButton({tips=false;h.prefs.edit().putBoolean("graphTips",false).apply()}){Text("Hide")}
+        }
     }
     LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
         Column(Modifier.weight(1f)){
             Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
-            Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,tint[3],androidx.compose.ui.text.style.TextAlign.Start)
+            Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
         }
         TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp)}
@@ -430,7 +500,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     Text("Chart settings",style=MaterialTheme.typography.titleLarge)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         FilterChip(stack,{stack=!stack;h.prefs.edit().putBoolean("graphStack",stack).apply()},{Text(if(stack)"Stacked" else "Overlay")})
-                        FilterChip(smooth,{smooth=!smooth},{Text(if(smooth)"Smooth" else "Raw")})
+                        FilterChip(smooth,{smoothing(!smooth)},{Text(if(smooth)"Smooth" else "Raw")})
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}

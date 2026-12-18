@@ -1,6 +1,11 @@
 package app.c2link.monitor
 
 import android.content.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import android.os.PowerManager
@@ -16,6 +21,21 @@ import androidx.compose.ui.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.io.File
+
+@Composable internal fun SettingsPage(title:String,close:()->Unit,body:@Composable ()->Unit){
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        Surface(Modifier.fillMaxSize()){
+            Column(Modifier.safeDrawingPadding(),horizontalAlignment=Alignment.CenterHorizontally){
+                Line{
+                    IconButton(close){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
+                    Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    IconButton(close){Icon(Icons.Default.Close,"Close settings")}
+                }
+                body()
+            }
+        }
+    }
+}
 
 class Routes {
     var title by mutableStateOf("")
@@ -56,7 +76,7 @@ class Routes {
     AlertDialog(onDismissRequest=::close,title={Text(title)},text={
         Column(Modifier.verticalScroll(rememberScrollState())){
             when(title){
-                "Quit"->Text("Quitting ends monitoring and closes the CSV. Choose Background to keep monitoring.")
+                "Quit"->Text("Quitting ends monitoring and closes the CSV.")
                 "Disconnect"->Text("Disconnect and finish recording?")
                 "Reset session"->Text("Close the current CSV and start a paused session? Saved recordings stay available.")
                 "Bluetooth"->{
@@ -83,7 +103,7 @@ class Routes {
         }
     },dismissButton={TextButton(::close){Text(if(title=="Bluetooth")"Stop" else "Cancel")}},confirmButton={
         Row{
-            if(title=="Quit")TextButton({close();h.moveTaskToBack(true)}){Text("Background")}
+            if(title=="Quit"&&h.prefs.getBoolean("background",true))TextButton({close();h.moveTaskToBack(true)}){Text("Background")}
             if(title !in listOf("Bluetooth","Sample rate","Recording"))Button({
                 close()
                 when(title){
@@ -129,16 +149,24 @@ private fun parseSetting(i:Int,raw:String):Double?{
     for(i in range){
         val title=activityLabels[i]
         var popup by remember{mutableStateOf(false)}
-        OutlinedTextField(fields[i],{edit(i,it)},Modifier.fillMaxWidth(),singleLine=true,
-            label={Text(title)},isError=parseSetting(i,fields[i])==null,
-            supportingText={Text(if(i==0)"Start above this magnitude · up to 3 decimals" else "Seconds or m:ss · max "+listOf(0,300,3600,600,600)[i]+" s")},
-            trailingIcon={Box{
-                TextButton({popup=true}){Text("Presets")}
+        var custom by rememberSaveable{mutableStateOf(false)}
+        val unit=if(i==0)" W" else " s"
+        Line{
+            Column(Modifier.weight(1f)){
+                Text(title.removeSuffix(" (W)"),style=MaterialTheme.typography.bodyMedium)
+                Small(listOf("Start above this power magnitude.","Continuous activity required to start.","Shorter pauses stay in the recording.","Keep readings before activity starts.","Keep readings after activity ends.")[i])
+            }
+            Box{
+                TextButton({popup=true}){Text(fields[i]+unit+" ▾")}
                 DropdownMenu(expanded=popup,onDismissRequest={popup=false}){
-                    choices[i].split(" ").forEach{v->DropdownMenuItem(text={Text(v+if(i==0)" W" else " s")},onClick={edit(i,v);popup=false})}
-                    DropdownMenuItem(text={Text("Custom…")},onClick={edit(i,"");popup=false})
+                    choices[i].split(" ").forEach{v->DropdownMenuItem(text={Text(v+unit)},onClick={edit(i,v);custom=false;popup=false})}
+                    DropdownMenuItem(text={Text("Custom…")},onClick={custom=true;popup=false})
                 }
-            }})
+            }
+        }
+        if(custom)OutlinedTextField(fields[i],{edit(i,it)},full,singleLine=true,
+            label={Text(title)},isError=parseSetting(i,fields[i])==null,
+            supportingText={Text(if(i==0)"Up to 3 decimals" else "Seconds or m:ss · max "+listOf(0,300,3600,600,600)[i]+" s")})
     }
     if(4 in range&&(parseSetting(4,fields[4])?:0.0)>=(parseSetting(2,fields[2])?:3601.0))
         Text("The idle timeout takes priority over the after buffer.")
@@ -158,10 +186,10 @@ private fun parseSetting(i:Int,raw:String):Double?{
     var awake by rememberSaveable{mutableStateOf(h.prefs.getBoolean("awake",true))}
     val pm=h.getSystemService(PowerManager::class.java)
     val uri=Uri.parse("package:"+h.packageName)
-    ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
-        Column(Modifier.widthIn(max=640.dp).padding(horizontal=22.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            val section=h.routes.title
-            Text(if(section=="Settings")"Recording activity" else section,style=MaterialTheme.typography.headlineSmall)
+    val section=h.routes.title
+    SettingsPage(if(section=="Settings")"Recording activity" else section,close){
+        Column(Modifier.widthIn(max=640.dp).padding(horizontal=16.dp).verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+
             if(section=="Settings"){
               Panel{
                 SettingSwitch("Automatic recording",armed,!manual){armed=it}

@@ -20,7 +20,13 @@ public class Home extends androidx.activity.ComponentActivity {
  String[] units={"V","A","W"},names={"Voltage","Current","Power"};
  Handler h=new Handler(Looper.getMainLooper());
  Monitor s;SharedPreferences prefs;
- boolean visible,tried;
+ boolean visible,tried,external;
+ // Document pickers, shares and Android settings temporarily cover the activity.
+ @Override public void startActivityForResult(Intent intent,int request,Bundle options){
+  super.startActivityForResult(intent,request,options);
+  external=true;
+ }
+
  MonitorModel model;
  final Routes routes=new Routes();
 
@@ -47,8 +53,21 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
  protected void onStart(){super.onStart();Synology.INSTANCE.foreground(true);visible=true;update.run();}
- protected void onResume(){super.onResume();automatic();}
- protected void onStop(){Synology.INSTANCE.foreground(false);visible=false;if(s!=null)s.checkpoint();h.removeCallbacks(update);stopScan();super.onStop();}
+ protected void onResume(){super.onResume();external=false;automatic();}
+ boolean disconnectOnLeave(){
+  return !external && !isChangingConfigurations() && !prefs.getBoolean("background",true);
+ }
+ protected void onStop(){
+  Synology.INSTANCE.foreground(false);
+  visible=false;
+  if(s!=null){
+   s.checkpoint();
+   if(s.running && disconnectOnLeave())s.stop("Saved and disconnected");
+  }
+  h.removeCallbacks(update);
+  stopScan();
+  super.onStop();
+ }
  protected void onDestroy(){unbindService(binding);super.onDestroy();}
  Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,300);}};
  String totals(Totals t){return fmt("%.3f mAh     ·     %.6f Wh\n%s active   /   %s elapsed   ·   %d samples",t.mah,t.wh,duration(t.active),duration(t.elapsed),t.count);}

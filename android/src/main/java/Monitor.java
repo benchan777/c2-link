@@ -150,7 +150,7 @@ public class Monitor extends Service {
   if(!gate.active||gate.failed)return;
   try{archive.checkpoint(true);}catch(IOException ex){gate.failed=true;}
  }
- public void onTaskRemoved(Intent root){checkpoint();super.onTaskRemoved(root);}
+ public void onTaskRemoved(Intent root){checkpoint();if(running&&!prefs.getBoolean("background",true))stop("Disconnected");super.onTaskRemoved(root);}
  // Check long CSVs away from the main/Bluetooth callback thread. The worker
  // owns a separate writer until the meter, gate and service are rechecked.
  private void recoverAutomatic(BluetoothGatt link){
@@ -285,7 +285,7 @@ public class Monitor extends Service {
   String t=fresh()?fmt("%.4f V    %.4f A    %.3f W",e.latest.v[0],e.latest.v[1],e.latest.v[2]):status();
   Totals x=e.recording?e.rec:e.all;
   return new Notification.Builder(this,"meter").setSmallIcon(R.drawable.bolt).setContentTitle(t)
-   .setContentText((e.paused?"Paused · ":"")+(armed()&&!e.recording?activityStatus():(e.recording?"Manual":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed))))
+   .setContentText((e.paused?"Paused · ":"")+(armed()&&!e.recording?activityStatus()+fmt(" · %.5f Wh · %s",x.wh,duration(x.elapsed)):(e.recording?"Manual":"Session")+fmt("   ·   %.5f Wh   ·   %s",x.wh,duration(x.elapsed))))
    .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,e.paused?"Resume":"Pause",PendingIntent.getService(this,5,
     new Intent(this,Monitor.class).setAction(e.paused?"resume":"pause"),PendingIntent.FLAG_IMMUTABLE)).build())
    .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Disconnect",PendingIntent.getService(this,6,
@@ -303,7 +303,7 @@ public class Monitor extends Service {
   if(running)return START_STICKY;
   boolean recover=intent==null;
   String a=recover?prefs.getString("target",""):intent.getStringExtra("meter");
-  if((recover&&!prefs.getBoolean("started",false))||!BluetoothAdapter.checkBluetoothAddress(a)||checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0){stopSelf();return START_NOT_STICKY;}
+  if((recover&&(!prefs.getBoolean("started",false)||!prefs.getBoolean("background",true)))||!BluetoothAdapter.checkBluetoothAddress(a)||checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=0){stopSelf();return START_NOT_STICKY;}
   if(!recover&&!a.equals(address))clearSession(prefs.getBoolean("hold",false));
   address=a;known=a.equals(prefs.getString("last",""));state="Connecting";retry=0;next=0;
   archive.owner=a;archive.boot=android.provider.Settings.Global.getInt(getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);

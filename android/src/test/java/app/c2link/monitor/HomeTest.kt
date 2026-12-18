@@ -128,6 +128,41 @@ class HomeTest {
         sources.forEach{assertEquals(csv,it.readText())}
     }
 
+    @Test @Config(qualifiers="w412dp-h915dp-night-xhdpi")
+    fun directPreviewAndTraceIsolation(){
+        val file=File(Exports.folder(ui.activity),"C2-Recording-20261216-233326-029.csv")
+        file.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+        tap("Recordings")
+        await("1 recording")
+        ui.onNodeWithContentDescription("Inspect graph").performClick()
+        await("Ref")
+        ui.onNodeWithText("Voltage").performTouchInput{longClick()}
+        ui.onNodeWithText("Current").assertIsNotSelected()
+        ui.onNodeWithText("Voltage").performTouchInput{longClick()}
+        ui.onNodeWithText("Current").assertIsSelected()
+        tap("Smooth")
+        ui.runOnIdle {assertTrue(ui.activity.prefs.getBoolean("graphSmooth",false))}
+        capture("viewer-dark")
+        ui.onNodeWithContentDescription("Back").performClick()
+        await("1 recording")
+    }
+
+    @Test fun backgroundOptOutPersistsIndependently() {
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Background recording").assertIsOn().performClick()
+        ui.runOnIdle {
+            assertFalse(ui.activity.prefs.getBoolean("background",true))
+            assertTrue(ui.activity.disconnectOnLeave())
+            ui.activity.openCsv()
+            assertFalse(ui.activity.disconnectOnLeave())
+            assertFalse(ui.activity.prefs.getBoolean("ActivityEnabled",false))
+        }
+        ui.activityRule.scenario.recreate()
+        if(ui.onAllNodesWithText("Background recording").fetchSemanticsNodes().isEmpty())
+            ui.onNodeWithContentDescription("Settings").performClick()
+        ui.onNodeWithText("Background recording").assertIsOff()
+    }
+
     @Test fun historySelectionRenameAndViewer() {
         val file = File(Exports.folder(ui.activity),"C2-Recording-20261216-230326-029.csv")
         file.writeText(Engine.HEADER + "5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n5,1,5,5,0.002778,0.000556,2000\n")
@@ -139,7 +174,7 @@ class HomeTest {
         ui.onNodeWithText("1 selected").assertExists()
         capture("selected")
         ui.onNodeWithContentDescription("Clear selection").performClick()
-        ui.onNode(row).performClick()
+        ui.onNode(row).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .15f, centerY)) }
         ui.onNodeWithText("Export CSV").assertExists()
         await("All")
         ui.onNodeWithText("1m").assertDoesNotExist()
@@ -155,6 +190,7 @@ class HomeTest {
         ui.onNodeWithText("Clear").assertExists()
         ui.onNodeWithText("0.001389 Wh · 50.00%").assertExists()
         capture("viewer")
+        ui.onNodeWithContentDescription("Viewer options").performClick()
         tap("Chart")
         tap("Raw")
         ui.onNodeWithText("Smooth").assertExists()
@@ -162,12 +198,15 @@ class HomeTest {
         RuntimeEnvironment.setQualifiers("+land")
         ui.activityRule.scenario.recreate()
         await("Clear")
-        ui.onNodeWithText("Restore").assertExists()
+        ui.onNodeWithContentDescription("Viewer options").performClick()
+        tap("Expand")
+        ui.onNodeWithContentDescription("Viewer options").performClick()
+        tap("Restore")
         capture("landscape")
         RuntimeEnvironment.setQualifiers("+port")
         ui.activityRule.scenario.recreate()
         await("Clear")
-        tap("Back")
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("USB recordings & diagnostics").performClick()
         await("Check slots")
         capture("usb")
