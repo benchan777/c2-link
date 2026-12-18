@@ -1,6 +1,7 @@
 package app.c2link.monitor
 
 import android.content.Intent
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -61,32 +62,34 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
      DropdownMenuItem(text={Text(metrics[k])},onClick={choice=k;menu=false;if(live)h.prefs.edit().putInt("previewMetric",k).apply()})
    }
   }
+  Spacer(Modifier.weight(1f))
+  if(live)IconButton({expanded=!expanded;h.prefs.edit().putBoolean("liveChart",expanded).apply()}){Icon(if(expanded)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle graph")}
+ }
   if(!multi&&expanded){
-   val windows=listOf(1,5,15,0).filter{live || it==0 || it*60000L < (points.lastOrNull()?.t?:0L)}
-   Row(Modifier.weight(1f),horizontalArrangement=Arrangement.End){
-    Row(Modifier.widthIn(max=(windows.size*56).dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape)){
+   val windows=if(live)listOf(-15,-30,1,5,15,0) else listOf(1,5,15,0).filter{ it==0 || it*60000L < (points.lastOrNull()?.t?:0L)}
+   Row(full.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.Center){
+    Row(Modifier.width((windows.size*50).dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape)){
     for(n in windows){
      Surface(selected=n==range,onClick={range=n;if(live)h.prefs.edit().putInt("previewRange",n).apply()},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
-      Box(Modifier.heightIn(min=36.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
+      Box(Modifier.heightIn(min=36.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else if(n<0)"${-n}s" else "${n}m",style=MaterialTheme.typography.labelMedium)}
      }
     }
    }
    }
-  }else Spacer(Modifier.weight(1f))
-  if(live)IconButton({expanded=!expanded;h.prefs.edit().putBoolean("liveChart",expanded).apply()}){Icon(if(expanded)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle graph")}
- }
+  }
  if(live)Line{
   Text("●  "+status,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=if(green)voltageInk() else c.onSurfaceVariant)
   if(!multi&&expanded){
    Box{
-    TextButton({options=true}){Text(listOf("Auto","Zero","Detail")[scale]+ " ▾")}
+    TextButton({options=true}){Text(listOf("Auto","Zero","Detail")[scale]);Icon(Icons.Default.ArrowDropDown,null)}
     DropdownMenu(options,{options=false}){
      listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->
-      DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false})
+      DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false},trailingIcon={if(scale==i)Icon(Icons.Default.Check,"Selected")})
      }
-     for(sec in listOf(15,30))DropdownMenuItem(text={Text("$sec seconds")},onClick={range=-sec;if(live)h.prefs.edit().putInt("previewRange",range).apply();options=false})
-     DropdownMenuItem(text={Text(if(large)"Compact graph" else "Expand graph")},onClick={large=!large;options=false})
     }
+   }
+   IconButton({large=!large}){
+    Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph")
    }
   }
   IconButton({h.routes.show("Reset session")}){Icon(Icons.Default.Refresh,"Reset session")}
@@ -110,11 +113,25 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   val labels=rememberTextMeasurer()
   val clock=remember{java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault())}
   if(!live)Text("●  "+metrics[metric]+" · "+formatValue(points.lastOrNull()?.v?.get(metric)?:Double.NaN,metric),style=MaterialTheme.typography.labelSmall,color=tint)
-  if(range<0)Small((-range).toString()+" seconds")
   if(metric==5&&visible.isEmpty())Small("Waiting for Bluetooth signal readings")
-  Canvas(full.height(if(large)320.dp else 164.dp).pointerInput(metric,range){
-   val margin=64.dp.toPx()
-   fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f)
+   val lo=visible.minOfOrNull{it.v[metric]}?:0.0
+   val hi=visible.maxOfOrNull{it.v[metric]}?:0.0
+   val detail=scale==2||scale==0&&(metric==5||metric==0&&lo>1)
+   val pad=max(if(metric==5)1.0 else .0005,(hi-lo)*.06)
+   val low=if(detail)lo-pad else min(0.0,lo)
+   val high=if(detail)hi+pad else max(.001,hi)
+   val step=10.0.pow(floor(log10((high-low)/4)))
+   val tick=listOf(1.0,2.0,2.5,5.0,10.0).firstOrNull{it*step*4>=high-low}?.times(step)?:10*step
+   val base=floor(low/tick)*tick
+   val divisions=ceil((high-base)/tick).toInt().coerceIn(1,6)
+  val density=LocalDensity.current
+  val labelStyle=TextStyle(color=c.onSurfaceVariant,fontSize=10.sp)
+  val ticks=remember(base,tick,divisions){List(divisions+1){Engine.num(base+it*tick)}}
+  val margin by rememberUpdatedState(remember(labels,ticks,labelStyle,density){
+    ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
+  })
+  Canvas(full.height(if(large)320.dp else 184.dp).pointerInput(metric,range){
+   fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
     val down=awaitFirstDown()
     var drag=false
@@ -143,31 +160,20 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
     }while(event.changes.any{it.pressed})
    }
   }){
-   val margin=64.dp.toPx()
    val w=size.width-margin-6.dp.toPx()
    if(w<=0)return@Canvas
    val bottom=size.height-24.dp.toPx()
    val top=10.dp.toPx()
-   val lo=visible.minOfOrNull{it.v[metric]}?:0.0
-   val hi=visible.maxOfOrNull{it.v[metric]}?:0.0
-   val detail=scale==2||scale==0&&(metric==5||metric==0&&lo>1)
-   val pad=max(if(metric==5)1.0 else .0005,(hi-lo)*.06)
-   val low=if(detail)lo-pad else min(0.0,lo)
-   val high=if(detail)hi+pad else max(.001,hi)
-   val step=10.0.pow(floor(log10((high-low)/4)))
-   val tick=listOf(1.0,2.0,2.5,5.0,10.0).firstOrNull{it*step*4>=high-low}?.times(step)?:10*step
-   val base=floor(low/tick)*tick
-   val divisions=ceil((high-base)/tick).toInt().coerceIn(1,6)
    fun x(p:Engine.Point)=margin+w*((p.t-left)/span).toFloat()
    fun y(v:Double)=bottom-(bottom-top)*((v-base)/(tick*divisions)).toFloat()
    fun label(s:String,xx:Float,yy:Float,align:Float){
-    val layout=labels.measure(s,TextStyle(color=c.onSurfaceVariant,fontSize=10.sp),softWrap=false)
+    val layout=labels.measure(s,labelStyle,softWrap=false)
     drawText(layout,topLeft=Offset(max(0f,xx-layout.size.width*align),yy-layout.size.height/2))
    }
    for(i in 0..divisions){
     val v=base+i*tick
     drawLine(c.outlineVariant,Offset(margin,y(v)),Offset(margin+w,y(v)),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,7f)))
-    label(Engine.num(v),margin-6.dp.toPx(),y(v),1f)
+    label(ticks[i],margin-6.dp.toPx(),y(v),1f)
    }
    for(i in 0..2){
     val t=(left+span*i/2).toLong()
@@ -204,7 +210,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
 }
 
-@Composable private fun RowScope.cell(label:String,value:String,tint:Color=MaterialTheme.colorScheme.onSurface){
+@Composable internal fun RowScope.cell(label:String,value:String,tint:Color=MaterialTheme.colorScheme.onSurface){
  Column(Modifier.weight(1f)){
   Small(label)
   Reading(value,full,MaterialTheme.typography.labelLarge,tint,TextAlign.Start)
@@ -238,16 +244,17 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   Text("Session totals",style=MaterialTheme.typography.labelLarge)
   Line{cell("Energy",formatValue(wh,3),energyInk());cell("Charge",formatValue(mah,4),chargeInk())}
   Line{
-   cell("Time avg",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
-   cell("Peak",if(count>0)formatValue(peak,2) else "—",outputInk())
+   cell("Average power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
+   cell("Peak power",if(count>0)formatValue(peak,2) else "—",outputInk())
    cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—")
   }
   HorizontalDivider()
+  Line{cell("Active",Engine.duration(active));cell("Elapsed",Engine.duration(elapsed))}
   Small("Excluded time · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0))
  }
- TextButton({sampling=!sampling}){Text(if(sampling)"Sampling  ⌃" else "Sampling  ⌄")}
+ TextButton({sampling=!sampling}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
  if(sampling){
-  Small("$count samples · "+Engine.duration(active)+" active · "+Engine.duration(elapsed)+" elapsed")
+  Small("$count samples")
   if(elapsed>0)Small(Engine.fmt("%.2f SPS overall",(count-1)*1000.0/elapsed))
   extra()
  }

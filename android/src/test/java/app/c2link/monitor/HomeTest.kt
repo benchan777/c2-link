@@ -1,6 +1,7 @@
 package app.c2link.monitor
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import java.io.File
 import android.graphics.Bitmap
@@ -76,7 +77,14 @@ class HomeTest {
         tap("Monitor")
         ui.onNodeWithText("Alientek C2 Pro").assertExists()
         ui.onNodeWithText("Scan").assertExists()
+        ui.onNodeWithText("Session energy").assertExists()
+        ui.onNodeWithText("Accumulated charge").assertDoesNotExist()
+        ui.onNodeWithText("Charge").assertExists()
         capture("monitor")
+        tap("15s")
+        ui.onNodeWithText("15s").assertIsSelected()
+        ui.onNodeWithContentDescription("Expand graph").performClick()
+        ui.onNodeWithContentDescription("Compact graph").performClick()
         tap("5m")
         ui.onNodeWithText("5m").assertIsSelected()
         ui.onNodeWithContentDescription("Reset session").performClick()
@@ -145,8 +153,11 @@ class HomeTest {
         tap("Smooth")
         ui.runOnIdle {assertTrue(ui.activity.prefs.getBoolean("graphSmooth",false))}
         listOf("Start","End","Width").forEach{ui.onNodeWithText(it).assertIsDisplayed()}
-        ui.onAllNodesWithText("00:00:01.000").onFirst().assertIsDisplayed()
+        ui.onAllNodesWithText("1s").onFirst().assertIsDisplayed()
         capture("viewer-dark")
+        ui.onNodeWithContentDescription("Viewer options").performClick()
+        tap("Precision controls")
+        ui.onAllNodesWithText("00:00:01.000").onFirst().assertIsDisplayed()
         ui.onNodeWithContentDescription("Back").performClick()
         await("1 recording")
     }
@@ -218,5 +229,47 @@ class HomeTest {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         tap("Monitor")
         ui.onNodeWithText("Scan").assertExists()
+    }
+
+    @Test fun fixedLimitIsIndependentOfReportedPower(){
+        val pd=arrayOf("PD3.0","105W","SRC:7","POS:4","FIX: 15.0V","3.00A")
+        assertEquals(45.0,contractLimit(pd)!!,0.00001)
+        assertEquals("PD 3.0 · Fixed 15 V · 3 A",pdSummary(pd))
+        pd[4]="PPS 15.0V"
+        assertNull(contractLimit(pd))
+    }
+
+    @Test @Config(qualifiers="w412dp-h915dp-night-xxhdpi")
+    fun measuredTraceLayout(){
+        val file=File(Exports.folder(ui.activity),"C2-Recording-20261216-233326-029.csv")
+        javaClass.getResourceAsStream("/parity.csv.txt")!!.use{file.writeBytes(it.readBytes())}
+        val s=Series.load(file,ui.activity.cacheDir,file.length())
+        for(n in 1..6)for(div in listOf(6,8)){
+            val frame=Focus.Frame(s,(1 shl n)-1,s.first.toDouble(),s.durationMs(),0,DoubleArray(12){Double.NaN},div)
+            val area=PlotArea(frame,1164f,if(div==8)1569f else 1194f,3f,div)
+            assertTrue(area.span>area.width*.5f)
+            assertEquals(n,area.widths.size)
+            for(x in listOf(0f,.1f,.5f,.99f,1f))assertEquals(x,area.fraction(area.x(x)),.00001f)
+            if(n==4){
+                val tops=if(div==8)doubleArrayOf(24.0,4.0,80.0,1.2) else doubleArrayOf(24.0,3.6,72.0,1.2)
+                tops.forEachIndexed{i,v->assertEquals(v,frame.axes[i].top,.00001)}
+                assertEquals(127f,area.left,1f)
+                assertEquals(if(div==8)891f else 904f,area.span,1f)
+            }
+        }
+        tap("Recordings")
+        await("1 recording")
+        ui.onNodeWithContentDescription("Inspect graph").performClick()
+        await("Ref")
+        val plot=ui.onNodeWithContentDescription("Measurement plot")
+        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(523.dp)
+        plot.performTouchInput{click(androidx.compose.ui.geometry.Offset(572.5f,centerY))}
+        await("Sample 301 of 601")
+        capture("four")
+        tap("Smooth")
+        ui.onNodeWithText("Sample 301 of 601").assertExists()
+        tap("Charge")
+        tap("Resistance")
+        capture("six")
     }
 }

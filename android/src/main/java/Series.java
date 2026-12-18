@@ -131,7 +131,11 @@ final class Series {
  boolean gap(int i){return joins.get(i)||!(regular&&size>2)&&i>0&&raw(i)-raw(i-1)>1500;}
  double value(int i,int k){
   ByteBuffer b=pages.get(i/PAGE);int p=i%PAGE*STEP;
-  if(k<3||k==5)return b.getDouble(p+(k==5?48:8+8*k));
+  if(k<3)return b.getDouble(p+8+8*k);
+  if(k==5){
+   double amps=b.getDouble(p+16);
+   return !Double.isFinite(amps)||amps==0?Double.NaN:b.getDouble(p+48);
+  }
   long q=b.getLong(p+(k==3?32:40));return q<0?Double.NaN:q/(k==3?1e6:1e3);
  }
  float val(int i,int k){return (float)value(i,k);}

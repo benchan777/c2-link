@@ -87,9 +87,6 @@ class Routes {
                         TextButton({close();h.start(id)}){Text("Connect")}
                     }}
                 }
-                "Sample rate"->Engine.rates.forEachIndexed{i,v->
-                    TextButton({h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh();close()}){Text(v+" SPS"+if(h.s?.rate==i)" ✓" else "")}
-                }
                 "Recording"->file?.let{f->
                     Text(h.title(f))
                     TextButton({r.graph(f)}){Text("Open graph")}
@@ -105,7 +102,7 @@ class Routes {
     },dismissButton={TextButton(::close){Text(if(title=="Bluetooth")"Stop" else "Cancel")}},confirmButton={
         Row{
             if(title=="Quit"&&h.prefs.getBoolean("background",true))TextButton({close();h.moveTaskToBack(true)}){Text("Background")}
-            if(title !in listOf("Bluetooth","Sample rate","Recording"))Button({
+            if(title !in listOf("Bluetooth","Recording"))Button({
                 close()
                 when(title){
                     "Quit"->{h.s?.stop("Disconnected");if(h.s?.gate?.failed!=true)h.finishAndRemoveTask()}

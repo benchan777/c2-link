@@ -142,7 +142,7 @@ final class Engine {
   Iterator<Sample> it=graph.descendingIterator();if(!it.hasNext())return 0;
   Sample a=it.next();int n=0;
   while(!a.split&&it.hasNext()){Sample b=it.next();if(latest.time-b.time>6000)break;a=b;n++;}
-  return n==0?0:n*1000./(latest.time-a.time);
+  return n==0||latest.time<=a.time?0:n*1000./(latest.time-a.time);
  }
  static String duration(long t){return fmt("%02d:%02d:%02d",t/3600000,t/60000%60,t/1000%60);}
 }

@@ -22,12 +22,14 @@ final class Focus {
    if(pos<=j)r=j;else if(pos>=i)l=i;else return;
   }
  }
+ // Shared Cuktech tick ladder. Fit every channel to the same number of grid rows.
+ static final double[] steps={1,1.2,1.5,2,2.5,3,4,5,6,7.5,8,10,12,15,20};
  static class Axis{
   double lo,hi,bottom,top;
   boolean present,active;
   int side(double x){return x<lo?-1:x>hi?1:0;}
   double y(double raw,double display){return raw<lo?1:raw>hi?0:max(0,min(1,(top-display)/(top-bottom)));}
-  Axis(Series s,int k,int l,int r,int mode,double[] lim,double[] buf,int div){
+  Axis(Series s,int k,int l,int r,int mode,double[] lim,double[] buf,int div,int mask){
    int n=0;lo=Double.POSITIVE_INFINITY;hi=-lo;double sum=0;
    for(int i=l;i<r;i++){
     double x=s.value(i,k);if(!Double.isFinite(x))continue;
@@ -49,10 +51,22 @@ final class Focus {
    double a=mode==2?min(0,lo):lo,b=mode==2?max(0,hi):hi;
    double w=mode==0||mode==NAV?floorSpan(k,sum/n):0;
    if(b-a<w){double mid=(a+b)*.5;a=max(a>=0?0:-Double.MAX_VALUE,mid-w*.5);b=a+w;}
-   if(a==b){double p=max(.001,abs(a)*.05);a-=p;b+=p;}
-   double pad=(b-a)*.05,step=pow(10,floor(log10((b-a)/div)));
-   bottom=floor((a-pad)/step)*step;top=ceil((b+pad)/step)*step;
-   if(lo>=0)bottom=max(0,bottom);
+   boolean positive=a>=0;
+   if(b-a<max(1e-18,abs(a)*1e-13)){double p=max(.001,abs(a)*.05);a-=p;b+=p;}
+   double span=b-a;
+   a-=span*(k==1&&(mask&4)!=0?.15:.05);
+   b+=span*(k==4&&(mask&8)!=0?.27:.05);
+   if(positive)a=max(0,a);
+   double unit=pow(10,floor(log10((b-a)/div)));
+   bottom=a;top=b;
+   for(double multiple:steps){
+    double tick=multiple*unit,base=floor(a/tick)*tick;
+    if(base+div*tick<b)continue;
+    base-=ceil(floor((base+div*tick-b)/tick)*.5)*tick;
+    bottom=positive?max(0,base):base;
+    top=bottom+tick*div;
+    break;
+   }
    if(mode!=0)return;
    double x=lim[2*k],y=lim[2*k+1];if(Double.isNaN(x)&&Double.isNaN(y))return;
    double width=top-bottom;
@@ -101,7 +115,7 @@ final class Focus {
    l=s.lower(left);r=s.lower(Math.floor(left+span)+1);
    double[] buf=new double[mode==0?r-l:0];BitSet outside=new BitSet();
    for(int k=0;k<6;k++)if((mask&(1<<k))!=0){
-    Axis a=axes[k]=new Axis(s,k,l,r,mode,limits,buf,div);
+    Axis a=axes[k]=new Axis(s,k,l,r,mode,limits,buf,div,mask);
     active|=a.active;present|=a.present;
     if(mode==0)for(int i=l;i<r;i++)if(a.side(s.value(i,k))!=0)outside.set(i-l);
    }

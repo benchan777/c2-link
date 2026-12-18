@@ -10,7 +10,7 @@ data class MonitorState(
     val readings:List<String> = List(3){"—"},val stats:List<String> = List(3){""},
     val status:String="Preparing Bluetooth…",val signal:String="C2 Pro",val warning:String="",
     val connect:String="Scan",val rate:String="1 SPS",val pause:String="Pause",val record:String="Record CSV",
-    val energy:String="—",val count:Int=0,val session:String="",val rec:String="",val recTitle:String="",val details:String="",
+    val energy:String="—",val count:Int=0,val session:String="",val rec:String="",val recTitle:String="",
     val meter:String="Live",val readout:String="",val inspecting:Boolean=false,val recording:Boolean=false,
     val connectEnabled:Boolean=false,val rateEnabled:Boolean=false,val pauseEnabled:Boolean=false,val recordEnabled:Boolean=false
 )
@@ -41,10 +41,9 @@ class MonitorModel:ViewModel(){
             readings=List(3){i->if(fresh && a!=null)number(i,a.v[i]) else "—"},
             stats=List(3){i->if(a==null)"—" else "Min "+number(i,e.low[i])+"\nAvg "+number(i,e.mean[i])+"\nMax "+number(i,e.high[i])},
             status=when{!s.running && s.state.startsWith("Scan for")->"Ready to scan";e.paused->"Paused · "+s.status();else->s.status()},
-            signal=sign,warning=note,connect=if(s.running)"Disconnect" else "Scan",rate=Engine.rates[s.rate]+" SPS ▾",
+            signal=sign,warning=note,connect=if(s.running)"Disconnect" else "Scan",rate=Engine.rates[s.rate]+" SPS",
             record=if(e.recording)"Stop CSV" else "Record CSV",pause=if(e.paused)"Resume" else "Pause",
             energy=if(e.all.count>0)Engine.fmt("%.6f Wh",e.all.wh) else "—",count=e.all.count.toInt(),session=h.totals(e.all),rec=h.totals(e.rec),recTitle=when{!e.recording->"Last recording";e.paused->"Recording paused";else->"● Manual CSV"},
-            details=if(!fresh||a==null)"Waiting for live data" else Engine.fmt("Protocol   %s      PD power   %s\nSource   %s      Position   %s\nPD voltage   %s      PD current   %s\nD+  %.3f V     D−  %.3f V\nCC1  %.3f V     CC2  %.3f V",*a.pd.take(6).toTypedArray(),a.line[0],a.line[1],a.line[2],a.line[3]),
             recording=e.recording,
             connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.restorePending && !s.gate.active && !s.gate.failed && (!e.paused||e.recording)
         )

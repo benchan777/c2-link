@@ -34,7 +34,6 @@ public class Home extends androidx.activity.ComponentActivity {
  void quit(){routes.show("Quit");}
  void settings(){routes.show("Settings");}
  void fileMenu(File f){routes.file(f);}
- void chooseRate(){routes.show("Sample rate");}
  void disconnect(){if(s.e.recording||s.gate.active)routes.show("Disconnect");else s.stop("Disconnected");}
  ServiceConnection binding=new ServiceConnection(){
   public void onServiceConnected(ComponentName n,IBinder b){s=Monitor.live;refresh();automatic();}

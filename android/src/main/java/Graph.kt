@@ -15,6 +15,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -39,9 +43,13 @@ private val pale=Color(0xffe8eef7)
 // Display precision follows tick spacing. Cursor values still use the raw sample.
 internal fun axisLabel(value:Double,step:Double):String {
     if(!value.isFinite())return "—"
-    val decimals=if(step>0)ceil(-log10(step)).toInt().coerceIn(0,10) else 0
-    return java.math.BigDecimal.valueOf(value)
-        .setScale(decimals+1,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    if(abs(value)<step*1e-5)return "0"
+    var n=0
+    var scale=step
+    while(n<12&&(scale<.999999||abs(round(scale)-scale)>1e-6)){n++;scale*=10}
+    if(n==12)n=(ceil(-log10(step)).toInt()+1).coerceIn(0,14)
+    if(abs(value)>=1e6||n>6)return Engine.num(value)
+    return java.math.BigDecimal.valueOf(value).setScale(n,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }
 
 private fun time(t:Long)=Engine.duration(t)+Engine.fmt(".%03d",t%1000)
@@ -50,9 +58,8 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
 }
 
 @Composable fun LiveGraph(h:Home){
-    val tint=plotInk
-    val paper=panel
-    val grid=mesh
+    val tint=palette()
+    val grid=MaterialTheme.colorScheme.outlineVariant
     val guide=MaterialTheme.colorScheme.onSurface
     var frozen by remember{mutableStateOf<Review?>(null)}
     var change by remember{mutableIntStateOf(0)}
@@ -61,6 +68,11 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     fun current(e:Engine)=Review(e).apply{zoom(60.0/range,1.0,1.0)}
     val v=remember(change,frozen,range){frozen?:h.s?.e?.let{current(it)}}
     val measure=rememberTextMeasurer()
+    val visible=v?.points?.filter{it.time>=v.left&&it.time<=v.left+v.span}.orEmpty()
+    val lows=DoubleArray(3){k->min(0.0,(visible.minOfOrNull{it.v[k]}?:0.0)*1.06)}
+    val highs=DoubleArray(3){k->max(.001,(visible.maxOfOrNull{it.v[k]}?:0.0)*1.06)}
+    val axes=List(3){k->if(visible.isEmpty())"— "+Focus.units[k] else Engine.fmt("%.3f %s",highs[k],Focus.units[k])}
+    val gutter by rememberUpdatedState(axes.maxOf{measure.measure(it,TextStyle(fontSize=12.sp),softWrap=false).size.width}+with(LocalDensity.current){6.dp.toPx()})
     Column(Modifier.fillMaxWidth()){
         if(frozen!=null)Line{
             Small(Engine.fmt("Inspecting · %.1f s",(v?.span?:60000.0)/1000.0),Modifier.weight(1f))
@@ -79,7 +91,7 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                 if(e.graph.isEmpty())return null
                 return frozen?:current(e).also{frozen=it}
             }
-            fun pos(x:Float)=((x-72.dp.toPx())/max(1f,size.width-72.dp.toPx())).coerceIn(0f,1f).toDouble()
+            fun pos(x:Float)=((x-gutter)/max(1f,size.width-gutter)).coerceIn(0f,1f).toDouble()
             awaitEachGesture{
                 val down=awaitFirstDown()
                 var old=pos(down.position.x)
@@ -99,18 +111,17 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
                 }while(event.changes.any{it.pressed})
             }
         }){
-            val l=72.dp.toPx()
+            val l=gutter
             val w=size.width-l
             for(k in 0..2){
                 val y=size.height*k/3+6.dp.toPx()
                 val height=size.height/3-14.dp.toPx()
                 for(i in 0..2)drawLine(grid,Offset(l,y+i*height/2),Offset(size.width,y+i*height/2))
-                val maxY=max(.001,(v?.points?.filter{it.time>=v.left&&it.time<=v.left+v.span}?.maxOfOrNull{it.v[k]}?:0.0)*1.06)
-                tick(measure,if(v==null||v.points.isEmpty())"— "+Focus.units[k] else Engine.fmt("%.3f %s",maxY,Focus.units[k]),0f,y,tint[k])
+                tick(measure,axes[k],0f,y,tint[k])
                 if(v!=null&&w>0)clipRect(l,y,size.width,y+height){
                     var prev:Offset?=null
                     for(a in v.points){
-                        val p=Offset(l+((a.time-v.left)/v.span*w).toFloat(),y+height*(1-(a.v[k]/maxY).toFloat()))
+                        val p=Offset(l+((a.time-v.left)/v.span*w).toFloat(),y+height*(1-((a.v[k]-lows[k])/(highs[k]-lows[k])).toFloat()))
                         if(!a.split)prev?.let{drawLine(tint[k],it,p,1.5.dp.toPx())}
                         if(a===v.selected){drawLine(guide,Offset(p.x,y),Offset(p.x,y+height));drawCircle(tint[k],3.dp.toPx(),p)}
                         prev=p
@@ -125,20 +136,32 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
 
 private data class Window(val left:Double,val span:Double)
 private data class Trace(val k:Int,val line:Path,val marks:Path,val top:Float,val height:Float)
-private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val smooth:Boolean,val width:Int,val height:Int,val margin:Float,val inset:Float){
+private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val smooth:Boolean,val area:PlotArea){
     val traces=mutableListOf<Trace>()
     init {
-        val lane=height.toFloat()/if(lanes)frame.mask.countOneBits() else 1
+        val margin=area.left
+        val inset=area.top
+        val lane=area.height/if(lanes)frame.mask.countOneBits() else 1
         for(k in 0..5){
             val axis=frame.axes[k]?:continue
             val top=inset+if(lanes)lane*traces.size else 0f
-            val h=max(1f,lane-2*inset)
+            val h=if(lanes)max(1f,lane-2*inset) else area.bottom-inset
             val line=Path();val marks=Path()
-            val len=(width-margin).coerceAtLeast(1f)
+            val len=area.span
+            val d=area.d
+            var previousSide=0
+            var lastMark=Float.NEGATIVE_INFINITY
             Focus.path(data,k,axis,frame.l,frame.r,frame.left,frame.span,len.toInt(),smooth){_,start,side,x,y->
                 val px=margin+len*x.toFloat();val py=top+h*y.toFloat()
-                if(start){line.moveTo(px,py);line.lineTo(px+.5f,py)}else line.lineTo(px,py)
-                if(side!=0){marks.moveTo(px-5,py+side*8);marks.lineTo(px,py);marks.lineTo(px+5,py+side*8)}
+                if(start||side!=0&&side==previousSide){line.moveTo(px,py);line.lineTo(px+.5f,py)}else line.lineTo(px,py)
+                if(side!=0&&(start||side!=previousSide||px-lastMark>=7*d)){
+                    marks.moveTo(px-3*d,py+side*2*d)
+                    marks.lineTo(px,py+side*8*d)
+                    marks.lineTo(px+3*d,py+side*2*d)
+                    marks.close()
+                    lastMark=px
+                }
+                previousSide=side
             }
             traces.add(Trace(k,line,marks,top,h))
         }
@@ -150,8 +173,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val paper=panel
     val grid=mesh
     val guide=pale
-    val margin=with(LocalDensity.current){if(nav||!stack)0f else 70.dp.toPx()}
-    val inset=with(LocalDensity.current){if(nav)4.dp.toPx() else 24.dp.toPx()}
+    val density=LocalDensity.current.density
     val viewport=if(nav)Window(data.first.toDouble(),data.durationMs()) else window
     var size by remember{mutableStateOf(IntSize.Zero)}
     val current by rememberUpdatedState(window)
@@ -160,39 +182,23 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
     val divisions=((height.value-52)/54).toInt().coerceIn(3,8)
-    val model by produceState<Render?>(null,data,viewport,size,mask,style,pins,stack,smooth){
-        if(size.width>margin && size.height>0)value=withContext(Dispatchers.Default){
+    val model by produceState<Render?>(null,data,viewport,size,mask,style,pins,stack,smooth,density,divisions){
+        if(size.width>0 && size.height>0)value=withContext(Dispatchers.Default){
             val f=Focus.Frame(data,mask,viewport.left,viewport.span,style,pins,if(nav)8 else divisions)
-            Render(data,f,stack,smooth,size.width,size.height,margin,inset)
+            Render(data,f,stack,smooth,PlotArea(f,size.width.toFloat(),size.height.toFloat(),density,divisions,stack,nav))
         }
     }
-    val ids=(0..5).filter{mask and (1 shl it)!=0}
-    val count=(ids.size+1)/2
-    val width=min(52f,LocalConfiguration.current.screenWidthDp*.42f/ids.size).dp
-    @Composable fun axes(group:List<Int>){
-        if(!nav&&!stack) for(k in group){
-            val axis=model?.frame?.axes?.get(k)
-            val align=if(group.first()==ids.first())androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start
-            Column(Modifier.width(width).height(height).padding(horizontal=3.dp)){
-                Reading(Focus.units[k],Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,tint[k],align)
-                Column(Modifier.weight(1f).padding(bottom=16.dp),verticalArrangement=Arrangement.SpaceBetween){
-                    for(i in 0..divisions){
-                        val v=if(axis?.present==true)axisLabel(axis.top-(axis.top-axis.bottom)*i/divisions,(axis.top-axis.bottom)/divisions) else "—"
-                        Reading(v,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall.copy(fontSize=min(11f,(width.value-6)/(.59f*v.length)).sp),tint[k],align)
-                    }
-                }
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth().background(if(nav)panel else night,RoundedCornerShape(6.dp))){
-    axes(ids.take(count))
-    Canvas(Modifier.weight(1f).height(height).onSizeChanged{size=it}
-        .pointerInput(data,nav,margin){
-            fun pos(x:Float)=((x-margin)/max(1f,size.width-margin)).coerceIn(0f,1f).toDouble()
+    val area by rememberUpdatedState(model?.area)
+    Canvas(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(6.dp)).background(if(nav)panel else night)
+        .semantics{contentDescription=if(nav)"Recording timeline" else "Measurement plot"}
+        .onSizeChanged{size=it}
+        .pointerInput(data,nav){
+            fun pos(x:Float)=(area?.fraction(x)?:0f).toDouble()
             var lastTap=-1000L;var lastX=0.0;var lastTick=-1000L
             awaitEachGesture{
-                val down=awaitFirstDown()
-                if(!nav)down.consume()
+                val down=awaitFirstDown(requireUnconsumed=false)
+                if(area==null)return@awaitEachGesture
+                down.consume()
                 val base=current
                 val total=data.durationMs()
                 val anchor=data.first+pos(down.position.x)*total
@@ -202,7 +208,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     base.span>=total->0
                     abs(anchor-base.left)<tolerance&&abs(anchor-base.left)<=abs(anchor-end)->1
                     abs(anchor-end)<tolerance->2
-                    anchor in base.left..end->3
+                    anchor in base.left-.012*total..end+.012*total->3
                     else->0
                 }
                 var drag=false;var pinch=false
@@ -211,14 +217,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 if(!nav){data.pick(base.left+pos(down.position.x)*base.span);send(data.at,base)}
                 do{
                     val event=awaitPointerEvent()
-                    val p=event.changes.first()
+                    val p=event.changes.firstOrNull{it.id==down.id}?:event.changes.first()
+                    if(nav&&p.id!=down.id)break
                     val delta=p.position-down.position
                     if(!nav&&!pinch&&event.changes.size==1&&abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.x)<2.dp.toPx())break
                     if(abs(delta.x)>(if(nav)4.dp.toPx() else 0f)||event.changes.size>1)drag=true
                     val x=pos(p.position.x)
                     if(nav){
                         val t=data.first+x*total
-                        if(!drag&&!p.pressed){data.move(t-base.span/2);data.pick(t)}
+                        if(!drag&&!p.pressed){data.pick(anchor);data.move(data.time(data.at)-base.span/2)}
                         else if(drag)when(action){
                             1->data.section(min(t,end-data.minStep),end)
                             2->data.section(base.left,max(t,base.left+data.minStep))
@@ -228,7 +235,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     }else if(event.changes.size>=2){
                         pinch=true
                         val center=event.calculateCentroid()
-                        if(center.x.isFinite()){
+                        if(center.x.isFinite()&&event.calculateZoom().isFinite()&&event.calculateZoom()>0){
                             val now=pos(center.x)
                             data.zoom(event.calculateZoom().toDouble(),pos(center.x-event.calculatePan().x),now)
                             data.pick(data.time(before).toDouble().coerceIn(data.left,data.left+data.span))
@@ -246,23 +253,25 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }){
         val r=model?:return@Canvas
-        val w=this.size.width-margin
+        val margin=r.area.left
+        val w=r.area.span
+        if(!nav&&!r.lanes)r.area.grid(this,r.frame,tint)
         for(trace in r.traces){
             val k=trace.k
             val a=r.frame.axes[k]
-            if(!nav&&(stack||trace==r.traces.first())){
-                val divisions=if(stack) (if(trace.height<90.dp.toPx())1 else 4) else divisions
+            if(!nav&&r.lanes){
+                val divisions=if(trace.height<90.dp.toPx())1 else 4
                 for(i in 0..divisions){
                     val y=trace.top+trace.height*i/divisions
                     drawLine(grid,Offset(margin,y),Offset(this.size.width,y),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,6f)))
-                    if(stack)tick(labels,if(a.present)axisLabel(a.top-(a.top-a.bottom)*i/divisions,(a.top-a.bottom)/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
+                    tick(labels,if(a.present)axisLabel(a.top-(a.top-a.bottom)*i/divisions,(a.top-a.bottom)/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
                 }
                 val labelWidth=if(r.frame.span<1000)90.dp.toPx() else 72.dp.toPx()
                 val ticks=min((w/labelWidth).toInt().coerceIn(1,9),max(1,(r.frame.span/1000).toInt()))
                 for(i in 0..ticks){
                     val x=margin+w*i/ticks
                     drawLine(grid,Offset(x,trace.top),Offset(x,trace.top+trace.height))
-                    if(!stack||trace==r.traces.last()){
+                    if(trace==r.traces.last()){
                         val t=(r.frame.left+r.frame.span*i/ticks).toLong()
                         val label=if(r.frame.span<1000)time(t).removePrefix("00:00:") else Engine.duration(t).removePrefix("00:")
                         val style=TextStyle(fontSize=10.dp.toSp(),color=guide.copy(alpha=.8f))
@@ -271,16 +280,16 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     }
                 }
             }
-            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(ids.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
-            drawPath(trace.marks,tint[k],style=Stroke(2.dp.toPx()))
+            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(r.traces.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
         }
+        for(trace in r.traces)drawPath(trace.marks,Color(0xffffc56b))
         if(nav){
             val x=((window.left-data.first)/viewport.span*w).toFloat()
             val dx=(window.span/viewport.span*w).toFloat()
             val shade=paper.copy(alpha=.76f)
             drawRect(shade,size=Size(x,this.size.height))
             drawRect(shade,Offset(x+dx,0f),Size(max(0f,w-x-dx),this.size.height))
-            drawRect(guide.copy(alpha=.9f),Offset(x,0f),Size(dx,this.size.height),style=Stroke(1.dp.toPx()))
+            if(window.span<viewport.span)drawRect(guide.copy(alpha=.9f),Offset(x,0f),Size(dx,this.size.height),style=Stroke(1.dp.toPx()))
         }
         if(ref>=0){
             val fx=margin+w*((data.time(ref)-r.frame.left)/r.frame.span).toFloat()
@@ -289,18 +298,16 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val frac=if(data.size==1).5 else (data.time(index)-r.frame.left)/r.frame.span
         if(frac in 0.0..1.0){
             val x=margin+w*frac.toFloat()
-            drawLine(if(nav)guide else Color(0xffffc56b),Offset(x,0f),Offset(x,this.size.height),1.dp.toPx())
+            drawLine(guide.copy(alpha=.85f),Offset(x,if(nav)0f else r.area.top),Offset(x,if(nav)this.size.height else r.area.bottom),1.dp.toPx())
             if(!nav)for(t in r.traces){
                 val v=data.value(index,t.k)
                 if(v.isFinite()){
                     val point=Offset(x,t.top+r.frame.axes[t.k].y(v,v).toFloat()*t.height)
-                    drawCircle(paper,6.dp.toPx(),point)
-                    drawCircle(tint[t.k],4.dp.toPx(),point)
+                    drawCircle(night,5.dp.toPx(),point)
+                    drawCircle(tint[t.k],3.3f.dp.toPx(),point)
                 }
             }
         }
-    }
-    axes(ids.drop(count))
     }
     if(!nav)Box(Modifier.onSizeChanged{noticeHeight(it.height)}){model?.frame?.let{f->
         if(!f.present||f.clipped>0)Text(if(!f.present)"No readings" else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable(enabled=f.clipped>0,onClick=fit),color=outputInk(),fontSize=12.sp)
@@ -344,7 +351,6 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     var span by rememberSaveable{mutableDoubleStateOf(s.durationMs())}
     var settings by remember{mutableStateOf(false)}
     val config=LocalConfiguration.current
-    val landscape=config.screenWidthDp>config.screenHeightDp
     var full by rememberSaveable{mutableStateOf(false)}
     val layer=rememberGraphicsLayer()
     val scope=rememberCoroutineScope()
@@ -384,13 +390,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val compact=columns==6 && config.screenHeightDp<540
     val inline=!compact && config.screenWidthDp>=370 && LocalDensity.current.fontScale<=1.15f
     var more by remember{mutableStateOf(false)}
-    Row(verticalAlignment=Alignment.CenterVertically){
+    var precision by rememberSaveable{mutableStateOf(false)}
+    var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
+    Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
-            Text(h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=15.sp))
-            Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
+            Text(h.title(file),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
+            if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
-        if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(156.dp)){
+        if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(158.dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
                 SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={}){Text(label)}
             }
@@ -400,6 +408,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             DropdownMenu(more,{more=false}){
                 DropdownMenuItem({Text("Chart")},{more=false;settings=true})
                 DropdownMenuItem({Text(if(full)"Restore" else "Expand")},{more=false;full=!full})
+                if(!inline)DropdownMenuItem({Text(if(smooth)"Use raw samples" else "Smooth traces")},{more=false;smoothing(!smooth)})
+                DropdownMenuItem({Text(if(precision)"Hide precision controls" else "Precision controls")},{more=false;precision=!precision})
+                DropdownMenuItem({Text(if(tips)"Hide instructions" else "Show instructions")},{more=false;tips=!tips;h.prefs.edit().putBoolean("graphTips",tips).apply()})
                 DropdownMenuItem({Text("Peak")},{more=false;step(s.peak)})
                 DropdownMenuItem({Text("Export image")},{more=false;export()})
             }
@@ -416,8 +427,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
       var controlsPx by remember{mutableIntStateOf(0)}
       var noticePx by remember{mutableIntStateOf(0)}
       var footerPx by remember{mutableIntStateOf(0)}
-      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
         Column(Modifier.fillMaxWidth().onSizeChanged{controlsPx=it.height},verticalArrangement=Arrangement.spacedBy(6.dp)){
+        val tick=LocalHapticFeedback.current
         if(!full){
             for(row in 0 until 6/columns)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 for(k in row*columns until (row+1)*columns){
@@ -429,57 +441,64 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         .semantics{selected=on}
                         .border(1.dp,if(on)tint[k].copy(alpha=.74f) else mesh,shape)
                         .background(if(on)tint[k].copy(alpha=.12f).compositeOver(paper) else paper,shape)
-                        .combinedClickable(onClick={if(mask!=bit){solo=0;change(mask xor bit)}},onLongClick={if(mask==bit){mask=if(solo!=0)solo else 63;solo=0}else{if(solo==0)solo=mask;mask=bit}}).padding(horizontal=7.dp),verticalArrangement=Arrangement.Center){
+                        .combinedClickable(onClick={solo=0;if(mask!=bit){tick.performHapticFeedback(HapticFeedbackType.TextHandleMove);change(mask xor bit)}},onLongClick={tick.performHapticFeedback(HapticFeedbackType.LongPress);if(mask==bit){mask=if(solo!=0)solo else 63;solo=0}else{if(solo==0)solo=mask;mask=bit}}).padding(horizontal=7.dp),verticalArrangement=Arrangement.Center){
                         val ink=if(on)tint[k] else Color(0xffb2c0d2)
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            Checkbox(on,null,Modifier.size(14.dp).graphicsLayer{scaleX=.65f;scaleY=.65f},colors=CheckboxDefaults.colors(checkedColor=ink,uncheckedColor=ink,checkmarkColor=night))
+                            Checkbox(on,null,Modifier.size(14.dp).graphicsLayer{scaleX=.65f;scaleY=.65f},colors=CheckboxDefaults.colors(checkedColor=ink,uncheckedColor=tint[k].copy(alpha=.7f),checkmarkColor=night))
                             Spacer(Modifier.width(4.dp))
-                            Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium,ink,androidx.compose.ui.text.style.TextAlign.Start)
+                            Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold),ink,androidx.compose.ui.text.style.TextAlign.Start)
                         }
+                        Spacer(Modifier.height(if(compact)1.dp else 3.dp))
                         val v=s.value(index,k)
                         val formatted=if(!v.isFinite())"—" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)+" "+Focus.units[k]
-                        val size=min(if(compact)15f else 18f,(config.screenWidthDp-24f-20*columns)/columns/(.60f*formatted.length))
-                        Reading(formatted,Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()}),ink,androidx.compose.ui.text.style.TextAlign.Start)
+                        val size=min(if(compact)15f else 18f,(config.screenWidthDp-24f-20*columns)/columns/(.58f*formatted.length))
+                        Reading(formatted,Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold,fontSize=with(LocalDensity.current){size.dp.toSp()}),ink,androidx.compose.ui.text.style.TextAlign.Start)
                     }
                 }
             }
         }
-        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.horizontalScroll(rememberScrollState())){
-            Column{
-                Text(time(s.raw(index)),style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
-                Small("Sample "+(index+1)+" of "+s.size)
+        Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f).padding(start=6.dp)){
+                Reading(if(s.raw(index)%1000==0L)shortDuration(s.raw(index)) else graphTime(s.raw(index)),Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),MaterialTheme.colorScheme.primary,androidx.compose.ui.text.style.TextAlign.Start)
+                Reading("Sample "+(index+1)+" of "+s.size,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,guide,androidx.compose.ui.text.style.TextAlign.Start)
             }
             var menu by remember{mutableStateOf(false)}
             Box{
-                TextButton({menu=true}){Text(Focus.modes[mode]+" ▾")}
-                DropdownMenu(menu,{menu=false}){Focus.modes.forEachIndexed{i,label->
-                    DropdownMenuItem(text={Text(label)},onClick={mode=i;menu=false})
-                }}
+                TextButton({menu=true},contentPadding=PaddingValues(horizontal=3.dp)){
+                    Text(if(mode==0&&pins.any{it.isFinite()})"Y-axis •" else Focus.modes[mode],fontSize=13.sp)
+                    Icon(Icons.Default.ArrowDropDown,null,Modifier.size(18.dp))
+                }
+                DropdownMenu(menu,{menu=false}){
+                    Focus.modes.forEachIndexed{i,label->
+                        DropdownMenuItem(text={Text(label)},onClick={mode=i;menu=false})
+                    }
+                    DropdownMenuItem({Text("Edit limits…")},{menu=false;settings=true})
+                }
             }
             Row(Modifier.background(panel,RoundedCornerShape(12.dp)),verticalAlignment=Alignment.CenterVertically){
-            CompositionLocalProvider(LocalContentColor provides pale){
-            IconButton({zoom(.5)},enabled=span<s.durationMs()){Text("−",fontSize=22.sp,color=if(span<s.durationMs())pale else mesh)}
-            IconButton({zoom(2.0)}){Text("+",fontSize=22.sp,color=plotInk[2])}
-            TextButton({zoom(0.0)}){Text("Reset",color=pale)}
+                val canReset=span<s.durationMs()
+                val canZoom=span>s.minStep
+                val accent=Color(0xff76efd1)
+                IconButton({zoom(.5)},enabled=canReset){Text("−",fontSize=24.sp,color=if(canReset)accent else mesh)}
+                VerticalDivider(Modifier.height(20.dp),color=mesh)
+                IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else mesh)}
+                VerticalDivider(Modifier.height(20.dp),color=mesh)
+                TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text("Reset",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.55f))}
             }
-            }
-
         }
-        if(smooth)Small("Smoothed trace · raw readings")
         }
         // Reserve the actual measured controls and navigator before sizing the plot.
         // Stacked traces and short windows can still scroll to preserve readable lanes.
         val reserved=with(density){(controlsPx+footerPx+noticePx).toDp()}
         val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)120.dp else 160.dp
-        val height=(viewport-reserved-12.dp).coerceAtLeast(minimum)
-        Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface).padding(horizontal=1.dp)){
+        val height=(viewport-reserved).coerceAtLeast(minimum)
+        Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
             Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{mode=1},::move)
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
-                Spacer(Modifier.height(2.dp))
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact||full&&landscape)36.dp else 56.dp,fit={},move=::move)
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move)
                 val start=left.toLong()
                 val end=min(s.end,(left+span).toLong())
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Row(Modifier.fillMaxWidth().heightIn(min=if(compact)37.dp else 44.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     listOf("Start" to start,"End" to end,"Width" to end-start).forEachIndexed{i,(label,t)->
                         val align=when(i){
                             0->androidx.compose.ui.text.style.TextAlign.Start
@@ -488,7 +507,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         }
                         Column(Modifier.weight(1f)){
                             Text(label,Modifier.fillMaxWidth(),textAlign=align,style=MaterialTheme.typography.labelSmall)
-                            Reading(time(t),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,align=align)
+                            Reading(if(precision||t%1000!=0L)time(t) else shortDuration(t),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold),if(i==2&&span<s.durationMs())MaterialTheme.colorScheme.primary else guide,align)
                         }
                     }
                 }
@@ -496,25 +515,24 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 if(full)Text(s.wh(index)+" · "+s.share(index),color=energyInk(),fontSize=14.sp)
             }
         }
+        if(tips){
+                    Text("Tap a tile to toggle its trace. Hold to isolate or restore.\nDrag to inspect. Pinch to zoom. Slide two fingers to pan.",Modifier.fillMaxWidth().padding(bottom=8.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center,style=MaterialTheme.typography.bodySmall)
+                }
         val first=s.lower(left).coerceAtMost(s.size-1)
         val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
         if(last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
-        Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
+        if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
         h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
         TextButton({export()}){Text("Export PNG")}
         Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
-        var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
-        if(tips&&!compact)Line{
-            Text("Tap a tile to toggle. Hold to isolate or restore.\nDrag to inspect. Pinch to zoom. Slide two fingers to pan. Double-tap to reset.",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-            TextButton({tips=false;h.prefs.edit().putBoolean("graphTips",false).apply()}){Text("Hide")}
-        }
+        if(smooth)Small("Smoothed trace · raw readings")
+      }
     }
-    }
-    LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
+    if(precision)LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
     Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp)}
-        Column(Modifier.weight(1f)){
-            Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
+        Column(Modifier.weight(1f).clickable{precision=!precision}){
+            if(precision)Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
             Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
         }
         TextButton({ref=if(ref<0)index else -1}){Text(if(ref<0)"Ref" else "Clear")}
@@ -523,6 +541,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     if(ref>=0)Text(Engine.fmt("Δ %+.3f s   %+.6f Wh   %+.4f W",(s.raw(index)-s.raw(ref))/1000.0,part-s.value(ref,3),s.value(index,2)-s.value(ref,2)),fontSize=13.sp)
     if(settings){
         var choice by remember{mutableIntStateOf(mode)}
+        var chosenMask by remember{mutableIntStateOf(mask)}
         val fields=remember{pins.map{if(it.isFinite())it.toString() else ""}.toMutableStateList()}
         val limits=DoubleArray(12){i->val t=fields[i].trim();if(t.isEmpty())Double.NaN else t.replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite()}?:Double.POSITIVE_INFINITY}
         ModalBottomSheet(onDismissRequest={settings=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
@@ -536,6 +555,12 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         Focus.modes.forEachIndexed{i,t->FilterChip(i==choice,{choice=i},{Text(t)})}
                     }
+                    Text("Trace presets",style=MaterialTheme.typography.labelLarge)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        for((label,bits) in listOf("Power" to 12,"Electrical" to 7,"Capacity" to 24,"All" to 63,"Custom" to mask)){
+                            FilterChip(chosenMask==bits&&(label!="Custom"||mask !in listOf(12,7,24,63)),{chosenMask=bits},{Text(label)})
+                        }
+                    }
                     Text("Limits apply in Auto. Leave either side blank to follow the data.")
                     for(k in 0..5){
                         Text(Focus.names[k]+" · "+Focus.units[k])
@@ -546,7 +571,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
                 Row{
                     TextButton({fields.indices.forEach{fields[it]=""};choice=0}){Text("Clear limits")}
-                    Button({mode=choice;pins=limits;settings=false},enabled=(0..5).all{Focus.valid(limits[2*it],limits[2*it+1])}){Text("Apply")}
+                    Button({
+                        if(mask!=chosenMask){mask=chosenMask;solo=0;h.prefs.edit().putInt("graphMask",mask).apply()}
+                        mode=choice;pins=limits;settings=false
+                    },enabled=(0..5).all{Focus.valid(limits[2*it],limits[2*it+1])}){Text("Apply")}
                 }
             }
         }

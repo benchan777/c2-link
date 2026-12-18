@@ -105,7 +105,7 @@ fun mount(h:Home){
               Small("Wallpaper colors apply to controls. Readings keep their own colors.")
             }
             DrawerCard("Connection",Icons.Default.Refresh,if(h.prefs.getBoolean("auto",false))"Auto-connect on" else "Auto-connect off",{action{h.routes.show("Connection")}})
-            DrawerCard("Device",Icons.Default.Phone,"Alientek C2 Pro · "+ui.rate.removeSuffix(" ▾")){
+            DrawerCard("Device",Icons.Default.Phone,"Alientek C2 Pro · "+ui.rate){
               Small(ui.signal)
               Small(ui.lastOutput)
               if(h.prefs.contains("last")&&h.s?.running==false)TextButton({
@@ -114,7 +114,7 @@ fun mount(h:Home){
               }){Text("Forget saved meter")}
               if(ui.fresh)Small(Engine.fmt("%.2f SPS received",h.s?.e?.sps()?:0.0))
               TextButton({action{h.routes.show("Background recording")}}){Text("Battery settings")}
-              TextButton({action{h.chooseRate()}}){Text("Sample rate")}
+              RateMenu(h,ui.rate,true)
             }
             DrawerCard("Alerts",Icons.Default.Notifications,"Power, current and battery",{action{h.routes.show("Alerts")}})
             DrawerCard("Storage",Icons.Default.List,"Local recordings"){
@@ -198,7 +198,7 @@ fun mount(h:Home){
        }
        Small(ui.signal);Small(ui.lastOutput)
        HorizontalDivider(Modifier.padding(vertical=6.dp))
-       Small("Sampling · "+ui.rate.removeSuffix(" ▾"))
+       Small("Sampling · "+ui.rate)
        if(ui.fresh)Text(ui.readings[2]+" W") else Small(ui.status)
      }
      HorizontalDivider()
@@ -223,16 +223,16 @@ fun mount(h:Home){
      @Composable fun primary(modifier:Modifier){
        Column(modifier){
          Small(h.names[main])
-         Reading(ui.readings[main]+" "+h.units[main],full,MaterialTheme.typography.headlineMedium,ink[main],androidx.compose.ui.text.style.TextAlign.Start)
+         Reading(ui.readings[main]+" "+h.units[main],full,MaterialTheme.typography.headlineMedium.copy(fontWeight=FontWeight.SemiBold),ink[main],androidx.compose.ui.text.style.TextAlign.Start)
          Small("Session energy")
-         Reading(ui.energy,full,MaterialTheme.typography.titleLarge,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
+         Reading(ui.energy,full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
        }
      }
      @Composable fun electrical(modifier:Modifier){
        Column(modifier){
          for(i in 0..2)if(i!=main)Column(full.clickable{main=i}.heightIn(min=48.dp),horizontalAlignment=Alignment.End){
            Small(h.names[i])
-           Reading(ui.readings[i]+" "+h.units[i],full,MaterialTheme.typography.titleLarge,ink[i])
+           Reading(ui.readings[i]+" "+h.units[i],full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),ink[i])
          }
        }
      }
@@ -241,11 +241,6 @@ fun mount(h:Home){
        else Row(full.height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)){
           primary(Modifier.weight(1f));VerticalDivider();electrical(Modifier.weight(1.05f))
        }
-     }
-     Line{
-        Small("Accumulated charge")
-        Spacer(Modifier.weight(1f))
-        Text(Engine.fmt("%.3f mAh",engine?.all?.mah?:0.0),color=currentInk(),style=MaterialTheme.typography.titleMedium)
      }
      if(ui.activity.isNotEmpty())Line{
          Text("●  "+ui.activity,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium.copy(fontFeatureSettings="tnum"),
@@ -260,13 +255,12 @@ fun mount(h:Home){
        Text("Alientek C2 Pro",Modifier.weight(1f),color=outputInk(),style=MaterialTheme.typography.titleSmall)
        Small(if(live&&engine!=null)Engine.fmt("%.2f SPS received",engine.sps()) else ui.status)
      }
-     if(live)engine?.latest?.pd?.let{pd->
-       val fields=listOf(0,4,5).map{pd[it]}.filter{it.isNotBlank() && it!="—" && !it.contains("NA")}
-       if(fields.isNotEmpty())Small(fields.joinToString(" · "))
-     }
-     FilledTonalButton({h.routes.show("USB recordings")},full,contentPadding=PaddingValues(6.dp)){
-       OriginIcon("USB · meter storage")
-       Text(" Retrieve meter recordings via USB")
+     Line{
+       Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
+       TextButton({h.routes.show("USB recordings")},Modifier.semantics{contentDescription="Retrieve recordings from C2 Pro storage via USB"},contentPadding=PaddingValues(4.dp)){
+         OriginIcon("USB · meter storage")
+         Text(" Import via USB")
+       }
      }
    }
    Panel{
@@ -275,7 +269,7 @@ fun mount(h:Home){
        ui.recording->ui.recTitle.removePrefix("● ")+" · "+Engine.duration(engine?.rec?.elapsed?:0L)
        ui.activity.isNotEmpty()->ui.activity.substringBefore(" · Saved")
        else->ui.status
-      },ui.receiving||ui.recording&&live)
+      },ui.fresh&&engine?.paused==false)
      }
    Line{
      Button({h.s?.toggleRecord();h.refresh()},Modifier.weight(1.15f),enabled=ui.recordEnabled,contentPadding=PaddingValues(4.dp)){Text(ui.record)}
@@ -283,7 +277,7 @@ fun mount(h:Home){
         if(ui.pause=="Resume")Icon(Icons.Default.PlayArrow,ui.pause)
         else Text("Ⅱ",Modifier.clearAndSetSemantics{contentDescription=ui.pause},fontWeight=FontWeight.Bold)
      }
-     TextButton({if(h.s!=null)h.chooseRate()},contentPadding=PaddingValues(2.dp)){Text(ui.rate)}
+     RateMenu(h,ui.rate)
      var actions by remember{mutableStateOf(false)}
      Box{
        IconButton({actions=true}){Icon(Icons.Default.MoreVert,"Session actions")}
@@ -302,11 +296,13 @@ fun mount(h:Home){
        Text("USB Power Delivery",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
        Icon(if(details)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
      }
-     if(details)Text(ui.details)
+     if(details)PowerDelivery(if(live)engine?.latest else null)
    }
    Panel{
      Summary(points,ui.count.toLong(),engine?.all?.active?:0L,engine?.high?.get(2)?:0.0,live){
        engine?.let{e->
+         Small("Requested · "+ui.rate)
+         if(live)Small(Engine.fmt("Received · %.2f SPS over up to 6 s",e.sps()))
          Small("Bluetooth interruptions · "+e.breaks+" · "+Engine.duration(e.linkGap))
          Small("Other excluded time · "+Engine.duration((e.all.elapsed-e.all.active-e.linkGap).coerceAtLeast(0)))
        }
@@ -797,4 +793,54 @@ internal fun shortDuration(ms:Long):String{
         if(seconds>=60)append("${seconds/60%60}m ")
         append("${seconds%60}s")
     }
+}
+
+@Composable private fun RateMenu(h:Home,rate:String,drawer:Boolean=false){
+ var open by remember{mutableStateOf(false)}
+ Box{
+   TextButton({open=true},enabled=h.s!=null,contentPadding=PaddingValues(2.dp)){
+     Text(if(drawer)"Sample rate" else rate)
+     Icon(Icons.Default.ArrowDropDown,null)
+   }
+   DropdownMenu(open,{open=false}){
+     Engine.rates.forEachIndexed{i,v->
+       DropdownMenuItem(text={Text("$v SPS")},leadingIcon={if(rate=="$v SPS")Icon(Icons.Default.Check,"Selected")},
+         trailingIcon={Small("${Engine.periods[i]} ms")},onClick={
+           open=false
+           h.s?.rate=i
+           h.prefs.edit().putInt("rate",i).apply()
+           h.refresh()
+         })
+     }
+   }
+ }
+}
+
+private val fixedVoltage=Regex("""FIX:\s*([0-9]+(?:\.[0-9]+)?)\s*V""",RegexOption.IGNORE_CASE)
+private val fixedCurrent=Regex("""([0-9]+(?:\.[0-9]+)?)\s*A""",RegexOption.IGNORE_CASE)
+private fun Regex.amount(raw:String)=matchEntire(raw.trim())?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>0}
+internal fun contractLimit(pd:Array<String>):Double?{
+ val v=fixedVoltage.amount(pd[4])?:return null
+ val a=fixedCurrent.amount(pd[5])?:return null
+ return (v*a).takeIf{it.isFinite()}
+}
+internal fun pdSummary(pd:Array<String>)=listOf(
+ pd[0].replace(Regex("^PD(?=[0-9])"),"PD "),
+ fixedVoltage.amount(pd[4])?.let{"Fixed "+Engine.num(it)+" V"}?:pd[4],
+ fixedCurrent.amount(pd[5])?.let{Engine.num(it)+" A"}?:pd[5]
+).filter{it.isNotBlank()&&it!="—"}.joinToString(" · ").ifEmpty{"No PD details"}
+
+@Composable private fun PowerDelivery(sample:Engine.Sample?){
+ if(sample==null){Small("Waiting for live data");return}
+ val pd=sample.pd
+ Line{
+   cell("Protocol",pd[0])
+   cell("Reported PD power",pd[1])
+   cell("Fixed limit",contractLimit(pd)?.let{Engine.num(it)+" W"}?:"—",outputInk())
+ }
+ Line{cell("PD voltage",pd[4],voltageInk());cell("PD current",pd[5],currentInk())}
+ Line{cell("Source",pd[2]);cell("Position",pd[3])}
+ HorizontalDivider()
+ Text("Signal voltages",style=MaterialTheme.typography.labelLarge)
+ Line{listOf("D+","D−","CC1","CC2").forEachIndexed{i,name->cell(name,Engine.fmt("%.3f V",sample.line[i]))}}
 }
