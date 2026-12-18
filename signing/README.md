@@ -1,11 +1,45 @@
-# Release builds
+# Local releases
 
-Run `gh workflow run release.yml` on main. The default selector compares each platform with its own last successful build from this workflow. It searches the last 20 successful runs and rebuilds when there is no matching baseline. Force a particular target with `-f platform=mac`, `android` or `both`. Explicit targets bypass the comparison. Shared tests run on every dispatch. The two platform jobs can run concurrently. Android runs Robolectric Compose tests alongside Gradle and checks the optimized APK statically. Verify the signed build on the Pixel as described in android/ci/README.md. Only successful builds with passing checks are staged.
+Use this path by default. Neither a push nor a tag starts a build. Batch changes on main and build once when ready. No runner registration or GitHub Actions minutes are required. GitHub Releases is still the download host.
 
-The Mac caches exact compiler outputs for Swift and Objective-C separately. Changes to the compiler, SDK, build script or relevant sources invalidate those objects. Re-linking, packaging, native recovery tests and binary verification still run on cache hits. Android uses the Gradle setup action, task caching, parallel execution and incremental Kotlin compilation and configuration caching. Release builds shrink code and resources with R8. The mapping file is retained as a separate private CI artifact.
+## Plan and build
 
-## Signing host
+Use a clean checkout, Python 3.9+, Git, a C compiler and JDK 21. The shared tests use both C and Java. Use a full clone with tags for automatic selection. The GitHub CLI needs read access for planning and release write access only for publishing.
 
-Use a fresh private directory outside the checkout. Keep the checkout at the exact successful workflow commit. Set C2_TOOLS to the directory containing rcodesign, c2identity and droid if it differs from the parent of the checkout. Never commit keys or passwords.
+```sh
+python3 signing/local.py plan
+python3 signing/local.py build android --offline
+python3 signing/local.py build mac
+```
 
-Run `bash /path/to/c2-link/signing/prepare.sh RUN_ID vX.Y.Z`. The script verifies the workflow and staging commit, signs the selected platforms, checks the signatures and prepares packages. Create a private draft release for that tag at the same source commit. In a separate worktree based on that commit, add only TAG, SHA256SUMS and the listed ZIP or APK files under packages. Push the worktree as a new branch matching `signed-v*-upload`. The stage workflow verifies the signatures, checks draft status, uploads the assets and checks the downloaded copies. It never publishes the draft.
+Run the relevant build on each host. Omit the platform for automatic selection or choose `both` on a Mac with both toolchains. Explicit platform builds make no GitHub requests. Auto compares production files to the most recent published release containing each platform within the last 100 stable releases. Missing history triggers a build or a Git error for unreachable commits. Fetch missing history before continuing. Documentation, tests and packaging scripts alone do not require new app versions. Run an explicit build for test or packaging changes.
+
+- Android uses Gradle 9.4.1 and Android SDK 37. Set JAVA_HOME and ANDROID_HOME. Omit `--offline` to populate the dependency cache. Keep GRADLE_USER_HOME between builds. The build checks the Compose reports and screenshots, runs R8 and inspects the optimized APK. Keep the mapping file private.
+- Mac uses Apple Silicon and Xcode 26.1.1. Select Xcode through DEVELOPER_DIR. The native checks exercise merges, sync, Bluetooth cancellation and recovery. The build creates an ad hoc ZIP for local signing. A Mac can run this command directly without a GitHub runner or signing credentials.
+- The private cache defaults to `../c2-build-cache` relative to the checkout. Set C2_CACHE to an absolute location outside the repository to override it. The build prints the verified path. Source files and platform checks determine each cache key. Shared tests run on every build. Use `--rebuild` after toolchain changes. Keep each cache private and use one writer at a time.
+
+If using two hosts, copy the entire printed Mac cache subdirectory, including its checksum, into the same relative location under C2_CACHE on the signing host via a trusted channel. Use the same committed sources on both hosts. Checksums detect corruption, so only accept artifacts built on trusted hosts. No keys need to travel to the build machine.
+
+## Sign and verify
+
+Update version names and build numbers for the selected platforms before the build. Use the signing host with the existing C2_TOOLS directory containing rcodesign, c2identity and droid. Keep credentials outside Git. The host needs Bash, Python, OpenSSL with CMS, zip, unzip, shasum and Java. Example for a future combined version using an unused output directory:
+
+```sh
+python3 signing/local.py prepare both --tag v2.15.0 --out ../private-215
+```
+
+This is local only. It verifies cache hashes, signing identities, app versions, the Mac binary and Android launcher, then creates checksums. For a single app use `android` or `mac`. Keep the private output directory local. Only the ZIP, APK and SHA256SUMS are distributable. Test on hardware before publishing.
+
+## Publish only when requested
+
+Push the verified commit to main. Keep release notes outside the checkout or commit them before preparing. The following command creates a GitHub draft, downloads and compares each asset and publishes only after all checks pass.
+
+```sh
+python3 signing/local.py publish ../private-215 --notes ../notes.md
+```
+
+A failed upload or comparison can leave a draft. Inspect it before retrying. An existing tag blocks publication. Test the local tooling with `python3 signing/test_local.py`, which simulates the GitHub write operations.
+
+## Optional hosted fallback
+
+Only dispatch a workflow when explicitly needed. The Mac workflow consumes hosted minutes. Prefer building Android locally even if the Mac must use Actions. The manual Release builds workflow supports an explicit platform or the same automatic selection as local planning. Legacy `prepare.sh RUN_ID TAG` signs a successful hosted run in a fresh private directory. The legacy upload workflow is manual only and requires a signed upload branch and an existing draft. Normal releases skip both staging branches entirely.
