@@ -148,6 +148,7 @@ actor PreviewCache{
     }
 }
 struct Library:View {
+    @State private var windowVisible=true
     @EnvironmentObject private var desk:Desk
     @State private var syncFilter=0
     @State private var sourceFilter="All"
@@ -610,7 +611,9 @@ struct Library:View {
             Button("Delete",role:.destructive){remove()}
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
-        .task{
+        .background(WindowActivity(visible:$windowVisible))
+        .task(id:windowVisible){
+            guard windowVisible else{return}
             while !Task.isCancelled {
                 let path=activeGraphPath()
                 if !path.isEmpty,let i=rows.firstIndex(where:{$0.id==path}){
@@ -634,11 +637,13 @@ struct Library:View {
             c2action(118)
             var lastLocked=Set<String>()
             while !Task.isCancelled{
+              if !windowVisible{try? await Task.sleep(for:.seconds(1));continue}
               let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
               let visible=Set(paths)
-              rows.removeAll{!visible.contains($0.id)}
+              if rows.contains(where:{!visible.contains($0.id)}){rows.removeAll{!visible.contains($0.id)}}
               let active=Set(paths.filter{locked($0)})
-              selection.formIntersection(visible.subtracting(active))
+              let allowed=selection.intersection(visible.subtracting(active))
+              if selection != allowed{selection=allowed}
               if let editing,!visible.contains(editing){self.editing=nil}
               if let reference,!visible.contains(reference.id){self.reference=nil}
               let existing=Set(rows.map(\.id))

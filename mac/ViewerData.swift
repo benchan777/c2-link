@@ -1,0 +1,35 @@
+import Foundation
+
+// Immutable snapshot prefixes stay shared with in-flight exports and renders.
+// Only copy a bounded tail on append. Flatten once for an atomic export.
+struct ViewerCSV:Sendable {
+    private var chunks:[Data]
+    private(set) var count:Int
+    init(_ bytes:Data){chunks=[bytes];count=bytes.count}
+    var header:Data?{
+        guard let end=chunks[0].firstIndex(of:10) else{return nil}
+        return Data(chunks[0].prefix(through:end))
+    }
+    func appending(_ bytes:Data)->ViewerCSV{
+        var result=self
+        if let last=chunks.last,last.count+bytes.count<=16384 {
+            result.chunks[chunks.count-1].append(bytes)
+        }else{result.chunks.append(bytes)}
+        result.count+=bytes.count
+        return result
+    }
+    var data:Data{
+        if chunks.count==1{return chunks[0]}
+        var output=Data(capacity:count)
+        for chunk in chunks{output.append(chunk)}
+        return output
+    }
+}
+
+struct ViewerPosition:Codable,Equatable {
+    let start,left,span:Double
+    let following:Bool
+    func fits(_ origin:Double,_ duration:Double)->Bool {
+        start==origin && left>=origin && span>0 && left+span<=origin+duration+0.001
+    }
+}

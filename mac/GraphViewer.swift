@@ -69,12 +69,12 @@ final class Snapshot:@unchecked Sendable {
     let duration:Double
     let title:String
     let date:String
-    let meter:String,csv:Data
+    let meter:String,csv:ViewerCSV
     let total:C2Totals
-    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",metadata:(String,String,String,Data)?=nil){
+    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",metadata:(String,String,String,ViewerCSV)?=nil){
         if let metadata{(title,date,meter,csv)=metadata}else{
         meter=km ? "":info(2)
-        csv=km ? Data():(c2graphData().map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data())
+        csv=ViewerCSV(km ? Data():(c2graphData().map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data()))
         if km {
             title=meterTitle;date="KM003C · USB · Elapsed time"
         }else{
@@ -95,6 +95,10 @@ final class Snapshot:@unchecked Sendable {
     func nearest(_ t:Double)->Int{Int(c2nearest(ptr,t))}
 }
 
+private struct RenderRequest:Equatable {
+    let config:Projection
+    let samples:Int
+}
 private struct Projection:Equatable,Sendable{
     let bits,mode,width,divisions:Int
     let original:Bool
@@ -105,6 +109,7 @@ private struct Projection:Equatable,Sendable{
 }
 // A projection is filled synchronously by the C sampler and immutable after publication.
 private final class Traces:@unchecked Sendable {
+    let sampleCount:Int
     var lines=Array(repeating:Path(),count:6)
     var edges=Array(repeating:[CGPoint](),count:6)
     var axes=Array(repeating:C2Axis(),count:6)
@@ -125,6 +130,7 @@ private final class Traces:@unchecked Sendable {
     let config:Projection
     init(_ file:Snapshot,_ config:Projection){
         self.config=config
+        sampleCount=file.count
         let limits=config.pins.map{Double($0) ?? .nan}
         let ctx=Unmanaged.passUnretained(self).toOpaque()
         var result=axes
@@ -318,6 +324,12 @@ struct GraphViewer:View {
     let processed:Snapshot,original:Snapshot?
     let live:Bool
     @State private var following=false
+    @State private var windowVisible=true
+    @State private var resizing=false
+    @SceneStorage("recording.viewport.v1") private var savedPosition:Data?
+    private var position:ViewerPosition{
+        ViewerPosition(start:file.start,left:range.left,span:range.span,following:following)
+    }
     private func goLive(){
         following=true;cursor=file.count-1;range=WindowRange(left:file.start,span:file.duration)
         interval=nil;totals=nil
@@ -716,10 +728,16 @@ struct GraphViewer:View {
             strip(width,stripHeight)
         }.padding(10).background(panel,in:RoundedRectangle(cornerRadius:18))
         .overlay(RoundedRectangle(cornerRadius:18).stroke(Midnight.border))
-        .task(id:config){
+        // Keep the last projection scaled during resize. A nil request cancels
+        // queued work and the final dimensions trigger one fresh projection.
+        .task(id:windowVisible && !resizing ? RenderRequest(config:config,samples:file.count):nil){
+            guard windowVisible && !resizing else{return}
+            if chart?.config==config && chart?.sampleCount==file.count{return}
             let result=await worker.render(file,config)
             if !Task.isCancelled{chart=result}
-        }.task(id:nav){
+        }.task(id:windowVisible && !resizing ? RenderRequest(config:nav,samples:file.count):nil){
+            guard windowVisible && !resizing else{return}
+            if overview?.config==nav && overview?.sampleCount==file.count{return}
             let result=await worker.render(file,nav)
             if !Task.isCancelled{overview=result}
         }
@@ -821,7 +839,13 @@ struct GraphViewer:View {
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
         }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
+        .background(WindowActivity(visible:$windowVisible,resizing:$resizing))
         .navigationTitle(file.title)
+        .task(id:position){
+            let current=position
+            do{try await Task.sleep(for:.milliseconds(250))}catch{return}
+            if !Task.isCancelled{savedPosition=try? JSONEncoder().encode(current)}
+        }
         .onChange(of:file.count){_,_ in if following{goLive()}}
         .toolbar{
             ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){if let close{close()}else{dismiss()}}}
@@ -852,7 +876,8 @@ struct GraphViewer:View {
                     exportPNG(image,size:CGSize(width:1300,height:860))
                 }
             }.disabled(chart==nil)
-            Button("Inspector",systemImage:"sidebar.right"){detail.toggle()}
+            Toggle("Inspector",systemImage:"sidebar.right",isOn:$detail)
+                .toggleStyle(.button).help("Show or hide recording details")
             }
         }.inspector(isPresented:$detail){inspection}
         .focusable().focusEffectDisabled().focused($focused)
@@ -873,6 +898,10 @@ struct GraphViewer:View {
             return .handled
         }.onAppear{
             focused=true
+            if let savedPosition,let previous=try? JSONDecoder().decode(ViewerPosition.self,from:savedPosition),
+               !previous.following,previous.fits(file.start,file.duration){
+                setRange(previous.left,previous.span)
+            }
         }
     }
 }

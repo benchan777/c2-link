@@ -17,10 +17,13 @@ static unsigned long long stride=1,partial;
 // Copy only on explicit inspection. The writer continues rolling independently.
 static PlotBucket inspected[PLOT_CAP];
 static int inspectedCount;
+// Only invalidate geometry when the visible display data changes.
+static unsigned long long plotRevision;
+unsigned long long c2plotRevision(void){return plotRevision;}
 static unsigned int plotEpoch;
 unsigned int c2plotEpoch(void){return plotEpoch;}
 static void plotReset(void){
- inspectedCount=0;plotEpoch++;
+ inspectedCount=0;plotEpoch++;plotRevision++;
  headCount=tailCount=tailStart=0;
  stride=1;partial=0;
 }
@@ -33,6 +36,7 @@ static void mergeBucket(PlotBucket *a,PlotBucket b){
  }
 }
 static void plotAppend(double t,double clock,const double raw[3],int gap,double wh,double mah,int signal){
+ if(!inspectedCount)plotRevision++;
  double v[]={raw[0],raw[1],raw[2],wh,mah,signal<0?signal:NAN};
  int next=PLOT_HALF+(tailStart+tailCount)%PLOT_HALF;
  if(tailCount==PLOT_HALF){
@@ -56,7 +60,7 @@ static PlotBucket *liveBucket(int i){
  return plotBuckets+(i<headCount?i:PLOT_HALF+(tailStart+i-headCount)%PLOT_HALF);
 }
 void c2plotHold(int hold){
- if(!hold){inspectedCount=0;return;}
+ if(!hold){if(inspectedCount)plotRevision++;inspectedCount=0;return;}
  if(inspectedCount)return;
  inspectedCount=headCount+tailCount;
  for(int i=0;i<inspectedCount;i++)inspected[i]=*liveBucket(i);

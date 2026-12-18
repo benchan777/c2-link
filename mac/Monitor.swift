@@ -4,7 +4,24 @@ private let liveUnits=["V","A","W","Wh","mAh","dBm"]
 private let liveDigits=[4,4,3,6,3,0]
 private let liveNames=["Voltage","Current","Power","Energy","Charge","Signal"]
 
+// Owned by one synchronous canvas. Cursor position and colors never affect geometry.
+private final class LiveGeometry {
+    struct Key:Equatable {
+        let revision:UInt64
+        let size:CGSize
+        let start,span,inset:Double
+        let bits:Int
+        let scale:LiveScale
+    }
+    struct Shape {let line,fill:Path;let end:CGPoint?}
+    var shapes=[Int:Shape]()
+    var bounds=[Int:(Double,Double)]()
+    var key:Key? {
+        didSet{if oldValue != key{shapes.removeAll(keepingCapacity:true);bounds.removeAll(keepingCapacity:true)}}
+    }
+}
 struct LiveTraces:View{
+    @State private var geometry=LiveGeometry()
     var inset:Double {
         let font=NSFont.monospacedDigitSystemFont(ofSize:NSFont.smallSystemFontSize,weight:.regular)
         let sample=bits==32 ? "−100":bits & 4 != 0 ? "−0.0001 mW":"−0.000001"
@@ -82,6 +99,7 @@ struct LiveTraces:View{
             let start=end-span
             let first=c2plotBound(start,0),last=c2plotBound(end,1)-1
             let width=max(1,Double(size.width)-inset-14)
+            geometry.key=LiveGeometry.Key(revision:c2plotRevision(),size:size,start:start,span:span,inset:inset,bits:bits,scale:scale)
             let gap=gaps(&context,size,start,span,width,first,last)
             let selected=gap == nil ? inspection(pointer,start,span,width,first,last):nil
             let cross=selected.map{inset+width*(c2plot($0,0,0)-start)/span} ?? 0
@@ -99,9 +117,12 @@ struct LiveTraces:View{
                 let y=height*Double(lane)+9,h=max(1,height-18)
                 lane+=1
                 var low=Double.infinity,high = -Double.infinity
-                for i in first..<(last+1){
-                    let l=c2plot(i,channel,2),u=c2plot(i,channel,3)
-                    if l.isFinite && u.isFinite{low=min(low,l);high=max(high,u)}
+                if let saved=geometry.bounds[k]{(low,high)=saved}else{
+                    for i in first..<(last+1){
+                        let l=c2plot(i,channel,2),u=c2plot(i,channel,3)
+                        if l.isFinite && u.isFinite{low=min(low,l);high=max(high,u)}
+                    }
+                    geometry.bounds[k]=(low,high)
                 }
                 if k==5 && !low.isFinite{
                     context.draw(Text("Waiting for signal readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:y+h/2))
@@ -122,29 +143,36 @@ struct LiveTraces:View{
                     let label=abs(v)<step*1e-7 ? "0":milli ? String(format:"%.4g mW",v*1000):String(format:"%.6g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset-7,y:z),anchor:.trailing)
                 }
-                var path=Path()
-                var previousPoint:CGPoint?
-                for i in first..<(last+1){
-                    let x=inset+width*(c2plot(i,channel,0)-start)/span
-                    let reading=c2plot(i,channel,6)
-                    guard reading.isFinite else{previousPoint=nil;continue}
-                    let pt=CGPoint(x:x,y:level(reading))
-                    if let prev=previousPoint,c2plot(i,channel,4)==0{
-                        var band=Path()
-                        band.move(to:prev);band.addLine(to:pt)
-                        band.addLine(to:CGPoint(x:x,y:level(max(low,min(0,high)))));band.addLine(to:CGPoint(x:prev.x,y:level(max(low,min(0,high)))))
-                        band.closeSubpath();context.fill(band,with:.linearGradient(Gradient(colors:[inks[k].opacity(0.19),inks[k].opacity(0.015)]),startPoint:CGPoint(x:0,y:y),endPoint:CGPoint(x:0,y:y+h)))
+                let shape:LiveGeometry.Shape
+                if let saved=geometry.shapes[k]{shape=saved}else{
+                    var path=Path(),band=Path()
+                    var previousPoint:CGPoint?
+                    for i in first..<(last+1){
+                        let x=inset+width*(c2plot(i,channel,0)-start)/span
+                        let reading=c2plot(i,channel,6)
+                        guard reading.isFinite else{previousPoint=nil;continue}
+                        let pt=CGPoint(x:x,y:level(reading))
+                        if let prev=previousPoint,c2plot(i,channel,4)==0{
+                            band.move(to:prev);band.addLine(to:pt)
+                            band.addLine(to:CGPoint(x:x,y:level(max(low,min(0,high)))));band.addLine(to:CGPoint(x:prev.x,y:level(max(low,min(0,high)))))
+                            band.closeSubpath()
+                        }
+                        if previousPoint==nil || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
+                        if c2plot(i,channel,5)<c2plot(i,channel,0){
+                            path.move(to:CGPoint(x:x,y:level(c2plot(i,channel,2))))
+                            path.addLine(to:CGPoint(x:x,y:level(c2plot(i,channel,3))))
+                            path.move(to:pt)
+                        }
+                        previousPoint=pt
                     }
-                    if previousPoint==nil || c2plot(i,channel,4)>0{path.move(to:pt)}else{path.addLine(to:pt)}
-                    if c2plot(i,channel,5)<c2plot(i,channel,0){
-                        path.move(to:CGPoint(x:x,y:level(c2plot(i,channel,2))))
-                        path.addLine(to:CGPoint(x:x,y:level(c2plot(i,channel,3))))
-                        path.move(to:pt)
-                    }
-                    previousPoint=pt
-                    if i==last{context.fill(Path(ellipseIn:CGRect(x:x-3,y:pt.y-3,width:6,height:6)),with:.color(inks[k]))}
+                    shape=LiveGeometry.Shape(line:path,fill:band,end:previousPoint)
+                    geometry.shapes[k]=shape
                 }
-                context.stroke(path,with:.color(inks[k]),lineWidth:1.7)
+                context.fill(shape.fill,with:.linearGradient(Gradient(colors:[inks[k].opacity(0.19),inks[k].opacity(0.015)]),startPoint:CGPoint(x:0,y:y),endPoint:CGPoint(x:0,y:y+h)))
+                if let p=shape.end{
+                    context.fill(Path(ellipseIn:CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(inks[k]))
+                }
+                context.stroke(shape.line,with:.color(inks[k]),lineWidth:1.7)
                 if let selected{
                     let v=c2plot(selected,channel,6)
                     if v.isFinite{
@@ -161,10 +189,9 @@ struct LiveTraces:View{
                     context.draw(Text(gap).font(.callout.monospacedDigit()),at:CGPoint(x:box.midX,y:box.midY))
                 }
                 if let selected{tooltip(&context,size,selected,cross)}
-                var j=first
                 for tick in 0...4{
                     let t=start+span*Double(tick)/4
-                    while j<last && c2plot(j,0,0)<t{j+=1}
+                    let j=min(last,max(first,c2plotBound(t,0)))
                     let stamp=c2plot(j,0,1)+t-c2plot(j,0,0)
                     context.draw(Text(clock(stamp)).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset+width*Double(tick)/4,y:size.height-7),anchor:tick==4 ? .trailing:tick==0 ? .leading:.center)
                 }
@@ -235,6 +262,7 @@ struct MonitorPage:View{
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
     @State private var heldFraction:Double?
+    @State private var visible=true
     @State private var pointer:Double?
     @State private var inspecting:Double?
     @State private var pinned:Double?
@@ -405,9 +433,10 @@ struct MonitorPage:View{
             Picker("Y-axis scale · "+scale.rawValue,selection:$scale){
                 ForEach(LiveScale.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
             }
+            Divider()
             rangePicker
             if UserDefaults.standard.bool(forKey:"AdvancedRecording"){
-                Button("Export graph…"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
+                Button("Export graph…",systemImage:"square.and.arrow.up"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
             }
         }
     }
@@ -537,7 +566,8 @@ struct MonitorPage:View{
     var body:some View{
         GeometryReader{geo in
             ScrollView{
-                TimelineView(.periodic(from:.now,by:0.25)){ctx in
+                WindowActivity(visible:$visible).frame(width:0,height:0)
+                TimelineView(.animation(minimumInterval:0.25,paused:!visible)){ctx in
                     let recording=flag(1)
                     VStack(alignment:.leading,spacing:16){
                         let fresh=c2live() != 0

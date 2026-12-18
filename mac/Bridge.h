@@ -34,6 +34,7 @@ void c2plotHold(int hold);
 int c2plotCount(void);
 double c2plot(int i,int k,int field);
 int c2rssi(void);
+unsigned long long c2plotRevision(void);
 unsigned int c2plotEpoch(void);
 int c2plotBound(double time,int upper);
 void *kmSeries(const char *csv);

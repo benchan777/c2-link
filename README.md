@@ -1,4 +1,4 @@
-# C2 Link · macOS and Android 2.20
+# C2 Link · macOS and Android
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. It also imports completed POWER-Z KM003C recordings over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 

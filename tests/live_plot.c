@@ -29,6 +29,7 @@ int main(void){
  assert(isnan(c2plot(plotCount-1,5,6)));
  assert(c2plot(plotCount-2,5,6)==-75);
  unsigned int epoch=c2plotEpoch();
+ unsigned long long revision=c2plotRevision();assert(revision==100000);
  assert(c2plotBound(-1,0)==0&&c2plotBound(10001,1)==plotCount);
  for(int i=0;i<plotCount;i++){
   double t=c2plot(i,0,0);
@@ -38,8 +39,11 @@ int main(void){
  double end=c2plot(plotCount-1,0,0),v[]={5,1,5};
  for(int i=0;i<PLOT_CAP;i++)plotAppend(10001+i,10001+i,v,0,0,0,-70);
  assert(c2plotCount()==plotCount&&c2plot(plotCount-1,0,0)==end);
+ assert(revision==c2plotRevision());
  c2plotHold(0);assert(c2plot(c2plotCount()-1,0,0)>end);
+ assert(revision!=c2plotRevision());revision=c2plotRevision();
  c2plotHold(1);
  plotReset();assert(c2plotCount()==0&&isnan(c2plot(0,0,0)));
+ assert(revision!=c2plotRevision());
  assert(epoch!=c2plotEpoch()&&c2plotBound(0,1)==0);
 }

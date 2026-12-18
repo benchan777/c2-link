@@ -19,7 +19,7 @@ extension Snapshot {
         let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
         let title=names?[path] ?? url.deletingPathExtension().lastPathComponent
         let date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.formatted()) ?? ""
-        return Snapshot(p,metadata:(title,date,detail,csv))
+        return Snapshot(p,metadata:(title,date,detail,ViewerCSV(csv)))
     }
     func growing(_ path:String)throws->Snapshot{
         let reader=try FileHandle(forReadingFrom:URL(fileURLWithPath:path))
@@ -28,10 +28,10 @@ extension Snapshot {
         guard var suffix=try reader.readToEnd(),!suffix.isEmpty else{return self}
         guard let end=suffix.lastIndex(of:10) else{return self}
         suffix=Data(suffix.prefix(through:end))
-        guard let newline=csv.firstIndex(of:10) else{throw CocoaError(.fileReadCorruptFile)}
-        let text=String(decoding:Data(csv.prefix(through:newline))+suffix,as:UTF8.self)
+        guard let header=csv.header else{throw CocoaError(.fileReadCorruptFile)}
+        let text=String(decoding:header+suffix,as:UTF8.self)
         guard let p=c2appendSnapshot(ptr,text) else{throw CocoaError(.fileReadCorruptFile)}
-        return Snapshot(p,metadata:(title,date,meter,csv+suffix))
+        return Snapshot(p,metadata:(title,date,meter,csv.appending(suffix)))
     }
     @MainActor func saveCopy(){
         let panel=NSSavePanel()
@@ -39,7 +39,7 @@ extension Snapshot {
         guard panel.runModal() == .OK,let url=panel.url,!CsvStore.active(url.path) else{return}
         Task{
             do{
-                try await Task.detached{[csv] in try csv.write(to:url,options:.atomic)}.value
+                try await Task.detached{[csv] in try csv.data.write(to:url,options:.atomic)}.value
                 c2rememberExport(url.path,meter)
             }catch{NSApp.presentError(error)}
         }
@@ -53,6 +53,7 @@ struct ViewerHost:View {
     @State private var meter:KMFile?
     @State private var message=""
     @State private var live=false
+    @State private var visible=true
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         VStack(spacing:0){
@@ -61,6 +62,7 @@ struct ViewerHost:View {
             else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live)}
             else if message.isEmpty{ProgressView()}
         }.frame(minWidth:760,minHeight:580).tint(aqua)
+        .background(WindowActivity(visible:$visible))
         .task(id:key){
             let path=CsvStore().recent.first{viewerKey($0)==key}
             snapshot=desk.pending.removeValue(forKey:key)
@@ -83,6 +85,7 @@ struct ViewerHost:View {
                 do {
                     try await Task.sleep(for:.seconds(1))
                     let current=activeGraphPath()==path
+                    if current && !visible{continue}
                     let previous=snapshot
                     let next=try await Task.detached(priority:.utility){
                         if let previous{return try previous.growing(path) as Snapshot?}

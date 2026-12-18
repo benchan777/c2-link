@@ -37,12 +37,27 @@ func clockText(_ milliseconds:Double)->String{
     }
     func applicationWillTerminate(_ notification:Notification){c2finish()}
 }
+@MainActor final class PowerLabel:ObservableObject {
+    @Published var text=""
+}
+private struct MenuReading:View {
+    @ObservedObject var power:PowerLabel
+    var body:some View{
+        HStack{Image(systemName:"bolt.fill");if !power.text.isEmpty{Text(power.text).readingColumn(78)}}
+    }
+}
 @MainActor final class Desk:ObservableObject {
     @Published var page:Int32=0
     var storageOrigin:Int32=0
     var primaryPage:Int32{page==1 ? storageOrigin:page}
     @Published var status="Offline"
-    @Published var power=""
+    let power=PowerLabel()
+    private var heartbeat:AnyCancellable?
+    init(){
+        // One app-lifetime timer also covers closed or minimized windows.
+        heartbeat=Timer.publish(every:0.15,tolerance:0.015,on:.main,in:.common).autoconnect()
+            .sink{[weak self] _ in self?.sync()}
+    }
     @Published var usb=false
     @Published var opening=false
     @Published var problem=""
@@ -73,7 +88,7 @@ func clockText(_ milliseconds:Double)->String{
         if problem.isEmpty && !info(7).isEmpty{problem=info(7);c2action(107)}
         let watts=c2power()
         let label=watts.isFinite ? num(watts,2)+" W":""
-        if power != label{power=label}
+        if power.text != label{power.text=label}
         let limit=UserDefaults.standard.double(forKey:"limitW")
         let minimum=UserDefaults.standard.double(forKey:"lowCurrentA")
         let low=minimum>0 && c2live() != 0 && abs(c2metric(0,1))<minimum
@@ -123,8 +138,7 @@ func clockText(_ milliseconds:Double)->String{
             Button("Settings…"){openWindow(id:"main");desk.go(3);NSApp.activate()}
             Button("Quit C2 Link"){NSApp.terminate(nil)}
         }label:{
-            HStack{Image(systemName:"bolt.fill");if !desk.power.isEmpty{Text(desk.power).readingColumn(78)}}
-            .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()){_ in desk.sync()}
+            MenuReading(power:desk.power)
         }
     }
 }
@@ -238,7 +252,6 @@ struct Workspace:View{
             guard let url=urls.first,url.isFileURL,url.pathExtension.lowercased()=="csv" else{return false}
             c2open(url.path);return true
         }
-.onReceive(Timer.publish(every:0.15,on:.main,in:.common).autoconnect()){_ in desk.sync()}
         .alert("Quit C2 Link?",isPresented:$lifecycle.quit){
             Button("Cancel",role:.cancel){NSApp.reply(toApplicationShouldTerminate:false)}
             Button("Quit",role:.destructive){c2action(116);NSApp.reply(toApplicationShouldTerminate:!flag(16))}
