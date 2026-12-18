@@ -65,6 +65,7 @@ class Routes {
     }
     if(r.message.isNotEmpty())AlertDialog(onDismissRequest={r.message=""},text={Text(r.message)},confirmButton={TextButton({r.message=""}){Text("OK")}})
     val title=r.title
+    val resetTarget=remember(title){if(title=="Reset session")h.s?.e else null}
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
     if(title=="Recording sync"){SyncSheet(h,::close);return}
@@ -85,7 +86,7 @@ class Routes {
             when(title){
                 "Quit"->Text("Quitting ends monitoring and closes the CSV.")
                 "Disconnect"->Text("Disconnect and finish recording?")
-                "Reset session"->Text("Close the current CSV and start a paused session? Saved recordings stay available.")
+                "Reset session"->Text("Close the current CSV and clear the graph and totals? Pending idle time and unconfirmed activity may be omitted. Monitoring continues on the same connection.")
                 "Bluetooth"->{
                     LinearProgressIndicator(Modifier.fillMaxWidth());Text(r.scan);Small("Enable Bluetooth on the meter and close other meter apps.")
                     r.devices.entries.sortedByDescending{r.ranks[it.key]?:0}.forEach{(id,name)->Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.heightIn(min=52.dp)){
@@ -115,7 +116,13 @@ class Routes {
                 when(title){
                     "Quit"->{h.s?.stop("Disconnected");if(h.s?.gate?.failed!=true)h.finishAndRemoveTask()}
                     "Disconnect"->h.s?.stop("Disconnected")
-                    "Reset session"->if(h.s?.testing==false){h.s.reset();h.refresh()}else h.say("Wait for the meter test to finish.")
+                    "Reset session"->h.s?.let{service->
+                        when{
+                            service.e!==resetTarget->h.say("The session changed. Review the current session before resetting.")
+                            service.testing||service.e.recording->h.say("Finish the meter test or manual recording first.")
+                            else->{service.reset();h.refresh();if(service.e===resetTarget)h.say("Save failed. Check storage and retry.")}
+                        }
+                    }
                     "Edit label"->file?.let{f->h.prefs.edit().putString("label:"+f.name,label.trim().takeIf{it.isNotEmpty()}).apply();Synology.renamed(f)}
                     "Delete"->file?.let {f->
                         if(!h.isOpen(f)&&Synology.delete(f)){
@@ -125,7 +132,7 @@ class Routes {
                         }else h.say("This file is open or unavailable.")
                     }
                 }
-            }){Text(if(title=="Edit label")"Save" else title)}
+            }){Text(if(title=="Edit label")"Save" else if(title=="Reset session")"Save and Reset" else title)}
         }
     })
 }
@@ -183,7 +190,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
     var armed by rememberSaveable{mutableStateOf(h.prefs.getBoolean("ActivityEnabled",false))}
     var discard by rememberSaveable{mutableStateOf(!h.prefs.getBoolean("KeepIdle",false))}
     val fields=remember{activityKeys.mapIndexed{i,k->if(i==0)h.prefs.getString(k,"0.1")!! else h.prefs.getInt(k,activityDefaults[i].toInt()).toString()}.toMutableStateList()}
-    val manual=h.model.state.collectAsState().value.recording
+    val ui=h.model.state.collectAsState().value
+    val manual=ui.recording
+    var advanced by remember{mutableStateOf(h.prefs.getBoolean("AdvancedRecording",false))}
     val keys=listOf("lo","hi","w","a")
     val labels=listOf("Low battery (%)","High battery (%)","High power (W)","Low current (A)")
     val values=remember{keys.map{h.prefs.getFloat(it,0f).takeIf{v->v>0}?.toString().orEmpty()}.toMutableStateList()}
@@ -226,19 +235,33 @@ private fun parseSetting(i:Int,raw:String):Double?{
     Column(full,verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(section=="Settings"){
               Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
-                SettingSwitch("Automatic recording",armed,!manual){if(setActivity(it))undo=null}
-                Small(if(manual)"Stop manual CSV before arming." else "Starts above ${fields[0]} W for ${fields[1]} s · stops after ${fields[2]} s idle.")
-                ActivityOptions(0..0,fields,::update)
+                SettingSwitch("Automatic idle detection",armed,!manual){if(setActivity(it))undo=null}
+                Small(if(manual)"Stop manual CSV before arming." else if(!armed)"Continuous recording includes idle time. Background recording is controlled separately." else "Starts above ${fields[0]} W for ${fields[1]} s · stops after ${fields[2]} s idle.")
+                if(armed)ActivityOptions(0..0,fields,::update)
               }
-              Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
+              if(armed)Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 HorizontalDivider();Title("Timing")
                 Small("Short pauses stay in the recording. Timeout saves the recording and clears live totals.")
                 ActivityOptions(1..2,fields,::update)
               }
-              Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
+              if(armed)Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 HorizontalDivider();Title("Recording buffers")
                 ActivityOptions(3..4,fields,::update)
                 SettingSwitch("Discard idle-only recordings",discard){discard=it;h.prefs.edit().putBoolean("KeepIdle",!it).apply();undo=null}
+              }
+              HorizontalDivider()
+              val held=h.s?.manualHold==true
+              SettingSwitch("Advanced recording controls",advanced,!held&&!manual&&ui.pause!="Resume"){
+                advanced=it;h.prefs.edit().putBoolean("AdvancedRecording",it).apply()
+              }
+              if(advanced||manual||held||ui.pause=="Resume"){
+                Small("Manual recording ends the current session. Resume session recording after stopping. Pause suspends capture.")
+                TextButton({h.s?.toggleRecord();h.refresh()},enabled=ui.recordEnabled){Text(if(manual)"Stop manual recording" else "Save and start manual")}
+                if(held&&!manual)TextButton({h.s?.reset();h.refresh()}){Text("Resume session recording")}
+                TextButton({h.s?.pause();h.refresh()},enabled=ui.pauseEnabled){Text(ui.pause)}
+                TextButton({
+                  try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
+                }){Text("Export session")}
               }
             }
             if(section=="Connection"){

@@ -45,7 +45,7 @@ class MonitorModel:ViewModel(){
             record=if(e.recording)"Stop manual recording" else "Start manual recording",pause=if(e.paused)"Resume" else "Pause",
             energy=if(e.all.count>0)Engine.fmt("%.6f Wh",e.all.wh) else "—",count=e.all.count.toInt(),session=h.totals(e.all),rec=h.totals(e.rec),recTitle=when{!e.recording->"Last recording";e.paused->"Recording paused";else->"● Manual CSV"},
             recording=e.recording,
-            connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.restorePending && !s.gate.active && !s.gate.failed && (!e.paused||e.recording)
+            connectEnabled=true,rateEnabled=true,pauseEnabled=active,recordEnabled=active && !s.restorePending && !s.gate.failed && (!e.paused||e.recording)
         )
     }
 }

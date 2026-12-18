@@ -76,14 +76,13 @@ private fun DrawScope.tick(m:TextMeasurer,s:String,x:Float,y:Float,color:Color){
     Column(Modifier.fillMaxWidth()){
         if(frozen!=null)Line{
             Small(Engine.fmt("Inspecting · %.1f s",(v?.span?:60000.0)/1000.0),Modifier.weight(1f))
-            TextButton({frozen=null}){Text("Go live")}
+            TextButton({frozen=null}){Text("Latest")}
         }else{
             Line{
                 for(n in listOf(15,30,60)){
                     FilterChip(range==n,{range=n;h.prefs.edit().putInt("rangeSec",n).apply()},{Text("${n}s")},Modifier.weight(1f))
                 }
             }
-            if(h.s?.fresh()==true)Small(Engine.fmt("%.2f SPS received",h.s.e.sps()))
         }
         Canvas(Modifier.fillMaxWidth().height(168.dp).pointerInput(range){
             fun freeze():Review? {

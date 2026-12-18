@@ -66,6 +66,11 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    }
   }
   Spacer(Modifier.weight(1f))
+  if(live&&controls!=null){
+   IconButton({h.routes.show("Reset session")},enabled=!controls.recording&&(controls.count>0||controls.failed)){
+    Icon(Icons.Default.Refresh,if(controls.failed)"Retry save and reset" else "Save and reset session")
+   }
+  }
   if(live&&!multi){
    FilledTonalIconButton({large=!large},shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp)){
     Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph",Modifier.size(22.dp))
@@ -104,8 +109,11 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
  if(!expanded)return
  if(multi){LiveGraph(h);return}
- key(metric,range){
-  val end=points.lastOrNull()?.t?:0L
+ key(metric,range,large){
+  val incoming by rememberUpdatedState(points)
+  var held by remember{mutableStateOf<List<Engine.Point>?>(null)}
+  val snapshot=held?:points
+  val end=snapshot.lastOrNull()?.t?:0L
   val duration=if(range==0)max(1000L,end) else if(range<0)-range*1000L else range*60000L
   var selected by remember{mutableStateOf<Engine.Point?>(null)}
   var zoom by remember{mutableDoubleStateOf(1.0)}
@@ -113,9 +121,10 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   val span=duration/zoom
   val right=min(end,anchor?:end)
   val left=right-span
-  val visible=remember(points,left,span){points.filter{it.t>=left&&it.t<=right&&it.v[metric].isFinite()}}
+  val visible=remember(snapshot,left,span){snapshot.filter{it.t>=left&&it.t<=right&&it.v[metric].isFinite()}}
   val data by rememberUpdatedState(visible)
   val last by rememberUpdatedState(end)
+  val currentDuration by rememberUpdatedState(duration)
   val widthMs by rememberUpdatedState(span)
   val tint=colors[metric]
   val labels=rememberTextMeasurer()
@@ -138,6 +147,8 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   val margin by rememberUpdatedState(remember(labels,ticks,labelStyle,density){
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
+  var lastTap by remember{mutableLongStateOf(-1000L)}
+  fun follow(){anchor=null;selected=null;zoom=1.0;held=null}
   Canvas(full.height(if(large)320.dp else if(LocalConfiguration.current.screenHeightDp<820)164.dp else 200.dp).pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
@@ -150,19 +161,25 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
      val d=p.position-down.position
      if(!drag&&event.changes.size==1&&abs(d.y)>max(abs(d.x),viewConfiguration.touchSlop))break
      if(event.changes.size>1){
-      drag=true;pinch=true;selected=null
+      drag=true;pinch=true;selected=null;held=null
       val center=fraction(event.calculateCentroid().x)
       if(center.isFinite()){
        val fixed=(anchor?:last)-(1-center)*widthMs
-       zoom=(zoom*event.calculateZoom()).coerceIn(1.0,duration/1000.0)
-       val w=duration/zoom
+       zoom=(zoom*event.calculateZoom()).coerceIn(1.0,currentDuration/1000.0)
+       val w=currentDuration/zoom
        anchor=(fixed+(1-center)*w).toLong().coerceIn(min(last,w.toLong()),last)
       }
      }else if(!pinch&&(abs(d.x)>viewConfiguration.touchSlop||!p.pressed)){
       drag=true
       val target=(anchor?:last)-(1-fraction(p.position.x))*widthMs
       selected=data.minByOrNull{abs(it.t-target)}
-      if(live&&anchor==null)anchor=last
+      if(live&&held==null){// Preview compaction can change split flags in the original points.
+       held=incoming.map{q->Engine.Point(q.t,q.v[0],q.v[1],q.v[2],q.v[3],q.v[4],q.split).also{it.v[5]=q.v[5]}}
+       anchor=anchor?:last}
+      if(!p.pressed&&abs(d.x)<viewConfiguration.touchSlop){
+       if(p.uptimeMillis-lastTap<viewConfiguration.doubleTapTimeoutMillis){follow();lastTap=-1000L}
+       else lastTap=p.uptimeMillis
+      }
      }
      if(drag)event.changes.forEach{it.consume()}
     }while(event.changes.any{it.pressed})
@@ -213,7 +230,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   }
   if(anchor!=null||selected!=null||zoom!=1.0)Line{
    Small(selected?.let{Engine.duration(it.t)+" · "+formatValue(it.v[metric],metric)}?:"Pinch to zoom · drag to inspect",Modifier.weight(1f))
-   TextButton({anchor=null;selected=null;zoom=1.0}){Text(if(live)"Go live" else "Fit")}
+   TextButton({follow()}){Text(if(live)"Latest" else "Fit")}
   }
  }
 }

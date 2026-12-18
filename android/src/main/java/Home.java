@@ -39,7 +39,7 @@ public class Home extends androidx.activity.ComponentActivity {
   public void onServiceDisconnected(ComponentName n){s=null;}
  };
  public void onCreate(Bundle saved){
-  super.onCreate(saved);prefs=getSharedPreferences("c2",0);
+  super.onCreate(saved);prefs=getSharedPreferences("c2",0);Monitor.initializeMode(prefs);
   if(saved!=null)pendingReport=saved.getString("report");
   if(saved!=null)routes.setGraphPath(saved.getString("graph",""));
   if((saved!=null&&saved.getBoolean("km"))||(saved==null&&android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(getIntent().getAction())))routes.show("KM003C");

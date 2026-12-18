@@ -1,6 +1,6 @@
 # Automatic recording on the Alientek C2 Pro
 
-Automatic recording is off by default. Choose **Settings → Recording activity** on Mac or **Menu → Recording activity** on Android. Valid changes save automatically. **Short sessions** sets a 2-second confirmation and a 15-second idle timeout while preserving the threshold and buffers. You can undo this preset. To archive only detected activity, enable the setting before connecting or reset the session and resume after enabling it.
+Automatic idle detection starts enabled on new installs. Existing choices are preserved. Choose **Settings → Recording activity** on either platform. Valid changes save automatically. **Short sessions** sets a 2-second confirmation and a 15-second idle timeout while preserving the threshold and buffers. Turn detection off to record continuously from the first sample, including zero watts. On Mac, keep local storage enabled for continuous recording. Android background recording controls whether capture continues after leaving the app.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
@@ -15,11 +15,11 @@ Custom durations accept seconds or m:ss. A decimal comma or point works for thre
 
 ## Controls and ownership
 
-- **Record CSV** while waiting cancels the automatic candidate and disarms detection. The first new sample starts the manual file. Idle time does not stop a manual file. When an automatic file is active, use **Stop automatic** before starting a manual file.
-- **Stop automatic** closes the committed file and disarms detection. The deferred tail is omitted. To rearm, turn automatic recording back on in Settings. Normal idle timeout rearms automatically.
-- **Pause** holds the recording. Resume removes deliberate pause time and breaks the integration interval. **Reset** ends the current automatic recording, clears the session and leaves monitoring paused. Resume is required even when automatic recording is enabled. On Mac finish an open manual CSV before resetting.
+- **Save and Reset** closes the committed file and clears the graph and totals after confirmation. Pending idle time and unconfirmed activity can be omitted. The connection stays open. The next sample starts a fresh session under the selected policy. Stop manual recording first.
+- **Latest** releases an inspection. Inspection and graph range changes leave capture running.
+- **Advanced recording controls** under Recording activity provide manual recording, pause and export. Starting manual capture ends the previous session. Manual recording begins with the next sample and runs through idle periods. After stopping, use **Resume session recording** to rearm. Pause removes deliberate pause time and breaks the integration interval.
 - **Disconnect** ends the automatic run. The preference stays enabled for the next connection. Unexpected same-device reconnect keeps the gate in memory and breaks the interval. Only live measurement responses advance timing. Scans, RSSI, USB imports and playback cannot trigger it.
-- If saving fails, free space and use the retry control before quitting. Pending data is volatile. Retry finishes retained rows and stops automatic capture. Readings arriving during an unresolved storage failure are not added to that recording.
+- If saving fails, free space and use the retry control before quitting. Pending data is volatile. Retry finishes retained rows and starts a fresh session. Readings arriving during an unresolved storage failure are not added to that recording.
 
 ## Measurements and storage
 
@@ -44,6 +44,6 @@ A private checkpoint identifies the meter and file and tracks its byte count, ch
 
 1. Scan, cancel and rescan. Choose the intended meter and verify RSSI. Confirm unrelated devices fail model verification.
 2. Start at idle. Apply a load for 10 seconds, remove it briefly, then resume. Verify one file. Wait beyond the timeout and repeat. Verify two files.
-3. Pause, resume, interrupt Bluetooth, reconnect, reset and verify that the new session stays paused. Check exported timestamps and compare Wh and mAh with the viewer.
+3. Pause, resume, interrupt Bluetooth, reconnect, reset and verify that the next sample starts a fresh session without Resume. Check exported timestamps and compare Wh and mAh with the viewer.
 4. Repeat with the Pixel screen locked and after Mac sleep. Check recovery after storage exhaustion and after an OS service restart. Compare with a known load overnight.
 5. Import each USB slot and verify that the originals and manual recording workflow remain intact.

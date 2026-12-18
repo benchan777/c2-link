@@ -51,13 +51,13 @@ fun mount(h:Home){
     var wallpaper by rememberSaveable { mutableStateOf(h.prefs.getBoolean("wallpaper",true)) }
     val dark=theme==2 || (theme==0 && isSystemInDarkTheme())
     val drawerScroll=rememberScrollState()
-    fun recordingHint()=h.prefs.getString("Threshold","0.1")+" W · "+h.prefs.getInt("Timeout",120)+" s idle"
+    fun recordingHint()=if(!h.prefs.getBoolean("ActivityEnabled",true))"Continuous recording" else h.prefs.getString("Threshold","0.1")+" W · "+h.prefs.getInt("Timeout",120)+" s idle"
     var activityHint by remember{mutableStateOf(recordingHint())}
     var autoConnect by remember{mutableStateOf(h.prefs.getBoolean("auto",false))}
     DisposableEffect(h){
         val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{prefs,key->
             when(key){
-                "Threshold","Timeout"->activityHint=recordingHint()
+                "ActivityEnabled","Threshold","Timeout"->activityHint=recordingHint()
                 "auto"->autoConnect=prefs.getBoolean("auto",false)
             }
         }
@@ -249,9 +249,12 @@ fun mount(h:Home){
 @Composable private fun MonitorPage(h:Home,ui:MonitorState,usb:Boolean,settings:()->Unit){
  val ink=listOf(voltageInk(),currentInk(),outputInk())
  var main by rememberSaveable{mutableIntStateOf(2)}
- var details by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
+ var rememberDetails by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
 
  val engine=h.s?.e
+ val hasContract=engine?.latest?.pd?.let{pdSummary(it)!="No PD details"}==true
+ var signals by remember(hasContract){mutableStateOf(false)}
+ val details=if(hasContract)rememberDetails else signals
  val points=remember(engine,ui.count){engine?.preview?.snapshot(true).orEmpty()}
  val origin=remember(engine,ui.count){System.currentTimeMillis()-(engine?.all?.elapsed?:0L)}
  val live=ui.readings[2]!="—"
@@ -301,10 +304,10 @@ fun mount(h:Home){
      }
    }
    if(live)Panel{
-     Row(full.clickable{details=!details;h.prefs.edit().putBoolean("showDetails",details).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+     Row(full.clickable{if(hasContract){rememberDetails=!details;h.prefs.edit().putBoolean("showDetails",rememberDetails).apply()}else signals=!signals}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
        Column(Modifier.weight(1f)){
          Text("USB Power Delivery",style=MaterialTheme.typography.titleSmall)
-         if(!details&&live)engine?.latest?.pd?.let{pd->
+         if(!details&&live&&hasContract)engine?.latest?.pd?.let{pd->
            Small(pdSummary(pd)+(contractLimit(pd)?.let{" · "+Engine.num(it)+" W limit"}?:""))
          }
        }
@@ -899,38 +902,19 @@ internal fun shortDuration(ms:Long):String{
 
 @Composable internal fun SessionActions(h:Home,ui:MonitorState,scale:Int,multi:Boolean,changeScale:(Int)->Unit,window:Int,choose:(Int)->Unit,settings:()->Unit){
  var menu by remember{mutableStateOf("")}
- val auto=ui.activity.isNotEmpty()&&!ui.recording
  Box{
-   IconButton({menu="main"}){Icon(Icons.Default.MoreVert,"Session actions")}
+   IconButton({menu="main"}){Icon(Icons.Default.MoreVert,"Graph options")}
    DropdownMenu(menu!="",{menu=""}){
      @Composable fun item(label:String,checked:Boolean=false,enabled:Boolean=true,action:()->Unit){
        DropdownMenuItem({Text(label)},{menu="";action()},enabled=enabled,trailingIcon={if(checked)Icon(Icons.Default.Check,"Selected")})
      }
      when(menu){
        "scale"->listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->item(label,scale==i){changeScale(i)}}
-       "rate"->Engine.rates.forEachIndexed{i,v->item("$v SPS",ui.rate=="$v SPS"){
-          h.s?.rate=i;h.prefs.edit().putInt("rate",i).apply();h.refresh()
-       }}
        "range"->for(n in listOf(-15,-30,1,5,15,0))item(if(n<0)"${-n}s" else if(n==0)"All" else "${n}m",window==n){choose(n)}
-       "record"->{
-          if(auto)item(if(ui.failed)"Retry save and stop" else "Stop automatic recording"){
-             if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
-             h.refresh()
-          }
-          if(!auto||ui.recordEnabled)item(ui.record,enabled=ui.recordEnabled){h.s?.toggleRecord();h.refresh()}
-          item("Recording settings",action=settings)
-       }
        else->{
           if(!multi)item("Y-axis scale · "+listOf("Auto","Zero-based","Detail")[scale]){menu="scale"}
-          item("Sample rate · "+ui.rate){menu="rate"}
           if(!multi)item("Time range"){menu="range"}
-          item(ui.pause,enabled=ui.pauseEnabled){h.s?.pause();h.refresh()}
-          item("Recording"){menu="record"}
-          HorizontalDivider()
-          item("Export session"){
-             try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
-          }
-          item("Reset session"){h.routes.show("Reset session")}
+          item("Recording settings",action=settings)
        }
      }
    }
@@ -938,36 +922,16 @@ internal fun shortDuration(ms:Long):String{
 }
 
 @Composable internal fun RecordingControl(h:Home,ui:MonitorState,settings:()->Unit){
- val auto=ui.activity.isNotEmpty()&&!ui.recording
+ if(ui.chip.isEmpty()&&!ui.recording&&!ui.failed&&ui.activity.isEmpty())return
  val paused=ui.pause=="Resume"
- if(ui.chip.isEmpty()&&!ui.recording&&!ui.failed&&!paused)return
- if(!paused&&!auto&&!ui.recording){
-   FilledTonalButton({h.s?.toggleRecord();h.refresh()},enabled=ui.recordEnabled){Text("Record")}
-   return
- }
- var open by remember{mutableStateOf(false)}
- val text=when{
+ val label=when{
    ui.failed->"Save failed"
    paused->"Paused"
-   ui.recording->"Recording "+Engine.duration(h.s?.e?.rec?.elapsed?:0L)
-   ui.receiving || ui.activity.startsWith("Idle")->ui.activity.substringBefore(" · Saved")
-   else->"Auto"
+   ui.chip in listOf("Connecting","Reconnecting","Initializing","Delayed")->ui.chip
+   ui.recording->"Manual "+Engine.duration(h.s?.e?.rec?.elapsed?:0L)
+   else->ui.activity.substringBefore(" · Saved").ifBlank{ui.status}
  }
- Box{
-    TextButton({open=true},contentPadding=PaddingValues(4.dp)){
-       Text("● $text",color=if(ui.failed)MaterialTheme.colorScheme.error else if(paused)currentInk() else voltageInk())
-       Icon(Icons.Default.ArrowDropDown,null)
-    }
-    DropdownMenu(open,{open=false}){
-       if(auto)DropdownMenuItem({Text(if(ui.failed)"Retry save and stop" else "Stop automatic recording")},{
-          open=false;if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
-          h.refresh()
-       })
-       if(ui.recordEnabled)DropdownMenuItem({Text(ui.record)},{open=false;h.s?.toggleRecord();h.refresh()})
-       DropdownMenuItem({Text(ui.pause)},{open=false;h.s?.pause();h.refresh()},enabled=ui.pauseEnabled)
-       DropdownMenuItem({Text("Recording settings")},{open=false;settings()})
-    }
- }
+ Text("● $label",style=MaterialTheme.typography.labelMedium,color=if(ui.failed)MaterialTheme.colorScheme.error else if(paused)currentInk() else if(h.s?.gate?.active==true||ui.recording)voltageInk() else MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable private fun RateMenu(h:Home,rate:String,drawer:Boolean=false,compact:Boolean=false){
@@ -1016,6 +980,7 @@ internal fun pdSummary(pd:Array<String>)=listOf(
 @Composable private fun PowerDelivery(sample:Engine.Sample?){
  if(sample==null){Small("Waiting for live data");return}
  val pd=sample.pd
+ if(pdSummary(pd)!="No PD details"){
  Line{
    cell("Protocol",pd[0].replace(Regex("^PD(?=[0-9])"),"USB PD "))
    cell("Reported PD power",pd[1].replace(Regex("(?<=[0-9])W$")," W"))
@@ -1025,6 +990,7 @@ internal fun pdSummary(pd:Array<String>)=listOf(
       cell("PD current",fixedCurrent.amount(pd[5])?.let{Engine.fmt("%.2f A",it)}?:pd[5],currentInk())}
  Line{cell("Source",pd[2].removePrefix("SRC:"));cell("Profile",pd[3].removePrefix("POS:"))}
  HorizontalDivider()
+ }
  var advanced by rememberSaveable{mutableStateOf(false)}
  TextButton({advanced=!advanced}){
    Text("Advanced diagnostics")
