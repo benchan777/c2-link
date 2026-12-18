@@ -143,7 +143,7 @@ struct Preferences:View {
             }
             Divider()
             HStack{
-                SettingTitle("Keep a local CSV of each session","Applies to new sessions. Manual CSV recordings are saved separately.")
+                SettingTitle("Save continuous sessions locally","Applies to new sessions with idle detection off. Automatic and manual recordings are saved separately.")
                 Spacer()
                 Toggle("Keep local CSV",isOn:Binding(get:{!temporary},set:{temporary = !$0})).labelsHidden().controlSize(.small)
             }

@@ -6,7 +6,9 @@ static int autoFD=-1,choosingCSV;
 static off_t committed;
 static NSString *autoPath;
 static Reading origin,tail;
-static int armed(void){return off(@"ActivityEnabled");}
+static int manualHold;
+static int detecting(void){return off(@"ActivityEnabled");}
+static int armed(void){return !manualHold&&(detecting()||!off(@"SkipArchive")||gate.active);}
 #include "checkpoint.h"
 static double option(NSString *key,double fallback,double minimum,double maximum){
  id v=[[NSUserDefaults standardUserDefaults]objectForKey:key];
@@ -14,6 +16,8 @@ static double option(NSString *key,double fallback,double minimum,double maximum
  return n>=minimum&&n<=maximum?n:fallback;
 }
 static Policy policy(void){
+ // Negative threshold admits every finite measurement, including zero watts.
+ if(!detecting())return (Policy){-1,0,120000,600000,0,1};
  return (Policy){option(@"Threshold",.1,0,30000),
   1000*option(@"Confirm",3,0,300),1000*option(@"Timeout",120,1,3600),
   1000*option(@"Before",5,0,600),1000*option(@"After",5,0,600),!off(@"KeepIdle")};
@@ -38,7 +42,7 @@ static int saveActivity(const Reading *r){
  char bytes[512];
  int n=activityRow(bytes,sizeof bytes,r,origin,committed!=0,atkHeader);
  if(n<=0||n>=sizeof bytes||pwrite(autoFD,bytes,n,committed)!=n)return 0;
- if(!committed)remember(autoPath);
+ if(!committed){if(fsync(autoFD))return 0;remember(autoPath);}
  digest=foldBytes(digest,bytes,n);
  savedWall=[NSDate timeIntervalSinceReferenceDate]-(gate.previous-r->ms)/1000.;
  if(!committed){
@@ -62,7 +66,8 @@ static int finishActivity(void){
  liveBase=(ActivityBase){0};return 1;
 }
 static void setArmed(int enabled){
- if(!enabled&&!finishActivity())return;
+ if(!enabled&&off(@"SkipArchive")&&!finishActivity())return;
+ manualHold=0;
  [[NSUserDefaults standardUserDefaults]setBool:enabled forKey:@"ActivityEnabled"];
 }
 static NSString *activityLabel(void){
@@ -70,7 +75,7 @@ static NSString *activityLabel(void){
  if(recording)return @"Manual CSV";
  if(!armed())return @"";
  if(stats.paused)return @"Automatic · Paused";
- NSString *label=gate.active?(gate.remaining?fmt:@"Idle · %d s remaining",gate.remaining]:@"Recording automatically"):
+ NSString *label=gate.active?(gate.remaining?fmt:@"Idle · %d s remaining",gate.remaining]:(detecting()?@"Recording automatically":@"Continuous")):
   gate.candidate?@"Confirming activity":@"Waiting for activity";
  if(autoFD>=0&&committed)return fmt:@"%@  ·  Saved %.6f Wh  ·  %.3f mAh",label,tail.wh-origin.wh,tail.mah-origin.mah];
  return label;

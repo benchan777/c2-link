@@ -73,6 +73,7 @@ struct ActivityField:View {
     }
 }
 struct ActivitySettings:View {
+    @AppStorage("AdvancedRecording") var advanced=false
     @AppStorage("ActivityEnabled") var enabled=false
     @AppStorage("KeepIdle") var keep=false
     @AppStorage("Threshold") var threshold=0.1
@@ -84,7 +85,7 @@ struct ActivitySettings:View {
     var body:some View{
         SettingsSection(title:"Recording activity",icon:"waveform"){
             HStack{
-                Text(thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
+                Text(!enabled ? "Continuous mode":thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
                 Spacer()
                 if let old=previous{
                     Button("Undo reset"){
@@ -104,12 +105,12 @@ struct ActivitySettings:View {
                 }.fixedSize()
             }
             HStack{
-                SettingTitle("Automatic recording",flag(1) ? "Stop manual recording to enable this option." : "Record charging activity and skip long idle periods.")
+                SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "On records confirmed activity. Off records continuously, including idle time, when local CSV storage is enabled.")
                 SettingsInfo(title:"Automatic session reset",text:"After the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual recording runs until you stop it.")
                 Spacer()
-                Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
+                Toggle("Automatic idle detection",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }
-            Group{
+            if enabled{
                 Divider()
                 ActivityField("Threshold","Activity threshold","Start when the magnitude of measured power exceeds this threshold.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
                 ActivityField("Confirm","Start confirmation","How long power must stay above the threshold. Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
@@ -124,6 +125,21 @@ struct ActivitySettings:View {
                     SettingTitle("Discard idle-only recordings","Skip recordings that never reach confirmed activity.")
                     Spacer()
                     Toggle("Discard idle-only recordings",isOn:Binding(get:{!keep},set:{keep = !$0})).labelsHidden().controlSize(.small)
+                }
+            }
+            Divider()
+            DisclosureGroup("Advanced recording"){
+                Toggle("Show manual controls and graph export",isOn:$advanced).disabled(flag(1) || flag(0) || flag(22))
+                if advanced || flag(1) || flag(0) || flag(22){
+                    Text("Manual recording ends the current session. Resume session recording after stopping. Pause suspends capture.").foregroundStyle(.secondary)
+                    TimelineView(.periodic(from:.now,by:1)){_ in
+                        HStack{
+                            Button(flag(1) ? "Stop manual recording":"Save and start manual…"){c2action(101)}.disabled((flag(0) && !flag(1)) || flag(16))
+                            if flag(22) && !flag(1){Button("Resume session recording"){c2action(115)}}
+                            Button(flag(0) ? "Resume":"Pause"){c2action(100)}.disabled(!flag(0) && !flag(6))
+                            Button("Export session…"){c2action(105)}.disabled(!flag(7))
+                        }
+                    }
                 }
             }
         }

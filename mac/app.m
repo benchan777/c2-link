@@ -88,7 +88,7 @@ static uint64_t usbID;
 static double lastWatch;
 static BOOL off(NSString *key){return [[NSUserDefaults standardUserDefaults]boolForKey:key];}
 #include "automatic.h"
-static void navigate(int i){loadToken++;page=i;}
+static void navigate(int i){if(i==2)flushSnapshot();loadToken++;page=i;}
 static void watch(void){
  if(!modal)pollGraph();
  double t=now();
@@ -169,7 +169,7 @@ static C2Controller *controller;
  exportedCount=0;archived=0;
  historyFile=NULL;sessionBase=(Base){0};rec=(RecordingTotals){0};recordError=0;historyError=0;
  plotReset();
- resetSession(&stats,sender!=nil,now());
+ manualHold=0;stats.paused=0;resetSession(&stats,0,now());
  double t=now();BLE_NOTE(t,"Session reset");
 
 
@@ -198,16 +198,14 @@ static C2Controller *controller;
 }
 -(void)record:(id)sender{
  if(recording){[self finishRecording];return;}
- if(stats.paused||gate.active||gate.failed)return;
+ if(stats.paused||gate.failed)return;
  choosingCSV=1;
  FILE *fp=[self destination:@"C2-Recording-ATK-C.csv"];
  choosingCSV=0;
  if(!fp)return;
  if(fputs(atkHeader,fp)<0||fflush(fp)){fclose(fp);put(&fileNotice,@"Unable to write CSV.");return;}
- if(armed()){
-  if(!activityEnd(&gate,(Policy){.discard=1},saveActivity)){fclose(fp);return;}
-  setArmed(0);
- }
+ if(!finishActivity()){fclose(fp);return;}
+ [self reset:nil];manualHold=1;
  [recordPath release];recordPath=[destPath retain];
  [[NSUserDefaults standardUserDefaults]removeObjectForKey:[@"C2Start." stringByAppendingString:recordPath]];
  remember(recordPath);
@@ -265,7 +263,7 @@ static C2Controller *controller;
 }
 -(void)stop:(NSString*)reason{
  linkHadReading=NO;
- if(meter||phase==C2_Radio)finishActivity();
+ if((meter||phase==C2_Radio)&&finishActivity()&&!recording)manualHold=0;
  phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
  detachMeter(YES);
  [devices removeAllObjects];[namesList removeAllObjects];selected=-1;
@@ -449,7 +447,7 @@ static C2Controller *controller;
  put(&status,dt>0?fmt:@"Live   ·   %.2f SPS received",(n1-n0)/dt]:@"Live   ·   Bluetooth");
  double sampleTime=stats.points[n1].time;
  int rebuilt=0;
- if(armed()&&!recording&&!choosingCSV){
+ if(armed()&&!recording){
   Reading reading={llround(sampleTime*1000),s.volts,s.amps,s.watts,stats.wh+liveBase.wh,stats.mah+liveBase.mah,stats.points[n1].split,stats.points[n1].loss,stats.points[n1].resumed,liveRSSI};
   if(activityInput(&gate,policy(),reading,reading.split)){
    int edge=gate.seal;
@@ -487,13 +485,6 @@ static C2Controller *controller;
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
-  extern void *newSessionPath(void);
-  NSString *archive=(armed()||off(@"SkipArchive"))?nil:newSessionPath();
-  if(archive){
-    historyFile=fopen([archive fileSystemRepresentation],"w+bx");
-    if(historyFile){put(&activeArchive,archive);remember(archive);archived=1;}
-    [archive release];
-  }
   if(!historyFile)historyFile=tmpfile();
   if(!historyFile||fputs(atkHeader,historyFile)<0)historyError=1;
  }
@@ -596,7 +587,11 @@ static C2Controller *controller;
 }
 @end
 
-void c2start(void){if(!controller){controller=[C2Controller new];[controller start];}}
+void c2start(void){if(!controller){
+ NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+ if(![defaults objectForKey:@"ActivityEnabled"])
+  [defaults setBool:![defaults objectForKey:@"LastWorkingName"]&&![defaults objectForKey:@"SkipArchive"] forKey:@"ActivityEnabled"];
+ controller=[C2Controller new];[controller start];}}
 void c2finish(void){atomic_store(&usbStop,1);[controller applicationWillTerminate:nil];}
 int c2page(void){return page;}
 
@@ -622,8 +617,8 @@ void c2action(int code){
  case 105:[controller exportCSV:nil];break;
  case 106:[controller reset:controller];break;
  case 108:if(phase==C2_Scan){suspended=1;[controller stop:@"Scan stopped."];}break;
- case 109:if(!recording)setArmed(!armed());break;
- case 115:setArmed(0);break;
+ case 109:if(!recording)setArmed(!detecting());break;
+ case 115:if(manualHold&&!recording)[controller reset:nil];break;
  case 116:finishActivity();break;
  case 117:if(phase==C2_Live&&!pollClock.pending)pollClock.due=0;break;
  case 118:flushSnapshot();break;
@@ -653,7 +648,8 @@ int c2flag(int key){
  case 11:return pending!=NULL;
  case 12:return phase==C2_Scan;
  case 13:return phase==C2_Live;
- case 14:return armed();
+ case 14:return detecting();
+ case 22:return manualHold;
  case 15:return gate.active;
  case 16:return gate.failed;
  case 17:return phase==C2_Live&&!pollClock.pending;
@@ -692,8 +688,8 @@ const char *c2info(int field){
   else if(!c2live())v=meter?@"Waiting for data":@"Stopped";
   else if(gate.failed)v=@"Save failed";
   else if(recording)v=@"Manual CSV";
-  else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:@"Recording"):gate.candidate?@"Confirming":@"Waiting for activity";
-  else v=@"Live";
+  else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:(detecting()?@"Recording":@"Continuous")):@"Waiting for activity";
+  else v=@"Monitoring only";
   break;
  case 26:v=bleSummary();break;
  case 27:v=bleText(80);break;

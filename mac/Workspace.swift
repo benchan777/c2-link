@@ -176,7 +176,7 @@ struct Workspace:View{
             let hasUSB = !km.routes.isEmpty || desk.usb
             HStack(spacing:10){
                 if hasUSB{
-                    Label(compact ? "USB" : km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB",systemImage:"cable.connector").foregroundStyle(Ink.efficiency)
+                    Label(km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB",systemImage:"cable.connector").labelStyle(.titleAndIcon).foregroundStyle(Ink.efficiency)
                     Divider().frame(height:14)
                 }
                 Button{showConnection.toggle()}label:{
@@ -199,7 +199,6 @@ struct Workspace:View{
                                 Divider()
                                 Text(info(5))
                                 if c2rssi() < -80{Text("Weak signal · Move closer to the meter").foregroundStyle(.orange)}
-                                Text(info(25)).font(.callout).monospacedDigit()
                                 Text(info(22)).monospacedDigit()
                                 Button("Refresh power",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
                             }
