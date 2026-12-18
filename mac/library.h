@@ -21,8 +21,20 @@ static NSString *meterKey(NSString *path){
  int bad=ferror(f);fclose(f);
  return bad?nil:fmt:@"C2Meter-%016llx-%@",h,path];
 }
+// Store provenance separately from the CSV and from the NAS transfer state.
+static void tagCapture(NSString *path,NSString *source){
+ if(!path)return;
+ NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+ NSDate *date=attrs[NSFileModificationDate];
+ NSNumber *size=attrs[NSFileSize];
+ if(!date||!size)return;
+ NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+ [defaults setObject:@{@"source":source,@"date":date,@"size":size} forKey:[@"C2Origin." stringByAppendingString:path]];
+ if([source isEqual:@"BLE"])[defaults removeObjectForKey:[@"C2USB." stringByAppendingString:path]];
+}
 static void storeMeter(NSString *path,NSString *m){
  NSString *key=m?meterKey(path):nil;
+ if(m)tagCapture(path,@"USB");
  if(m)[[NSUserDefaults standardUserDefaults]setBool:YES forKey:[@"C2USB." stringByAppendingString:path]];
  if(key)[[NSUserDefaults standardUserDefaults]setObject:m forKey:key];
 }

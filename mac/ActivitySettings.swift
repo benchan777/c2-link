@@ -1,5 +1,10 @@
 import SwiftUI
 
+private func thresholdText(_ watts:Double)->String {
+    let precision=abs(watts*100-(watts*100).rounded())>0.000001 ? 3:2
+    return num(watts,precision)+" W"
+}
+
 struct ActivityField:View {
     let key:String,title:String,hint:String,choices:[Double],initial:Double,maximum:Double
     @AppStorage var value:Double
@@ -26,17 +31,28 @@ struct ActivityField:View {
         }
         return n<=maximum && (key != "Timeout" || n>0) ? n:nil
     }
-    func display(_ n:Double)->String{String(format:"%.8g",n)+(key=="Threshold" ? " W":" s")}
+    func display(_ n:Double)->String{key=="Threshold" ? thresholdText(n):num(n,0)+"s"}
+    private func edit(){draft=String(format:"%.8g",value);editing=true}
     var body:some View{
-        HStack{
-            VStack(alignment:.leading){Text(title);Text(hint).font(.callout).foregroundStyle(TileInk.secondary)}
+        HStack(spacing:12){
+            SettingTitle(title,hint)
             Spacer()
-            Menu(display(value)){
-                ForEach(choices,id:\.self){n in Button(display(n)){value=n}}
-                Button("Custom…"){draft=String(format:"%.8g",value);editing=true}
-            }.frame(width:110)
-            Button("Edit "+title,systemImage:"pencil"){draft=String(format:"%.8g",value);editing=true}
-                .buttonStyle(.plain).labelStyle(.iconOnly).frame(width:22,height:22)
+            Menu{
+                ForEach(choices,id:\.self){n in
+                    Button{value=n}label:{
+                        if n==value{Label(display(n),systemImage:"checkmark")}
+                        else{Text(display(n))}
+                    }
+                }
+                Divider()
+                Button("Custom…",action:edit)
+            }label:{Text(display(value))}
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle())
+            .accessibilityLabel(title).accessibilityValue(display(value))
+            Button(action:edit){
+                Image(systemName:"pencil").font(.system(size:12,weight:.medium))
+                    .foregroundStyle(TileInk.secondary).frame(width:22,height:24).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Edit "+title).help("Edit "+title)
         }.alert(title,isPresented:$editing){
             TextField(title,text:$draft)
             Button("Cancel",role:.cancel){}
@@ -51,23 +67,19 @@ struct ActivitySettings:View {
     @AppStorage("Timeout") var timeout=120.0
     @AppStorage("After") var after=5.0
     var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            HStack{Image(systemName:"waveform").foregroundStyle(aqua);Text("Recording activity").font(.headline)}
-            Divider()
-            Text(String(format:"%.3g W threshold · %.0fs idle timeout",threshold,timeout)).foregroundStyle(aqua)
+        SettingsSection(title:"Recording activity",icon:"waveform"){
+            Text(thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
             HStack{
-                VStack(alignment:.leading,spacing:4){
-                    Text("Automatic recording")
-                    Text(flag(1) ? "Stop manual CSV to enable." : "Record charging activity and skip long idle periods.").foregroundStyle(TileInk.secondary)
-                }
+                SettingTitle("Automatic recording",flag(1) ? "Stop manual CSV recording to enable this option." : "Record charging activity and skip long idle periods.")
+                SettingsInfo(title:"Automatic session reset",text:"After the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual CSV recording runs until you stop it.")
                 Spacer()
                 Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }
             Group{
                 Divider()
-                ActivityField("Threshold","Activity threshold","Start above this power magnitude.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
-                ActivityField("Confirm","Start confirmation","Continuous activity required to start.",[0,1,2,3,5,10,30],3,300)
-                ActivityField("Timeout","Idle timeout","Shorter pauses stay in the recording.",[1,15,30,60,120,300,600],120,3600)
+                ActivityField("Threshold","Activity threshold","Start when the magnitude of measured power exceeds this threshold.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
+                ActivityField("Confirm","Start confirmation","How long power must stay above the threshold. Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
+                ActivityField("Timeout","Idle timeout","Stop after power stays idle this long. Shorter pauses stay in the recording.",[1,15,30,60,120,300,600],120,3600)
                 Divider()
                 Text("Recording buffers").font(.headline)
                 ActivityField("Before","Before activity","Include readings leading up to the first active sample.",[0,2,5,10,15],5,600)
@@ -75,12 +87,11 @@ struct ActivitySettings:View {
                 if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
                 Divider()
                 HStack{
-                    Text("Discard idle-only recordings")
+                    SettingTitle("Discard idle-only recordings","Skip recordings that never reach confirmed activity.")
                     Spacer()
                     Toggle("Discard idle-only recordings",isOn:Binding(get:{!keep},set:{keep = !$0})).labelsHidden().controlSize(.small)
                 }
-                Text("After timeout, the saved recording stays in Recordings and live totals restart at zero.").foregroundStyle(TileInk.secondary)
             }
-        }.card()
+        }
     }
 }

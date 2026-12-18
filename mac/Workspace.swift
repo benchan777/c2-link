@@ -28,7 +28,7 @@ func clockText(_ milliseconds:Double)->String{
 @MainActor final class Lifecycle:NSObject,NSApplicationDelegate,ObservableObject {
     @Published var quit=false
     var showWindow:(()->Void)?
-    func applicationDidFinishLaunching(_ notification:Notification){c2start()}
+    func applicationDidFinishLaunching(_ notification:Notification){DisconnectAlerts.shared.start();c2start()}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let showWindow else{return .terminateNow}
         showWindow()
@@ -93,7 +93,7 @@ func clockText(_ milliseconds:Double)->String{
                 Button("Monitor"){desk.go(0)}.keyboardShortcut("1")
                 Button("Recordings"){desk.go(2)}.keyboardShortcut("2")
                 Button("Settings"){desk.go(3)}.keyboardShortcut("3")
-                Button("USB recordings"){desk.go(1)}
+                Button("Import recordings from meter storage…"){desk.go(1)}
                 Button("Diagnostics"){desk.go(4)}
             }
         }
@@ -206,16 +206,18 @@ struct Workspace:View{
             default:MonitorPage()
             }
         }.frame(minWidth:860,maxWidth:.infinity,minHeight:610,maxHeight:.infinity,alignment:.top)
+        .clipped()
         .foregroundStyle(TileInk.primary).tint(aqua)
         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
         .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
-        .toolbarBackgroundVisibility(.hidden,for:.windowToolbar)
+        .toolbarBackground(scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor),for:.windowToolbar)
+        .toolbarBackgroundVisibility(.visible,for:.windowToolbar)
         .toolbar{
                 ToolbarItem(placement:.navigation){
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v2.8.4").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text("C2 Pro · v2.8.5").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

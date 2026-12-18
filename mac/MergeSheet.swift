@@ -20,7 +20,7 @@ struct MergeSheet:View{
     }
     private func check()throws{
         let recent=Set(CsvStore().recent)
-        try checkedSync(!nas.busy && !flag(9),"Wait for sync and USB transfers to finish.")
+        try checkedSync(!nas.busy && c2busy()==0,"Wait for sync and USB transfers to finish.")
         for s in sources{
             try checkedSync(recent.contains(s.id) && !CsvStore.active(s.id) && MeterMerge.stamp(s.id)==s.revision,"A source changed or is protected. Reopen Merge.")
         }

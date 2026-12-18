@@ -59,6 +59,7 @@ struct CardSurface: ViewModifier {
   @Environment(\.nestedSurface) private var nested
   let tint: Color
   let verticalPadding: CGFloat
+  var horizontalPadding: CGFloat = 18
   private var fill:Color {
     if tint == aqua { return Midnight.first }
     if tint == gold { return Midnight.second }
@@ -68,7 +69,7 @@ struct CardSurface: ViewModifier {
     let shape = RoundedRectangle(cornerRadius:20,style:.continuous)
     let strong = contrast == .increased
     content.environment(\.nestedSurface,true)
-      .padding(.horizontal,18).padding(.vertical,verticalPadding)
+      .padding(.horizontal,horizontalPadding).padding(.vertical,verticalPadding)
       .frame(maxWidth:.infinity,alignment:.leading)
       .background {
         if scheme == .dark {
@@ -161,12 +162,14 @@ struct MeterNavigation: View {
   }
 }
 struct MeterMetricStrip: View {
-  let watts, wh, volts, amps: Double?
+  let watts, wh, volts, amps, mah: Double?
   var body: some View {
-    HStack(spacing:16) {
+    HStack(spacing:12) {
       metric("Power",number(watts,3),Ink.output,"W")
       Divider()
       metric("Session energy",number(wh,6),Ink.energy,"Wh")
+      Divider()
+      metric("Charge",number(mah,3),inks[4],"mAh")
       Divider()
       metric("Voltage",number(volts,4),Ink.voltage,"V")
       Divider()
@@ -183,7 +186,90 @@ struct MeterMetricStrip: View {
 
         Text(unit).font(.system(size:18,weight:.semibold,design:.rounded))
       }.foregroundStyle(color)
-    }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+    }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.62)
       .frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
   }
+}
+
+// Size the menu label itself so the visible surface and hit target match.
+struct MoreActions<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    Menu(content: content) {
+      Image(systemName: "ellipsis")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(aqua)
+        .frame(width: 38, height: 24)
+        .background(aqua.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .accessibilityLabel(title)
+    .help(title)
+  }
+}
+
+struct SettingsSection<Content:View>:View {
+    let title:String
+    let icon:String
+    @ViewBuilder let content:()->Content
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:12){
+            Label {
+                Text(title).font(.system(size:13,weight:.bold))
+            } icon:{
+                Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
+            }
+            Divider()
+            content()
+        }
+        .font(.system(size:13))
+        .modifier(CardSurface(tint:.clear,verticalPadding:16,horizontalPadding:16))
+    }
+}
+
+struct SettingTitle:View {
+    let label:String
+    let detail:String
+    init(_ label:String,_ detail:String){self.label=label;self.detail=detail}
+    var body:some View{
+        VStack(alignment:.leading,spacing:3){
+            Text(label)
+            Text(detail).font(.system(size:12)).foregroundStyle(TileInk.secondary)
+                .fixedSize(horizontal:false,vertical:true)
+        }.accessibilityElement(children:.combine)
+    }
+}
+
+struct SettingMenuStyle:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View{
+        HStack(spacing:5){
+            configuration.label.monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength:0)
+            Image(systemName:"chevron.down").font(.caption2.bold()).accessibilityHidden(true)
+        }
+        .padding(.horizontal,10).frame(width:116,height:24)
+        .foregroundStyle(aqua)
+        .background(aqua.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
+        .contentShape(Rectangle())
+    }
+}
+
+struct SettingsInfo:View{
+    let title:String
+    let text:String
+    @State private var presented=false
+    var body:some View{
+        Button(title,systemImage:"info.circle"){presented.toggle()}
+            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary).help(title)
+            .popover(isPresented:$presented){
+                Text(text).frame(width:280,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding()
+            }
+    }
 }

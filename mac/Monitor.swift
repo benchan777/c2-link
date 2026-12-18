@@ -7,6 +7,7 @@ private let liveNames=["Voltage","Current","Power","Energy","Charge","Signal"]
 struct LiveTraces:View{
     var pointer:Double? = nil
     var refresh:Date? = nil
+    var pinnedEnd:Double? = nil
     private func inspection(_ x:Double?,_ start:Double,_ span:Double,_ width:Double,_ first:Int32,_ last:Int32)->Int32?{
         guard let x, x>=58, x<=58+width, first<=last else{return nil}
         let time=start+(x-58)*span/width
@@ -46,12 +47,12 @@ struct LiveTraces:View{
     var body:some View {
         Canvas{context,size in
             _ = refresh
-            let n=c2plotCount(),last=Int32(n-1)
-            let end=n>0 ? c2plot(last,0,0):0
+            let n=c2plotCount()
+            let latest=n>0 ? c2plot(n-1,0,0):0
+            let end=min(latest,pinnedEnd ?? latest)
             let span=seconds>0 ? seconds:max(1,n>0 ? end-c2plot(0,0,5):1)
             let start=end-span
-            var first=Int32(0)
-            while first<last && c2plot(first,0,0)<start{first+=1}
+            let first=c2plotBound(start,0),last=c2plotBound(end,1)-1
             let width=max(1,Double(size.width)-72)
             let selected=inspection(pointer,start,span,width,first,last)
             let cross=selected.map{58+width*(c2plot($0,0,0)-start)/span} ?? 0
@@ -69,7 +70,7 @@ struct LiveTraces:View{
                 let y=height*Double(lane)+7,h=max(1,height-14)
                 lane+=1
                 var low=0.0,high=0.0
-                for i in first..<Int32(n){
+                for i in first..<(last+1){
                     let l=c2plot(i,channel,2),u=c2plot(i,channel,3)
                     if l.isFinite && u.isFinite{low=min(low,l);high=max(high,u)}
                 }
@@ -79,14 +80,15 @@ struct LiveTraces:View{
                         continue
                     }
                     low=min(low,-100);high = -20
-                    for i in first..<Int32(n) where c2plot(i,channel,3)>high{high=0;break}
+                    for i in first..<(last+1) where c2plot(i,channel,3)>high{high=0;break}
                 }
-                let raw=max(0.001,high-low)/4
+                let minimum = k==2 ? 0.04 : 0.001
+                let raw=max(minimum,high-low)/4
                 let base=pow(10.0,floor(log10(raw)))
                 let step=([1.0,2,2.5,5,10].first{$0*base>=raw} ?? 10)*base
                 low=floor(low/step)*step
                 high=max(low+step,ceil(high/step)*step)
-                if low==0 && high==step && step<0.001{high=4*step}
+                if low==0 && high==step && step<=minimum{high=4*step}
                 func level(_ v:Double)->Double{y+h*(high-v)/(high-low)}
                 let steps=lanes==1 ? Int(((high-low)/step).rounded()):1
                 for tick in 0...steps{
@@ -95,12 +97,12 @@ struct LiveTraces:View{
                     var line=Path()
                     line.move(to:CGPoint(x:58,y:z));line.addLine(to:CGPoint(x:58+width,y:z))
                     context.stroke(line,with:.color(.primary.opacity(0.13)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
-                    let label=String(format:"%.5g",v)
+                    let label=abs(v)<step*1e-7 ? "0":String(format:"%.5g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:51,y:z),anchor:.trailing)
                 }
                 var path=Path()
                 var previousPoint:CGPoint?
-                for i in first..<Int32(n){
+                for i in first..<(last+1){
                     let x=58+width*(c2plot(i,channel,0)-start)/span
                     let reading=c2plot(i,channel,6)
                     guard reading.isFinite else{previousPoint=nil;continue}
@@ -130,7 +132,7 @@ struct LiveTraces:View{
                     }
                 }
             }
-            if n>0{
+            if first<=last{
                 if let selected{tooltip(&context,size,selected,cross)}
                 var j=first
                 for tick in 0...4{
@@ -140,17 +142,27 @@ struct LiveTraces:View{
                     context.draw(Text(clock(stamp)).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:58+width*Double(tick)/4,y:size.height-7),anchor:tick==4 ? .trailing:tick==0 ? .leading:.center)
                 }
             }else{
-                context.draw(Text("Waiting for readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:size.height/2))
+                context.draw(Text(n>0 ? "No readings in this interval":"Waiting for readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:size.height/2))
             }
         }.accessibilityLabel("Session measurements over the selected time range")
     }
 }
 struct RatePicker:View{
-    @State private var rate=c2rate()
+    private let choices=["1","2","3.33","5","10"]
     var body:some View{
-        Picker("Sampling rate",selection:$rate){
-            ForEach(Array(["1","2","3.33","5","10"].enumerated()),id:\.offset){i,t in Text(t+" SPS").tag(Int32(i))}
-        }.labelsHidden().frame(width:108).onChange(of:rate){_,n in c2action(n+110)}
+        TimelineView(.periodic(from:.now,by:1)){_ in
+            let rate=Int(c2rate())
+            Menu{
+                ForEach(choices.indices,id:\.self){i in
+                    Button{c2action(Int32(i+110))}label:{
+                        if rate==i{Label(choices[i]+" SPS",systemImage:"checkmark")}
+                        else{Text(choices[i]+" SPS")}
+                    }
+                }
+            }label:{Text(choices.indices.contains(rate) ? choices[rate]+" SPS":"—")}
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle())
+            .accessibilityLabel("Bluetooth sample rate")
+        }
     }
 }
 struct MeterCommands:View{
@@ -167,26 +179,6 @@ struct MeterCommands:View{
         }
     }
 }
-struct Fold<Content:View>:View{
-    let label:String
-    @Binding var open:Bool
-    @ViewBuilder var content:()->Content
-    var body:some View{
-        if open{
-            VStack(alignment:.leading,spacing:12){
-                HStack{
-                    Button{open=false}label:{Image(systemName:"chevron.down").frame(width:20,height:20)}.buttonStyle(.plain).accessibilityLabel("Collapse "+label)
-                    Text(label).font(.headline)
-                }
-                content()
-            }.card()
-        }else{
-            Button{open=true}label:{
-                HStack{Image(systemName:"chevron.right").frame(width:20);Text(label).font(.headline);Spacer()}.card().contentShape(Rectangle())
-            }.buttonStyle(.plain)
-        }
-    }
-}
 struct MonitorPage:View{
     @AppStorage("liveChannels") var bits=4
     @State var reset=false
@@ -194,24 +186,113 @@ struct MonitorPage:View{
     @AppStorage("showSampling") var statistics=false
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
-    @State var hover=false
     @State private var pointer:Double?
-    @State var wheel:Any?
+    @State private var inspecting:Double?
+    @State private var pinned:Double?
+    @State private var zoomSpan:Double?
+    @State private var origin:Double?
+    @State private var expanded=false
+    @State private var gapHelp=false
+    private var earliest:Double{c2plotCount()>0 ? c2plot(0,0,5):0}
+    private var latest:Double{c2plotCount()>0 ? c2plot(c2plotCount()-1,0,0):0}
+    private var endpoint:Double?{pinned ?? inspecting}
+    private var span:Double{zoomSpan ?? (seconds>0 ? seconds:max(1,(endpoint ?? latest)-earliest))}
+    private func follow(){
+        pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
+    }
+    private func pan(to proposed:Double, width:Double){
+        guard c2plotCount()>0 else{return}
+        pinned=min(latest,max(earliest+width,proposed))
+        zoomSpan=width
+    }
+    private func navigate(_ event:NSEvent,_ anchor:Double,_ width:Double){
+        guard c2plotCount()>1 else{return}
+        let x=event.scrollingDeltaX,y=event.scrollingDeltaY
+        guard x.isFinite,y.isFinite,x != 0 || y != 0 else{return}
+        let old=span,end=endpoint ?? latest
+        if abs(x)>abs(y){
+            pan(to:end-x*(event.hasPreciseScrollingDeltas ? 1:18)*old/width,width:old)
+        }else{
+            let d=y*(event.hasPreciseScrollingDeltas ? 0.012:0.18)
+            let next=min(max(900,latest-earliest),max(2,old*exp(-min(0.8,max(-0.8,d)))))
+            pan(to:end+(1-anchor)*(next-old),width:next)
+        }
+    }
+    private func interactiveGraph(_ date:Date)->some View{
+        GeometryReader{geo in
+            let width=max(1,geo.size.width-72)
+            LiveTraces(pointer:pointer,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span)
+                .contentShape(Rectangle())
+                .onTapGesture(count:2){follow()}
+                .onContinuousHover{phase in
+                    switch phase{
+                    case .active(let p):
+                        if p.x>=58 && p.x<=58+width && c2plotCount()>0 {
+                            if inspecting==nil{inspecting=latest}
+                            pointer=p.x
+                        }else{pointer=nil;inspecting=nil}
+                    case .ended:pointer=nil;inspecting=nil
+                    }
+                }
+                .gesture(DragGesture(minimumDistance:4).onChanged{v in
+                    let start=origin ?? endpoint ?? latest
+                    origin=start
+                    pan(to:start-v.translation.width*span/width,width:span)
+                }.onEnded{_ in origin=nil})
+                .overlay {
+                    PlotWheel(scroll:navigate).padding(.leading,58).padding(.trailing,14).padding(.bottom,22)
+                }
+                .help("Hover to inspect. Scroll to zoom. Drag or scroll sideways to pan. Double-click to return to live.")
+        }
+    }
     func summary(_ title:String,_ value:String,_ ink:Color)->some View{
         VStack(alignment:.leading,spacing:5){
             Text(title).foregroundStyle(TileInk.secondary)
             Text(value).font(.headline).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
-    var instrument:some View{
-        HStack(spacing:10){
-            Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
-            Divider().frame(height:14)
-            if c2live() != 0{Circle().fill(Ink.efficiency).frame(width:7,height:7)}
-            Text(info(4)).lineLimit(2).foregroundStyle(TileInk.secondary)
-            Spacer()
-            if c2live() != 0 && info(10) != "—"{Text(info(10)).bold().foregroundStyle(aqua)}
-            Button("USB recordings"){c2action(1)}
+    private func pd(_ i:Int32)->String{c2live() != 0 ? info(i):"—"}
+    private var hasPD:Bool{(10...15).contains{pd(Int32($0)) != "—"}}
+    private var negotiation:some View{
+        HStack{
+            summary("Protocol",pd(10),aqua)
+            summary("PD power",pd(11),aqua)
+            summary("Source",pd(12),.primary)
+            summary("Position",pd(13),.primary)
+            summary("PD voltage",pd(14),Ink.voltage)
+            summary("PD current",pd(15),Ink.current)
+        }.monospacedDigit()
+    }
+    private var instrument:some View{
+        VStack(alignment:.leading,spacing:12){
+            HStack(spacing:10){
+                Button{details.toggle()}label:{
+                    HStack(spacing:8){
+                        Image(systemName:details ? "chevron.down":"chevron.right").frame(width:16)
+                        Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
+                        Divider().frame(height:14)
+                        Text("USB Power Delivery").font(.headline)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help(details ? "Hide power details":"Show negotiation and signal voltages")
+                Spacer()
+                Text(info(4)).lineLimit(2).foregroundStyle(TileInk.secondary)
+                MeterImportButton()
+            }
+            if details || hasPD{
+                Divider()
+                if details{Text("Power negotiation").font(.subheadline.bold())}
+                negotiation
+            }
+            if details{
+                Divider()
+                Text("Signal voltages").font(.subheadline.bold())
+                HStack{
+                    ForEach(0..<4,id:\.self){i in
+                        let v=c2live() != 0 ? value(c2metric(6,Int32(i)),3,"V"):"—"
+                        summary(["D+","D−","CC1","CC2"][i],v,Ink.voltage)
+                    }
+                }.monospacedDigit()
+            }
         }.card(tint:aqua,verticalPadding:14)
     }
     var timeRanges:some View{
@@ -219,7 +300,7 @@ struct MonitorPage:View{
             ForEach([60.0,300,900,0],id:\.self){duration in
                 let selected=seconds==duration
                 Button{
-                    seconds=duration
+                    seconds=duration;follow()
                 }label:{
                     Text(duration==0 ? "All":"\(Int(duration/60)) min")
                         .font(.system(size:12,weight:.semibold)).frame(width:54,height:24)
@@ -242,11 +323,23 @@ struct MonitorPage:View{
                 .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Choose measurements")
     }
+    private var activity:(String,Color){
+        let state=info(21)
+        if flag(16){return ("Save failed",.red)}
+        switch state{
+        case "Paused","Reconnecting":return (state,Ink.loss)
+        case "Stopped":return info(20)=="Disconnected" ? ("Disconnected",.red):(info(20),Ink.loss)
+        case "Confirming":return ("Confirming activity",Ink.loss)
+        case "Manual CSV","Recording":return ("Recording",Ink.efficiency)
+        case "Live":return ("Monitoring",.secondary)
+        default:return (state,state.hasPrefix("Idle") ? Ink.loss:.secondary)
+        }
+    }
     var activityBadge:some View{
-        let running=flag(18) || (flag(1) && c2live() != 0)
+        let (label,color)=activity
         return HStack(spacing:5){
-            Circle().fill(running ? Ink.efficiency:Color.secondary).frame(width:7,height:7)
-            Text(flag(1) && running ? "Recording CSV":info(21)).foregroundStyle(running ? Ink.efficiency:Color.secondary)
+            Circle().fill(color).frame(width:7,height:7)
+            Text(label).foregroundStyle(color)
             if flag(15) || flag(1){
                 Text(String(clockText(c2metric(flag(1) ? 5:4,3)).prefix(8))).font(.caption).monospacedDigit().foregroundStyle(TileInk.secondary)
             }
@@ -260,39 +353,47 @@ struct MonitorPage:View{
             }
             if recording || !flag(15){
                 Button(recording ? "Stop CSV":"Record CSV…"){c2action(101)}.buttonStyle(.borderedProminent)
+                    .keyboardShortcut("r",modifiers:[.command,.shift]).help("Start or stop manual CSV recording (⇧⌘R)")
                     .disabled((flag(0) && !recording) || flag(16))
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
-                .labelStyle(.iconOnly).help(flag(0) ? "Resume":"Pause").disabled(!flag(0) && !flag(6))
-            Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60}
-                .labelStyle(.iconOnly).help("Reset zoom to 1 minute").disabled(seconds==60)
-            Menu{
+                .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
+            if pinned != nil {
+                Button("Return to Live"){follow()}.help("Restore the selected live range")
+            }else{
+                Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
+                    .labelStyle(.iconOnly).help("Reset zoom to 1 minute").disabled(seconds==60)
+            }
+            Button(expanded ? "Restore graph":"Expand graph",systemImage:expanded ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right"){
+                expanded.toggle();curve=true
+            }.labelStyle(.iconOnly).help(expanded ? "Restore dashboard":"Expand graph")
+            MoreActions(title:"Export, sampling rate, short ranges and reset session"){
                 Button("Export session…"){c2action(105)}.disabled(!flag(7))
-                Button("Export graph…"){exportPNG(LiveTraces(bits:bits,seconds:seconds).padding(),size:CGSize(width:1120,height:480))}
+                Button("Export graph…"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span).padding(),size:CGSize(width:1120,height:480))}
                 Divider()
                 Menu("Sampling rate"){
                     ForEach(0..<5,id:\.self){i in
                         Button((Int(c2rate())==i ? "✓  ":"")+["1","2","3.33","5","10"][i]+" SPS"){c2action(Int32(i+110))}
                     }
                 }
-                Button("15 seconds"){seconds=15}
-                Button("30 seconds"){seconds=30}
+                Button("15 seconds"){seconds=15;follow()}
+                Button("30 seconds"){seconds=30;follow()}
                 Divider()
                 Button("Reset session…",role:.destructive){reset=true}.disabled(recording || !flag(6))
-            }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:36).accessibilityLabel("Export, sampling rate, short ranges and reset session").help("Export, sampling rate, short ranges and reset session")
+            }
         }.fixedSize()
     }
     var graphTitle:some View{
         HStack(spacing:10){
-            Button(curve ? "Collapse graph":"Show graph",systemImage:curve ? "chevron.down":"chevron.right"){curve.toggle()}.labelStyle(.iconOnly).buttonStyle(.plain)
+            Button(curve ? "Collapse graph":"Show graph",systemImage:curve ? "chevron.down":"chevron.right"){curve.toggle();expanded=false;follow()}.labelStyle(.iconOnly).buttonStyle(.plain)
             measurement
             ForEach(0..<6,id:\.self){i in
-                if bits & (1<<i) != 0{Label(liveUnits[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
+                if bits.nonzeroBitCount>1 && bits & (1<<i) != 0{Label(liveNames[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
             }
             if ![0.0,60,300,900].contains(seconds){Text(num(seconds,seconds.rounded()==seconds ? 0:1)+" s").monospacedDigit().font(.caption)}
         }.fixedSize()
     }
-    func curvePanel(_ date:Date)->some View{
+    func curvePanel(_ date:Date,_ height:Double)->some View{
         VStack(alignment:.leading,spacing:10){
             ViewThatFits(in:.horizontal){
                 HStack(spacing:12){graphTitle;Spacer();activityBadge;actions;timeRanges}
@@ -302,14 +403,8 @@ struct MonitorPage:View{
                 }
             }
             if curve{
-                LiveTraces(pointer:pointer,refresh:date,bits:bits,seconds:seconds).frame(height:158)
-                    .onTapGesture(count:2){seconds=60}
-                    .onContinuousHover{phase in
-                        switch phase{
-                        case .active(let location):hover=true;pointer=Double(location.x)
-                        case .ended:hover=false;pointer=nil
-                        }
-                    }
+                interactiveGraph(date)
+                    .frame(height:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 255:158,min(480,height-(details ? 870:760))))
             }
         }.card()
     }
@@ -332,22 +427,24 @@ struct MonitorPage:View{
             Text("Session totals").font(.headline)
             HStack{
                 summary("Energy",flag(6) ? value(energy,6,"Wh"):"—",Ink.energy)
-                summary("Charge",flag(6) ? value(c2metric(4,0),3,"mAh"):"—",Ink.current)
+                summary("Charge",flag(6) ? value(c2metric(4,0),3,"mAh"):"—",inks[4])
                 summary("Average power",duration>0 ? value(3600*energy/duration,3,"W"):"—",aqua)
                 summary("Peak power",value(c2metric(3,2),3,"W"),Ink.loss)
                 summary("Coverage",value(c2metric(7,4),2,"%"),.primary)
             }
             Divider()
             HStack{
-                Text("Excluded time")
-                Spacer()
-                Text("Bluetooth interruptions").foregroundStyle(TileInk.secondary)
-                Text(clockText(c2metric(7,8)*1000)).bold().foregroundStyle(Ink.input)
-                Text("All gaps").foregroundStyle(TileInk.secondary).padding(.leading,12)
-                Text(clockText(c2metric(7,5)*1000)).bold().foregroundStyle(aqua)
+                summary("Active",clockText(duration*1000),.primary)
+                summary("Elapsed",clockText(c2metric(4,3)),.primary)
+                summary("Excluded",clockText(c2metric(7,5)*1000),aqua)
+                summary("Bluetooth interruptions",clockText(c2metric(7,8)*1000),Ink.input)
+                Button("About timing",systemImage:"info.circle"){gapHelp.toggle()}
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("How timing and coverage work")
+                    .popover(isPresented:$gapHelp){
+                        Text("Coverage excludes manual pauses. Gaps over 1.5 seconds and connection breaks contribute no energy or charge. Bluetooth interruptions are included in excluded time. Gap durations update when readings resume.")
+                            .frame(width:280,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding()
+                    }
             }
-            Text("Coverage excludes manual pauses. Gaps over 1.5 s and connection breaks contribute no energy or charge. Gap times update when readings resume.")
-                .font(.caption).foregroundStyle(TileInk.secondary)
         }.monospacedDigit().card(verticalPadding:12)
     }
     var sampling:some View{
@@ -370,67 +467,60 @@ struct MonitorPage:View{
         }
     }
     var body:some View{
-        ScrollView{
-            TimelineView(.periodic(from:.now,by:0.25)){ctx in
-                let recording=flag(1)
-                VStack(alignment:.leading,spacing:16){
-                    let fresh=c2live() != 0
-                    if !flag(2) && !flag(12) && !flag(4) && UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil {
-                        HStack{Text(info(4));Spacer();Button("Scan for another meter…"){c2action(103)}.disabled(!flag(3))}
-                    }
-                    if !flag(2) && !flag(19) && (flag(12) || flag(4)){
-                        VStack(alignment:.leading,spacing:10){
-                            if flag(4){MeterCommands()}
-                            if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}
-                        }.card(verticalPadding:12)
-                    }
-                    MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
-                    instrument
-                    curvePanel(ctx.date)
-                    if flag(14){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
-                    if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
-                    if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3))).foregroundStyle(Ink.efficiency)}
-                    Fold(label:"USB Power Delivery",open:$details){
-                        HStack{
-                            ForEach(0..<6,id:\.self){i in
-                                VStack{Text(["Protocol","PD power","Source","Position","PD voltage","PD current"][i]).font(.caption);Text(info(Int32(10+i)))}.frame(maxWidth:.infinity)
-                            }
+        GeometryReader{geo in
+            ScrollView{
+                TimelineView(.periodic(from:.now,by:0.25)){ctx in
+                    let recording=flag(1)
+                    VStack(alignment:.leading,spacing:16){
+                        let fresh=c2live() != 0
+                        if !flag(2) && !flag(12) && !flag(4) && UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil {
+                            HStack{Text(info(4));Spacer();Button("Scan for another meter…"){c2action(103)}.disabled(!flag(3))}
                         }
-                        HStack{ForEach(0..<4,id:\.self){i in Text(["D+","D−","CC1","CC2"][i]+" "+num(c2metric(6,Int32(i)),3)+" V")}}
-                    }
-                    VStack(alignment:.leading,spacing:12){
-                        Text("Session summary").font(.headline)
-                        liveAverage
-                        sessionTotals
-                        DisclosureGroup("Sampling",isExpanded:$statistics){
+                        if !flag(2) && !flag(19) && (flag(12) || flag(4)){
                             VStack(alignment:.leading,spacing:10){
-
-                                sampling
-                                Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
-                                    GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
-                                    totals(4,"Session")
-                                    if recording || c2metric(5,4)>0{totals(5,recording ? "Recording":"Last CSV")}
-                                }.monospacedDigit()
-                                ForEach(0..<3,id:\.self){k in
-                                    HStack{
-                                        Text(channels[k]).foregroundStyle(inks[k]).frame(width:84,alignment:.leading)
-                                        ForEach(1...3,id:\.self){i in
-                                            Text(["Min ","Avg ","Max "][i-1]+num(c2metric(Int32(i),Int32(k)),k==2 ? 3:4)+" "+units[k]).readingColumn(160)
-                                        }
-                                    }
-                                }
-                            }.padding(.top,8)
+                                if flag(4){MeterCommands()}
+                                if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}
+                            }.card(verticalPadding:12)
                         }
-                    }.card()
-                }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+                        if !expanded {
+                            MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil,mah:flag(6) ? c2metric(4,0):nil)
+                        }
+                        curvePanel(ctx.date,geo.size.height)
+                            .onChange(of:c2plotEpoch()){_,_ in follow()}
+                        if !expanded {
+                            if flag(14){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
+                            if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
+                            if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3))).foregroundStyle(Ink.efficiency)}
+                            instrument
+                            VStack(alignment:.leading,spacing:12){
+                                Text("Session summary").font(.system(size:15,weight:.bold))
+                                liveAverage
+                                sessionTotals
+                                DisclosureGroup("Sampling",isExpanded:$statistics){
+                                    VStack(alignment:.leading,spacing:10){
+
+                                        sampling
+                                        Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
+                                            GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}
+                                            totals(4,"Session")
+                                            if recording || c2metric(5,4)>0{totals(5,recording ? "Recording":"Last CSV")}
+                                        }.monospacedDigit()
+                                        ForEach(0..<3,id:\.self){k in
+                                            HStack{
+                                                Text(channels[k]).foregroundStyle(inks[k]).frame(width:84,alignment:.leading)
+                                                ForEach(1...3,id:\.self){i in
+                                                    Text(["Min ","Avg ","Max "][i-1]+num(c2metric(Int32(i),Int32(k)),k==2 ? 3:4)+" "+units[k]).readingColumn(160)
+                                                }
+                                            }
+                                        }
+                                    }.padding(.top,8)
+                                }
+                            }.card()
+                        }
+                    }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+                }
             }
-        }.onAppear{
-            wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){e in
-                guard hover,curve,e.window==NSApp.keyWindow else{return e}
-                let duration=c2plotCount()>1 ? c2plot(c2plotCount()-1,0,0)-c2plot(0,0,5):60
-                seconds=min(max(900,duration),max(2,(seconds==0 ? duration:seconds)*exp(-e.scrollingDeltaY*0.015)));return nil
-            }
-        }.onDisappear{if let wheel{NSEvent.removeMonitor(wheel);self.wheel=nil}}
+        }
         .alert("Reset session?",isPresented:$reset){
             Button("Cancel",role:.cancel){}
             Button("Reset",role:.destructive){c2action(106)}

@@ -6,7 +6,7 @@ z=zipfile.ZipFile(sys.argv[1])
 assert not z.testzip()
 prefix='C2 Link.app/Contents/'
 info=z.read(prefix+'Info.plist')
-assert plistlib.loads(info)['CFBundleShortVersionString']=='2.8.4'
+assert plistlib.loads(info)['CFBundleShortVersionString']=='2.8.5'
 res=z.read(prefix+'_CodeSignature/CodeResources')
 b=z.read(prefix+'MacOS/C2 Link')
 assert struct.unpack_from('<II',b)==(0xfeedfacf,0x100000c)

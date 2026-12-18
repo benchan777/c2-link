@@ -14,11 +14,11 @@ fi
 if [[ "${GITHUB_ACTIONS:-}" != true || ! -f build/UI.o ]]; then
   xcrun swiftc -parse-as-library -target "$target" -O -whole-module-optimization -module-name C2Link -import-objc-header Bridge.h -c *.swift -o build/UI.o
 fi
-xcrun swiftc -target "$target" build/UI.o build/Core.o -framework UniformTypeIdentifiers -framework IOKit -framework CoreBluetooth -framework AppKit -o "$bin"
+xcrun swiftc -target "$target" build/UI.o build/Core.o -framework UserNotifications -framework UniformTypeIdentifiers -framework IOKit -framework CoreBluetooth -framework AppKit -o "$bin"
 codesign -s - --force "build/C2 Link.app"
 codesign --verify --strict --verbose=2 "build/C2 Link.app"
 xcrun lipo "$bin" -verify_arch arm64
 xcrun vtool -show-build "$bin" | tee build/versions
 grep -E 'minos 27\.0' build/versions
 otool -L "$bin"
-ditto -c -k --keepParent "build/C2 Link.app" build/C2-Link-Mac-2.8.4.zip
+ditto -c -k --keepParent "build/C2 Link.app" build/C2-Link-Mac-2.8.5.zip

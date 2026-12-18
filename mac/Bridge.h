@@ -33,3 +33,5 @@ int c2render(void *,int mask,int mode,const double *pins,int smooth,double left,
 int c2plotCount(void);
 double c2plot(int i,int k,int field);
 int c2rssi(void);
+unsigned int c2plotEpoch(void);
+int c2plotBound(double time,int upper);

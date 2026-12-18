@@ -21,6 +21,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         return base
     }
     var segments:[Int]=[]
+    var origin:String?
     var revision:String?
     var source:MergeSource{
         let prior=MergeMap.read(id)
@@ -40,7 +41,21 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         let url=URL(fileURLWithPath:path)
         date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
         guard let data=try? Data(contentsOf:url) else{return}
-        let breaks=Set(MergeMap.read(path)?.breaks ?? [])
+        let map=MergeMap.read(path)
+        let breaks=Set(map?.breaks ?? [])
+        let prefs=UserDefaults.standard
+        if map != nil {origin="Merged"}
+        else if let tag=prefs.dictionary(forKey:"C2Origin."+path){
+            if let d=tag["date"] as? Date,let size=tag["size"] as? NSNumber,
+               revision=="\(size)-\(d.timeIntervalSince1970)" {origin=tag["source"] as? String}
+        }else if path.contains("/C2 Link/Sessions/") && (url.lastPathComponent.hasPrefix("Session ") || url.lastPathComponent.hasPrefix("Automatic ")){
+            origin="BLE"
+        }else if prefs.bool(forKey:"C2USB."+path) || path.contains("/C2 Link/Recordings/USB Slot "){
+            origin="USB"
+        }else{
+            let key="c2sync.file."+Data(path.utf8).fingerprint
+            if prefs.bool(forKey:key+".usb") && prefs.string(forKey:key+".stamp")==revision{origin="USB"}
+        }
         // Retain first, extrema and last per elapsed-time bucket, including narrow spikes.
         typealias Point=(i:Int,t:Double,w:Double,v:Double,a:Double,segment:Int)
         var first:Point?,last:Point?,lo:Point?,hi:Point?
@@ -163,9 +178,15 @@ struct SessionPreview:View {
     }
 }
 // Bounded in-memory summaries. Never cache a growing or recovering file.
-private actor PreviewCache{
+actor PreviewCache{
     static let shared=PreviewCache()
     private var entries=[String:Recording]()
+    func clear() -> Int {
+        let count=entries.count
+        entries.removeAll()
+        order.removeAll()
+        return count
+    }
     private var order=[String]()
     func read(_ path:String,revision:String?,live:Bool)->Recording{
         if !live,let cached=entries[path],cached.revision==revision{return cached}
@@ -245,7 +266,15 @@ struct Library:View {
     }
     @State private var notice=""
     @State private var scrollTo:String?
-    private var disabled:Bool{removalTask != nil || nas.busy || nas.editingLibrary || flag(9)}
+    @State private var usbWorking=false
+    private var blockReason:String?{
+        if removalTask != nil{return "A deletion is pending."}
+        if nas.busy{return "Waiting for sync to finish."}
+        if nas.editingLibrary{return "Updating recordings…"}
+        if usbWorking || c2busy() != 0{return "Waiting for USB transfer to finish."}
+        return nil
+    }
+    private var disabled:Bool{blockReason != nil}
     private func protected(_ id:String)->Bool{locked(id) || reference?.id==id}
     private func title(_ r:Recording)->String{dictionary(labels)[r.id].flatMap{$0.isEmpty ? nil:$0} ?? r.name}
     private func rename(_ r:Recording){
@@ -316,21 +345,29 @@ struct Library:View {
         }
         Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
         let eligible=Set(ordered().map(\.id).filter{!locked($0)})
-        if !eligible.isSubset(of:selection){Button("Select All"){selection=eligible;anchor=nil}}
+        Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
     }
-    private var actions:some View{
-        HStack(spacing:10){
-            if selection.isEmpty{
-                Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold()
-                Spacer()
+    @ViewBuilder private var filters:some View{
                 TextField("Search",text:$query).frame(width:122)
                 Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
                 Picker("Sort",selection:$sort){
                     Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3)
                 }.labelsHidden().frame(width:105)
-                Button("USB slots"){c2action(1)}
-                common
+    }
+    private var actions:some View{
+        VStack(spacing:10){
+            if selection.isEmpty{
+                ViewThatFits(in:.horizontal){
+                    HStack(spacing:10){
+                        recordingCount;Spacer();filters;MeterImportButton();common
+                    }
+                    VStack(spacing:10){
+                        HStack(spacing:10){recordingCount;Spacer();filters}
+                        HStack(spacing:10){MeterImportButton();Spacer();common}
+                    }
+                }
             }else{
+                HStack(spacing:10){
                 Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
                 Text("\(selection.count) of \(ordered().count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
@@ -339,14 +376,19 @@ struct Library:View {
                     Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
                 }else{
                     Button("Merge",systemImage:"arrow.triangle.merge"){merge()}.keyboardShortcut("m",modifiers:[.command,.shift]).disabled(disabled)
-                    Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}
+                    Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}.help("Compare selected recordings")
                 }
                 Button("Delete Selected",systemImage:"trash",role:.destructive){requestDelete(selection)}.keyboardShortcut(.delete,modifiers:.command).disabled(disabled)
-                Menu{
+                MoreActions(title:"More selection actions"){
                     Button("Favorite"){for id in selection{field($stars,id).wrappedValue="1"};selection=[]}
-                }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:35)
+                }
+
+                }
             }
         }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
+    }
+    private var recordingCount:some View{
+        Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold().fixedSize()
     }
     func duration(_ t:Double)->String{
         let s=Int(max(0,t))
@@ -361,14 +403,26 @@ struct Library:View {
         do{try Data(contentsOf:source).write(to:url,options:.atomic)}
         catch{NSApp.presentError(error)}
     }
+    private func sourceBadge(_ r:Recording)->some View{
+        let source=locked(r.id) ? "BLE":r.origin
+        let icon:String, label:String, hint:String, color:Color
+        switch source{
+        case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","BLE","Recorded via Bluetooth",Ink.input)
+        case "USB":(icon,label,hint,color)=("cable.connector","USB","Imported from C2 Pro storage over USB",aqua)
+        case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
+        default:(icon,label,hint,color)=("doc","CSV","Original capture method unknown",TileInk.secondary)
+        }
+        return Label(label,systemImage:icon).labelStyle(.titleAndIcon).font(.caption.bold())
+            .foregroundStyle(color).fixedSize().help(hint).accessibilityLabel(hint)
+    }
     private func badge(_ r:Recording)->some View{
         let id=CsvStore.id(r.id).flatMap{UUID(uuidString:$0)}
-        let sent=nas.synced(r.id)
+        let sent=nas.synced(r.id,revision:r.revision)
         let sending=id != nil && nas.transferring==id
         let failure=id != nil && nas.failedID==id
-        let symbol=locked(r.id) ? "clock":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"icloud.and.arrow.up"
-        let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Synced":"Pending sync"
-        return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
+        let symbol=locked(r.id) ? "clock":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
+        let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync":"Sync pending or unverified. Choose Sync now."
+        return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:sent && !sending && !locked(r.id) ? Ink.efficiency:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
         HStack(spacing:12){
@@ -390,7 +444,10 @@ struct Library:View {
                     }
                     if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
                 }
-                Text(r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).foregroundStyle(TileInk.secondary)
+                HStack(spacing:8){
+                    sourceBadge(r)
+                    Text(r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
+                }
                 HStack{
                     Button{expanded=expanded==r.id ? nil:r.id}label:{
                         Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
@@ -442,7 +499,7 @@ struct Library:View {
                 Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
                 Button("CSV"){copyCSV(r)}.help("Save CSV copy")
                 Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")
-                Menu{secondaryActions(r)}label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:34)
+                MoreActions(title:"More recording actions"){secondaryActions(r)}
             }.buttonStyle(.bordered)
             if open{
                 SessionPreview(r:r)
@@ -456,6 +513,9 @@ struct Library:View {
     var body:some View{
         VStack(spacing:8){
             actions
+            if !selection.isEmpty,let reason=blockReason,countdown==0 {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
             if let ref=reference{Button("Clear comparison · "+ref.name){reference=nil}}
             if countdown>0{
                 HStack{
@@ -491,6 +551,13 @@ struct Library:View {
             Button("Delete",role:.destructive){scheduleRemoval()}
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
+        .task{
+            while !Task.isCancelled {
+                let busy=c2busy() != 0
+                if usbWorking != busy {usbWorking=busy}
+                try? await Task.sleep(for:.milliseconds(300))
+            }
+        }
         .task{
             c2action(118)
             var lastLocked=Set<String>()

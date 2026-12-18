@@ -35,9 +35,13 @@ private struct Login:Codable {
     @Published var last=UserDefaults.standard.object(forKey:"c2nas.last") as? Date
     var ledger:SyncLedger? {target.map{SyncLedger($0.identity)}}
     private var next=Date.distantPast
-    func synced(_ path:String)->Bool{
-        guard let id=CsvStore.id(path),let state=ledger else{return false}
-        return !state.deleted(id) && !state.value("key."+id).isEmpty && state.number("dirty."+id)==0
+    // A cached upload ID is not proof that this file revision is on this NAS.
+    @Published private var verified = [String:SessionHeader]()
+    func synced(_ path:String, revision:String?)->Bool{
+        guard let header=verified[path], revision==header.revision,
+              !CsvStore.active(path), CsvStore.id(path)==header.id.uuidString.lowercased(),
+              prefs.string(forKey:CsvStore.key(path)+".stamp")==revision else{return false}
+        return ledger?.matchesRemote(header)==true
     }
     private var followUp=false
     private var completedPaths:Set<String> {
@@ -73,7 +77,7 @@ private struct Login:Codable {
             defer{busy=false}
             let result=await Task.detached{SecItemDelete(Login.query(d) as CFDictionary)}.value
             guard result==errSecSuccess || result==errSecItemNotFound else{status="Unlock Keychain and retry.";return}
-            target=nil;last=nil;status="Sync off"
+            verified.removeAll();target=nil;last=nil;status="Sync off"
             prefs.removeObject(forKey:"c2nas.target");prefs.removeObject(forKey:"c2nas.last")
         }
     }
@@ -95,7 +99,7 @@ private struct Login:Codable {
                     try await Task.detached{try Login(password:password,device:device).save(d)}.value
                     prefs.set(try JSONEncoder().encode(d),forKey:"c2nas.target")
                     if target?.identity != d.identity{last=nil;prefs.removeObject(forKey:"c2nas.last")}
-                    target=d;status="Connection verified. Choose Sync now to begin."
+                    verified.removeAll();target=d;status="Connection verified. Choose Sync now to begin."
                 } else {
                     let local=CsvStore(),state=SyncLedger(d.identity)
                     status="Checking local recordings…"
@@ -113,6 +117,13 @@ private struct Login:Codable {
                         }
                         if cleanup {report=try await state.cleanup(remote).summary}
                     }
+                    var confirmed=[String:SessionHeader]()
+                    for header in local.history where state.matchesRemote(header) {
+                        if let path=local.paths[header.id], !local.locked(header.id) {
+                            confirmed[path]=header
+                        }
+                    }
+                    verified=confirmed
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
                     checkedPaths=completedPaths
                     if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
@@ -123,8 +134,9 @@ private struct Login:Codable {
                     status=followUp ? "Changes pending":report
                 }
             }catch let error as Station.LoginFailure {
+                verified.removeAll()
                 automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
-            }catch{failedID=transferring;status=error.localizedDescription}
+            }catch{verified.removeAll();failedID=transferring;status=error.localizedDescription}
             await client?.close()
             if followUp && status=="Up to date"{status="Changes pending"}
             current=status=="Up to date" && !followUp
@@ -139,7 +151,18 @@ struct NasPanel:View {
     @State private var preview=""
     @State private var cleanup=false
     @State private var expanded=true
-    @State private var help=false
+    @State private var turningOff=false
+    private var syncInfo:some View{
+        SettingsInfo(title:"About sync",text:"Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.")
+    }
+    private var lastSync:String{
+        guard let date=sync.last else{return "Never"}
+        let formatter=DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting=true
+        return formatter.string(from:date)
+    }
     @State private var credentials=false
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
@@ -147,7 +170,7 @@ struct NasPanel:View {
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
-                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);Text(sync.last?.formatted(date:.abbreviated,time:.standard) ?? "Never")}
+                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);Text(lastSync)}
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
         }label:{
             HStack{
@@ -166,19 +189,26 @@ struct NasPanel:View {
             HStack{
                 VStack(alignment:.leading,spacing:4){
                     Text("Automatic sync").bold()
-                    Text("Sync completed recordings, names and deletions.").foregroundStyle(TileInk.secondary)
+                    HStack(spacing:6){
+                        Text("Automatically sync recordings, names and deletions.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
+                        syncInfo
+                    }
                 }
                 Spacer()
                 Toggle("Automatic sync",isOn:$sync.automatic).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
-            HStack{
+            HStack(spacing:8){
                 Button("Sync now",systemImage:"arrow.triangle.2.circlepath"){sync.run()}.buttonStyle(.borderedProminent)
                 Button("Clean up NAS metadata"){cleanup=true}
-                Menu{
+                Button("Turn off sync"){turningOff=true}
+                    .confirmationDialog("Turn off sync and remove saved credentials from this Mac?",isPresented:$turningOff){
+                        Button("Turn off sync",role:.destructive){sync.disconnect()}
+                        Button("Cancel",role:.cancel){}
+                    }message:{Text("Recordings on the Mac and NAS will be kept.")}
+                MoreActions(title:"More sync options"){
                     Button("Sign in again…"){credentials=true}
-                    Divider()
-                    Button("Turn off sync",role:.destructive){sync.disconnect()}
-                }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).frame(width:38).accessibilityLabel("More sync options")
+
+                }
             }.disabled(sync.busy || sync.editingLibrary)
             .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
             .sheet(isPresented:$credentials,onDismiss:{password="";otp=""}){
@@ -200,20 +230,11 @@ struct NasPanel:View {
         }
     }
     var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            HStack{
-                Image(systemName:"externaldrive.connected.to.line.below").foregroundStyle(aqua)
-                Text("Recording sync").font(.headline)
-                Button("About sync",systemImage:"info.circle"){help=true}
-                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
-                    .popover(isPresented:$help){
-                        Text("Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.").frame(width:280).padding()
-                    }
-            }
-            Divider()
+        SettingsSection(title:"Recording sync",icon:"externaldrive.connected.to.line.below"){
             if let t=sync.target{
                 controls(t)
             } else {
+                HStack{Text("Connect a dedicated folder to share completed recordings.").foregroundStyle(TileInk.secondary);syncInfo}
                 DisclosureGroup("Synology File Station") {
                     Grid(alignment:.leading,verticalSpacing:8){
                         GridRow{Text("Server");TextField("IPv4 address",text:$d.ip);TextField("Port",text:$d.port).frame(width:75)}
@@ -234,6 +255,6 @@ struct NasPanel:View {
                     Text(sync.status).foregroundStyle(aqua)
                 }
             }
-        }.card()
+        }
     }
 }

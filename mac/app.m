@@ -7,6 +7,13 @@
 #include "Bridge.h"
 #include "metrics.h"
 #include "live_plot.h"
+// Only a decoded reading arms a new outage. Retry attempts are not new links.
+static BOOL linkHadReading;
+static void reportLinkLoss(void){
+ if(!linkHadReading)return;
+ linkHadReading=NO;
+ [[NSNotificationCenter defaultCenter]postNotificationName:@"C2LinkUnexpectedDisconnect" object:nil];
+}
 static int liveRSSI;
 int c2rssi(void){return liveRSSI;}
 #include "recovery.h"
@@ -128,6 +135,7 @@ static C2Controller *controller;
 
 }
 -(void)applicationWillTerminate:(NSNotification*)n{
+ linkHadReading=NO;
  finishActivity();
  detachMeter(YES);
  if(recording)fclose(recording);
@@ -164,7 +172,7 @@ static C2Controller *controller;
 }
 -(void)finishRecording{
  int err=fclose(recording);recording=NULL;recordError=err!=0;
- if(!err&&rec.rows)remember(recordPath);
+ if(!err&&rec.rows){tagCapture(recordPath,@"BLE");remember(recordPath);}
 
 
  put(&fileNotice,err?@"Could not finish writing the recording.":@"Recording saved.");
@@ -193,7 +201,7 @@ static C2Controller *controller;
  while(!err&&(n=fread(buf,1,sizeof buf,historyFile)))if(fwrite(buf,1,n,fp)!=n)err=1;
  if(ferror(historyFile)||fseek(historyFile,0,SEEK_END))err=1;
  if(fclose(fp))err=1;
- if(!err){exportedCount=stats.count;remember(destPath);}
+ if(!err){exportedCount=stats.count;tagCapture(destPath,@"BLE");remember(destPath);}
  put(&fileNotice,err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]);
 }
 -(void)noSignal{
@@ -214,6 +222,7 @@ static C2Controller *controller;
 }
 -(void)lost{
  if(!meter||phase==C2_Retry||phase==C2_Radio)return;
+ reportLinkLoss();
  if(!remembered && !retries && [[[meter identifier]UUIDString]isEqual:[[NSUserDefaults standardUserDefaults]stringForKey:@"LastWorkingMeter"]]){
    reconnectTimeout=1;[self stop:@"Couldn’t reach the saved C2 Pro. Move closer or disconnect other clients."];return;
  }
@@ -228,6 +237,7 @@ static C2Controller *controller;
  if(remembered&&meter)[self lost];else {reconnectTimeout=1;[self stop:reason];}
 }
 -(void)stop:(NSString*)reason{
+ linkHadReading=NO;
  if(meter||phase==C2_Radio)finishActivity();
  phase=C2_Idle;autoScan=0;remembered=0;[self noSignal];
  detachMeter(YES);
@@ -251,6 +261,7 @@ static C2Controller *controller;
  }
 }
 -(void)centralManagerDidUpdateState:(CBCentralManager*)c{
+ if(meter)reportLinkLoss();
  if((phase==C2_Radio||(remembered&&meter))&&sessionUID&&[c state]!=2&&[c state]!=3){
   [self waiting];detachMeter(NO);
   [devices removeAllObjects];[namesList removeAllObjects];selected=-1;phase=C2_Radio;autoScan=0;
@@ -362,6 +373,7 @@ static C2Controller *controller;
  [self recover:[e localizedDescription]];
 }
 -(void)display:(C2_Sample)s payload:(const uint8_t*)p{
+ linkHadReading=YES;
  last=now();retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
  if(!remembered){
   NSString *uid=[[meter identifier]UUIDString];

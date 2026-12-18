@@ -180,6 +180,11 @@ struct SyncLedger {
       String(
         max(Int64(Date().timeIntervalSince1970 * 1000), previous + 1, number("dirty." + id) + 1)))
   }
+  func matchesRemote(_ header:SessionHeader) -> Bool {
+    let id = header.id.uuidString.lowercased()
+    return !header.revision.isEmpty && !deleted(id) && !pending(header)
+      && value("key." + id).hasSuffix(".bin")
+  }
   func pending(_ header:SessionHeader) -> Bool {
     let id = header.id.uuidString.lowercased()
     return value("revision." + id) != header.revision || number("dirty." + id) > 0

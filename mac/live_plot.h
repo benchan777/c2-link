@@ -10,7 +10,10 @@ static PlotBucket plotBuckets[PLOT_CAP];
 // bucket width only when full keeps old events in their original time span.
 static int headCount,tailCount,tailStart;
 static unsigned long long stride=1,partial;
+static unsigned int plotEpoch;
+unsigned int c2plotEpoch(void){return plotEpoch;}
 static void plotReset(void){
+ plotEpoch++;
  headCount=tailCount=tailStart=0;
  stride=1;partial=0;
 }
@@ -55,4 +58,15 @@ double c2plot(int i,int k,int field){
   case 5:return p->first;
   default:return p->value[k];
  }
+}
+
+// Binary search the display cache without changing sampling or recording.
+int c2plotBound(double time,int upper){
+ int l=0,r=c2plotCount();
+ while(l<r){
+  int mid=l+(r-l)/2;
+  double t=c2plot(mid,0,0);
+  if(t<time||(upper&&t==time))l=mid+1;else r=mid;
+ }
+ return l;
 }

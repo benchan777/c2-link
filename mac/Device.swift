@@ -21,16 +21,25 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
     }catch{return nil}
 }
 
+struct MeterImportButton:View {
+    var body:some View{
+        Button("Import recordings from meter storage…",systemImage:"square.and.arrow.down"){c2action(1)}
+            .fixedSize()
+            .help("Retrieve recordings made and saved on the C2 Pro itself. Connect via USB to copy them to this Mac. Both originals stay on the meter.")
+    }
+}
+
 struct DevicePage:View {
     var body:some View {
         TimelineView(.periodic(from:.now,by:0.4)){_ in
             let busy=c2busy() != 0
             VStack(alignment:.leading,spacing:20){
                 HStack{
-                    Label("USB recordings",systemImage:"cable.connector").font(.title2.bold())
+                    Label("Recordings stored on the C2 Pro",systemImage:"square.and.arrow.down").font(.title2.bold())
                     Spacer()
                     Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
                 }
+                Text("These recordings were made on the C2 Pro and saved in its internal storage. Connect its PC port to this Mac with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
                 HStack{
                     if busy{ProgressView().controlSize(.small)}
                     Text(String(cString:c2info(3))).foregroundStyle(.secondary)
@@ -51,7 +60,7 @@ struct DevicePage:View {
                             Spacer()
                             if count>0{
                                 Button("Save CSV…"){c2action(12+2*slot)}
-                                Button("Import and open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
+                                Button("Import to Recordings and open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
                             }
                         }.card(tint:count>0 ? aqua:.clear).disabled(busy)
                     }
@@ -69,83 +78,109 @@ struct Preferences:View {
     @AppStorage("NoRetry") var noRetry=false
     @AppStorage("USBManual") var usbManual=false
     @AppStorage("Appearance") var appearance=0
-    func heading(_ title:String,_ symbol:String)->some View{
-        VStack(alignment:.leading,spacing:12){
-            HStack{Image(systemName:symbol).foregroundStyle(aqua);Text(title).font(.headline)}
-            Divider()
+    @State private var clearing=false
+    @State private var cacheStatus=""
+
+    private func clearPreviews(){
+        clearing=true
+        cacheStatus="Clearing…"
+        Task{
+            let count=await PreviewCache.shared.clear()
+            cacheStatus=count==0 ? "Cache empty":count==1 ? "1 preview cleared":"\(count) previews cleared"
+            clearing=false
         }
     }
-    func descriptionRow(_ title:String,_ detail:String)->some View{
-        VStack(alignment:.leading,spacing:4){
-            Text(title)
-            Text(detail).font(.callout).foregroundStyle(TileInk.secondary)
-        }
-    }
-    func preference(_ title:String,_ detail:String,isOn:Binding<Bool>)->some View{
+    private func preference(_ title:String,_ hint:String,isOn:Binding<Bool>)->some View{
         HStack{
-            descriptionRow(title,detail)
+            Text(title)
             Spacer()
             Toggle(title,isOn:isOn).labelsHidden().accessibilityLabel(title).controlSize(.small)
+        }.help(hint)
+    }
+    private var storage:some View{
+        SettingsSection(title:"Storage",icon:"internaldrive"){
+            HStack{
+                SettingTitle("Recording previews","Clear generated previews. Recordings and sync settings are kept.")
+                Spacer()
+                Text(cacheStatus).font(.caption).foregroundStyle(TileInk.secondary)
+                Button("Clear Cache",action:clearPreviews).disabled(clearing)
+                    .help("Previews will be rebuilt when you open Recordings.")
+            }
+            Divider()
+            HStack{
+                SettingTitle("Keep a local CSV of each session","Applies to new sessions. Manual CSV recordings are saved separately.")
+                Spacer()
+                Toggle("Keep local CSV",isOn:Binding(get:{!temporary},set:{temporary = !$0})).labelsHidden().controlSize(.small)
+            }
+            Divider()
+            HStack{
+                SettingTitle("Local recordings","View sessions and imported USB files in Finder.")
+                Spacer()
+                Button("Show in Finder"){
+                    let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+                    let folder=root.appendingPathComponent("C2 Link")
+                    NSWorkspace.shared.open(FileManager.default.fileExists(atPath:folder.path) ? folder:root)
+                }
+            }
+        }
+    }
+    private var connection:some View{
+        SettingsSection(title:"Connection",icon:"antenna.radiowaves.left.and.right"){
+            preference("Connect to the saved meter on launch","Look for the last working C2 Pro when Bluetooth becomes available.",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
+            Divider()
+            preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
+            Divider()
+            DisconnectPreference()
+            Divider()
+            HStack{
+                Text("Sample rate")
+                Spacer()
+                RatePicker()
+            }.help("Requested Bluetooth readings per second.")
         }
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             ActivitySettings()
             NasPanel()
-            VStack(alignment:.leading,spacing:14){
-                heading("Appearance","display")
-                HStack{
-                    descriptionRow("Theme","Contrast, transparency and motion follow macOS.")
+            SettingsSection(title:"Appearance",icon:"display"){
+                HStack(spacing:16){
+                    SettingTitle("Theme","Contrast, transparency and motion follow macOS.")
                     Spacer()
                     Picker("Theme",selection:$appearance){
                         Text("System").tag(0);Text("Light").tag(1);Text("Dark").tag(2)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:204)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
-            }.card()
-            VStack(alignment:.leading,spacing:14){
-                heading("Storage","internaldrive")
-                preference("Keep a local CSV of each session","Applies to new sessions. Manual CSV recordings are saved separately.",isOn:Binding(get:{!temporary},set:{temporary = !$0}))
+            }
+            storage
+            connection
+            SettingsSection(title:"Alientek C2 Pro",icon:"cable.connector"){
+                preference("Detect recordings stored on the meter automatically","Check both internal recording slots when the C2 Pro connects via USB.",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
                 HStack{
-                    descriptionRow("Local recordings","View sessions and imported USB files in Finder.")
+                    Text("Imports leave both originals on the meter.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
                     Spacer()
-                    Button("Show in Finder"){
-                        let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-                        let folder=root.appendingPathComponent("C2 Link")
-                        NSWorkspace.shared.open(FileManager.default.fileExists(atPath:folder.path) ? folder:root)
-                    }
-                }
-            }.card()
-            VStack(alignment:.leading,spacing:14){
-                heading("Connection","antenna.radiowaves.left.and.right")
-                preference("Auto-connect to the last meter","Look for the last working C2 Pro when Bluetooth becomes available.",isOn:Binding(get:{!manual},set:{_ in c2action(102)}))
-                preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
-                HStack{
-                    descriptionRow("Sample rate","Requested Bluetooth readings per second.")
-                    Spacer()
-                    RatePicker()
-                }
-            }.card()
-            VStack(alignment:.leading,spacing:14){
-                heading("Alientek C2 Pro","cable.connector")
-                preference("Detect USB recordings automatically","Read the two offline slots when the meter’s PC port connects.",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
-                HStack{
-                    Text("Imports leave both originals on the meter.").foregroundStyle(TileInk.secondary)
-                    Spacer()
-                    Button("USB recordings"){c2action(1)}
+                    MeterImportButton()
                     Button("Diagnostics"){c2action(4)}
                 }
-            }.card()
-            VStack(alignment:.leading,spacing:12){
-                heading("Alerts","bell")
+            }
+            SettingsSection(title:"Alerts",icon:"bell"){
                 HStack{
-                    descriptionRow("High power (W)","Play a sound at this limit. Set to zero to turn off.")
+                    SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
                     Spacer()
-                    TextField("Watts",value:$limit,format:.number).frame(width:110)
+                    TextField("Watts",value:$limit,format:.number).frame(width:116)
                 }
-            }.card()
+            }
+            SettingsSection(title:"About",icon:"info.circle"){
+                HStack{
+                    SettingTitle("C2 Link","Bluetooth monitor and USB recording importer for the Alientek C2 Pro.")
+                    Spacer()
+                    let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
+                    let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
+                    Text("Version "+version+" ("+build+")").foregroundStyle(TileInk.secondary).textSelection(.enabled)
+                }
+            }
         }.toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
     }
-
 }
 
 @_cdecl("newSessionPath")

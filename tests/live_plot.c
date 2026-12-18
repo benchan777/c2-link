@@ -26,5 +26,12 @@ int main(void){
  assert(c2plot(0,3,2)==0 && c2plot(0,3,3)>0);
  assert(isnan(c2plot(plotCount-1,5,6)));
  assert(c2plot(plotCount-2,5,6)==-75);
+ unsigned int epoch=c2plotEpoch();
+ assert(c2plotBound(-1,0)==0&&c2plotBound(10001,1)==plotCount);
+ for(int i=0;i<plotCount;i++){
+  double t=c2plot(i,0,0);
+  assert(c2plotBound(t,0)==i&&c2plotBound(t,1)==i+1);
+ }
  plotReset();assert(c2plotCount()==0&&isnan(c2plot(0,0,0)));
+ assert(epoch!=c2plotEpoch()&&c2plotBound(0,1)==0);
 }

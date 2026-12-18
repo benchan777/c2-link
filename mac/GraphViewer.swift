@@ -1,4 +1,32 @@
 import SwiftUI
+import AppKit
+
+// Receive wheel events only. SwiftUI keeps clicks, inspection, drag and pinch.
+struct PlotWheel: NSViewRepresentable {
+    var scroll: (NSEvent, Double, Double) -> Void
+
+    final class Receiver: NSView {
+        var deliver: ((NSEvent, Double, Double) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard NSApp.currentEvent?.type == .scrollWheel else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard let window = self.window, window === event.window, window.isKeyWindow,
+                  bounds.width > 0, visibleRect.contains(point), let deliver else {
+                super.scrollWheel(with: event)
+                return
+            }
+            deliver(event, (point.x - bounds.minX) / bounds.width, bounds.width)
+        }
+    }
+
+    func makeNSView(context: Context) -> Receiver { Receiver(frame: .zero) }
+    func updateNSView(_ view: Receiver, context: Context) { view.deliver = scroll }
+}
 
 final class Snapshot:@unchecked Sendable {
     let ptr:UnsafeMutableRawPointer
@@ -249,7 +277,6 @@ struct GraphViewer:View {
     @State private var solo:Int?
     @State private var highlight:Int?
     @State private var showCounts=false
-    @State private var plotWidth=1.0
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.controlActiveState) private var active
@@ -266,7 +293,6 @@ struct GraphViewer:View {
     @State private var range:WindowRange
     @State private var drag:WindowRange?
     @State private var worker=Projector()
-    @State private var wheel:Any?
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var hover:Double?
     @State private var chart:Traces?
@@ -530,7 +556,7 @@ struct GraphViewer:View {
                 guard active == .active else{return}
                 NSCursor.crosshair.set()
                 let f=min(1,max(0,p.x/width))
-                hover=f;plotWidth=width
+                hover=f
                 if drag==nil{cursor=snapped(range.left+range.span*f)}
             case .ended:hover=nil;NSCursor.arrow.set()
             }
@@ -539,6 +565,23 @@ struct GraphViewer:View {
             cursor=snapped(range.left+range.span*p.x/width)
             zoom(0.5,cursorAnchor,range)
         }.onTapGesture{focused=true}
+        .overlay {
+            PlotWheel { event, anchor, width in
+                guard !settings, file.count > 1 else { return }
+                let x = event.scrollingDeltaX, y = event.scrollingDeltaY
+                guard x.isFinite, y.isFinite, x != 0 || y != 0 else { return }
+                let precise = event.hasPreciseScrollingDeltas
+                if abs(x) > abs(y) {
+                    let pixels = x * (precise ? 1 : 18)
+                    setRange(range.left - pixels * range.span / width, range.span)
+                } else {
+                    let delta = y * (precise ? 0.012 : 0.18)
+                    zoom(exp(-min(0.8, max(-0.8, delta))), anchor, range)
+                }
+                hover = anchor
+                cursor = snapped(range.left + anchor * range.span)
+            }
+        }
         .overlay(alignment:.topLeading){
             if let chart,hover != nil,drag==nil,highlight==nil,active == .active{tooltip(chart,width)}
         }
@@ -703,17 +746,6 @@ struct GraphViewer:View {
             return .handled
         }.onAppear{
             focused=true
-            wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel){event in
-                guard active == .active,let anchor=hover,event.window==NSApp.keyWindow,!settings else{return event}
-                if abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY){
-                    setRange(range.left-event.scrollingDeltaX*(event.hasPreciseScrollingDeltas ? 1:18)*range.span/plotWidth,range.span)
-                }else{
-                    let delta=event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? 0.012:0.18)
-                    zoom(exp(-min(0.8,max(-0.8,delta))),anchor,range)
-                }
-                cursor=snapped(range.left+anchor*range.span)
-                return nil
-            }
-        }.onDisappear{if let wheel{NSEvent.removeMonitor(wheel);self.wheel=nil}}
+        }
     }
 }
