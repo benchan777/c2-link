@@ -748,7 +748,21 @@ struct GraphViewer:View {
                     if !file.date.isEmpty{Text(file.date).font(.system(size:12)).foregroundStyle(pale).help("File modification date")}
                 }
                 Spacer()
-                traceMenu
+                ViewThatFits(in:.horizontal){
+                    Picker("Traces",selection:Binding(get:{
+                        presets.contains(where:{$0.1==mask}) ? mask:0
+                    },set:{chosen in
+                        bits=chosen==0 ? customMask:chosen
+                        solo=nil;highlight=nil;focused=true
+                    })){
+                        Text("Power").tag(12)
+                        Text("V/A/W").tag(7)
+                        Text("Capacity").tag(24)
+                        Text("All").tag(63)
+                        Text("Custom").tag(0)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                    traceMenu
+                }
                 Button("Peak"){choose(Int(c2peak(file.ptr)))}
                 Toggle("Stacked",isOn:$stacked)
                 Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}

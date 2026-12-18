@@ -30,25 +30,31 @@ struct Comparison:View {
     let rows:[Recording]
     @State private var elapsed=true
     @State private var position:Double?
+    private func series(_ r:Recording,_ number:Int)->some ChartContent{
+        let label="\(number+1) · \(r.name) · "+r.date.formatted(date:.numeric,time:.standard)
+        let factor=elapsed ? 1.0:100.0/max(0.001,r.seconds)
+        return ForEach(r.watts.indices,id:\.self){i in
+            LineMark(x:.value("Time",r.ticks[i]*factor),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
+                .foregroundStyle(by:.value("Recording",label))
+        }
+    }
     var body:some View {
-        Picker("Align recordings",selection:$elapsed){
-            Text("Elapsed time").tag(true)
-            Text("Progress").tag(false)
-        }.pickerStyle(.segmented).fixedSize().onChange(of:elapsed){_,_ in position=nil}
-        Chart {
-            if let position{
-                RuleMark(x:.value("Cursor",position)).foregroundStyle(.secondary)
-                    .annotation(position:.top){Text(elapsed ? num(position,2)+" s":num(position,1)+"%").monospacedDigit()}
+        VStack{
+            HStack{
+                Picker("Align recordings",selection:$elapsed){
+                    Text("Elapsed time").tag(true)
+                    Text("Progress").tag(false)
+                }.pickerStyle(.segmented).fixedSize().onChange(of:elapsed){_,_ in position=nil}
+                Spacer()
+                if let position{Text(elapsed ? num(position,2)+" s":num(position,1)+"%").monospacedDigit()}
             }
-            ForEach(rows){r in
-                ForEach(r.watts.indices,id:\.self){i in
-                    LineMark(x:.value(elapsed ? "Elapsed (s)":"Progress (%)",elapsed ? r.ticks[i]:r.ticks[i]*100/max(0.001,r.seconds)),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
-                        .foregroundStyle(by:.value("Recording",rows.count==1 ? r.name : String((rows.firstIndex(where:{$0.id==r.id}) ?? 0)+1)+" · "+r.name+" · "+r.date.formatted(date:.numeric,time:.standard)))
-                }
-            }
-        }.chartYScale(domain:.automatic(includesZero:true))
-            .chartXSelection(value:$position)
-            .chartXAxisLabel(elapsed ? "Elapsed (s)":"Progress (%)")
+            Chart{
+                ForEach(rows.indices,id:\.self){i in series(rows[i],i)}
+                if let position{RuleMark(x:.value("Cursor",position))}
+            }.chartYScale(domain:.automatic(includesZero:true))
+             .chartXSelection(value:$position)
+             .chartXAxisLabel(elapsed ? "Elapsed (s)":"Progress (%)")
+        }
     }
 }
 struct SessionPreview:View {

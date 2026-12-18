@@ -40,6 +40,7 @@ private struct Login:Codable {
     private var next=Date.distantPast
     // A cached upload ID is not proof that this file revision is on this NAS.
     @Published private var verified = [String:SessionHeader]()
+    @Published private(set) var recent=[String]()
     @Published var completion=""
     private var verificationKey:String?{
         target.map{"c2nas.verified."+Data(($0.identity+$0.pin).utf8).fingerprint}
@@ -94,7 +95,7 @@ private struct Login:Codable {
             defer{busy=false}
             let result=await Task.detached{SecItemDelete(Login.query(d) as CFDictionary)}.value
             guard result==errSecSuccess || result==errSecItemNotFound else{status="Unlock Keychain and retry.";return}
-            clearVerification();target=nil;last=nil;status="Sync off"
+            recent=[];clearVerification();target=nil;last=nil;status="Sync off"
             prefs.removeObject(forKey:"c2nas.target");prefs.removeObject(forKey:"c2nas.last")
         }
     }
@@ -103,6 +104,7 @@ private struct Login:Codable {
         completion="";busy=true;failedID=nil;current=false;status="Connecting…"
         Task{
             var client:Station?
+            var outcome="Failed"
             defer{busy=false;transferring=nil;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
             do{
                 try d.validate()
@@ -116,7 +118,7 @@ private struct Login:Codable {
                     try await Task.detached{try Login(password:password,device:device).save(d)}.value
                     prefs.set(try JSONEncoder().encode(d),forKey:"c2nas.target")
                     if target?.identity != d.identity{last=nil;prefs.removeObject(forKey:"c2nas.last")}
-                    clearVerification();target=d;clearVerification();status="Connection verified. Choose Sync now to begin."
+                    recent=[];clearVerification();target=d;clearVerification();status="Connection verified. Choose Sync now to begin."
                 } else {
                     let local=CsvStore(),state=SyncLedger(d.identity)
                     status="Checking local recordings…"
@@ -157,6 +159,7 @@ private struct Login:Codable {
                     }
                     last=Date();prefs.set(last,forKey:"c2nas.last")
                     status=followUp ? "Changes pending":report
+                    outcome=cleanup ? "Cleanup complete":(completion.isEmpty ? status:completion+" · "+status)
                 }
             }catch is Login.AccessDenied {
                 clearVerification()
@@ -165,6 +168,10 @@ private struct Login:Codable {
                 clearVerification()
                 automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
             }catch{clearVerification();failedID=transferring;status=error.localizedDescription}
+            if setup==nil{
+                recent.insert(Date().formatted(date:.numeric,time:.standard)+" · "+outcome,at:0)
+                recent=Array(recent.prefix(5))
+            }
             await client?.close()
             if followUp && status=="Up to date"{status="Changes pending"}
             current=status=="Up to date" && !followUp
@@ -192,6 +199,13 @@ struct NasPanel:View {
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
                 GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);if let last=sync.last{Text("\(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}else{Text("Never")}}
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
+            if !sync.recent.isEmpty{
+                DisclosureGroup("Recent syncs on this Mac"){
+                    ForEach(sync.recent.indices,id:\.self){i in
+                        Text(sync.recent[i]).font(.callout).frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }
+            }
         }label:{
             HStack{
                 Text("Synology File Station").bold()
