@@ -148,6 +148,11 @@ actor PreviewCache{
     }
 }
 struct Library:View {
+    @State private var kmGraph:KMFile?
+    private func openGraph(_ row:Recording){
+        if KMStore.owns(row.id){KMStore.open(row.id){kmGraph=$0}}
+        else{c2open(row.id)}
+    }
     @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
     @State var query=""
@@ -386,6 +391,7 @@ struct Library:View {
         let icon:String, label:String, hint:String, color:Color
         switch source{
         case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","Bluetooth","Recorded via Bluetooth",Ink.input)
+        case "KM003C":(icon,label,hint,color)=("cable.connector","KM003C · USB","POWER-Z offline recording",Ink.energy)
         case "USB":(icon,label,hint,color)=("cable.connector","USB","Imported from C2 Pro storage over USB",aqua)
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
         case "CSV":(icon,label,hint,color)=("doc","CSV","Imported CSV",Color.secondary)
@@ -441,7 +447,7 @@ struct Library:View {
     private func recordingTime(_ r:Recording)->String{
         let day=r.date.formatted(date:.abbreviated,time:.omitted)
         let time=r.date.formatted(date:.omitted,time:.shortened)
-        return (r.estimated ? "≈ ":"")+[day,time,duration(r.seconds)].joined(separator:" · ")
+        return (r.origin=="KM003C" ? "Imported " : r.estimated ? "≈ ":"")+[day,time,duration(r.seconds)].joined(separator:" · ")
     }
     private func previewHelp(_ r:Recording)->String{
         [duration(r.seconds),num(r.peak,2)+" W peak",num(r.energy,6)+" Wh",num(r.charge,3)+" mAh"].joined(separator:" · ")
@@ -471,6 +477,7 @@ struct Library:View {
         }
     }
     @ViewBuilder func secondaryActions(_ r:Recording)->some View{
+        if r.origin=="KM003C"{Button("Export signed JSON…"){KMStore.open(r.id){$0.save(true)}}}
         Button("Rename"){rename(r)}
         if !locked(r.id){
             Button("Merge Selected…"){merge()}.disabled(disabled || !selection.contains(r.id) || selection.count<2)
@@ -495,14 +502,14 @@ struct Library:View {
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
-                Button("Open graph",systemImage:"chart.xyaxis.line"){c2open(r.id)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
+                Button("Open graph",systemImage:"chart.xyaxis.line"){openGraph(r)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
                 Button("CSV"){copyCSV(r)}.help("Save CSV copy")
                 Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")
                 MoreActions(title:"More recording actions"){secondaryActions(r)}
             }.buttonStyle(.bordered)
             if open{
                 HStack{
-                    Text(r.estimated ? "Estimated start":"Started")
+                    Text(r.origin=="KM003C" ? "Imported" : r.estimated ? "Estimated start":"Started")
                     Text(r.date.formatted(date:.abbreviated,time:.standard))
                     if let end=r.finish{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
                 }.foregroundStyle(TileInk.secondary)
@@ -521,8 +528,8 @@ struct Library:View {
     }
     var body:some View{
         VStack(spacing:8){
-            actions
-            DisclosureGroup("KM003C · Local USB recordings"){ScrollView{KMPanel()}.frame(maxHeight:300)}
+            actions.sheet(item:$kmGraph){file in KMChart(source:file,close:{kmGraph=nil}).frame(minWidth:900,minHeight:650)}
+
             if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
             }

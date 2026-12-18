@@ -33,8 +33,18 @@ extension Data {
 }
 
 struct SessionHeader:Codable { let id:UUID; let revision:String }
-struct Session { let id:UUID; let usb:Bool; let time:Int64; let csv:Data }
+struct Session { let id:UUID; let usb:Bool; let time:Int64; let csv:Data
+    var km:Bool {csv.starts(with:Wire.kmHeader)}
+}
 enum Wire {
+    static let kmHeader=Data("C2KM1\n".utf8)
+    static func kmID(_ body:Data)throws -> UUID {
+        try checkedSync(body.starts(with:kmHeader) && body.count>=70)
+        let n=Int(body[24])+256*Int(body[25])
+        try checkedSync(n>0 && body.count==54+n*16,"Incomplete KM003C recording.")
+        let h=Array(body.fingerprint)
+        return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(h[$0])}.joined(separator:"-"))!
+    }
     static let limit=16*1024*1024
     static let header="Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)"
     // Identity uses measured channels and timestamps, never rounded derived totals.
@@ -67,6 +77,7 @@ enum Wire {
         return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(hex[$0])}.joined(separator:"-"))
     }
     static func encode(_ s:Session)throws -> Data {
+        if s.km {try checkedSync(try kmID(s.csv)==s.id);return s.csv}
         let id=try validate(s.csv,usb:s.usb)
         try checkedSync(!s.usb || id==s.id)
         let data=Data("C2LINK1 \(s.usb ? "usb" : "capture") \(s.usb ? 0:s.time)\n".utf8)+s.csv
@@ -74,6 +85,10 @@ enum Wire {
         return data
     }
     static func decode(_ bytes:Data,id:UUID)throws -> Session {
+        if bytes.starts(with:kmHeader){
+            try checkedSync(try kmID(bytes)==id)
+            return Session(id:id,usb:false,time:0,csv:bytes)
+        }
         guard let n=bytes.firstIndex(of:10),n<64,bytes.count<=limit else{throw SyncFailure("Invalid C2 Link recording.")}
         let fields=String(decoding:bytes[..<n],as:UTF8.self).split(separator:" ")
         guard fields.count==3,fields[0]=="C2LINK1",["usb","capture"].contains(String(fields[1])),let time=Int64(fields[2]),time>=0 else {throw SyncFailure("Unknown recording format.")}

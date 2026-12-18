@@ -1,0 +1,92 @@
+{
+  "metadata": {
+    "filename": "A01.d",
+    "filename_raw": [
+      65,
+      48,
+      49,
+      46,
+      100,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "sample_count": 6,
+    "interval_ms": 1000,
+    "flags": 0,
+    "recorded_duration_seconds": 5,
+    "calculated_duration_seconds": 5,
+    "unknown_0x10": 325,
+    "completion_marker": 69,
+    "max_samples": 10000,
+    "final_charge_uah": -1140,
+    "final_energy_uwh": -5700,
+    "data_offset": 4096,
+    "data_address": 2551189504,
+    "reserved_tail": "0000000000000000"
+  },
+  "samples": [
+    {
+      "index": 0,
+      "elapsed_seconds": 0,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": 0,
+      "energy_uwh": 0
+    },
+    {
+      "index": 1,
+      "elapsed_seconds": 1,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": -280,
+      "energy_uwh": -1400
+    },
+    {
+      "index": 2,
+      "elapsed_seconds": 2,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": -560,
+      "energy_uwh": -2800
+    },
+    {
+      "index": 3,
+      "elapsed_seconds": 3,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": 0,
+      "energy_uwh": 0
+    },
+    {
+      "index": 4,
+      "elapsed_seconds": 4,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": -140,
+      "energy_uwh": -700
+    },
+    {
+      "index": 5,
+      "elapsed_seconds": 5,
+      "voltage_uv": 5000123,
+      "current_ua": -1000123,
+      "power_w": -5.000738015129,
+      "charge_uah": -280,
+      "energy_uwh": -1400
+    }
+  ]
+}

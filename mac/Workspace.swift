@@ -150,6 +150,7 @@ struct SignalMeter:View{
     }
 }
 struct Workspace:View{
+    @ObservedObject private var km=KMModel.shared
     @ObservedObject var desk:Desk
     @ObservedObject var lifecycle:Lifecycle
     @Environment(\.colorScheme) var scheme
@@ -217,6 +218,7 @@ struct Workspace:View{
         .clipped()
         .foregroundStyle(TileInk.primary).tint(aqua)
         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
+        .task{await km.monitor()}
         .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
         .toolbarBackground(scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor),for:.windowToolbar)
         .toolbarBackgroundVisibility(.visible,for:.windowToolbar)
@@ -225,7 +227,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v"+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—")).font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text((km.routes.isEmpty ? "C2 Pro" : desk.usb || c2live() != 0 ? "C2 Pro + KM003C" : "KM003C")+" · v"+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—")).font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)
@@ -264,6 +266,7 @@ struct Diagnostics:View{
     }
     var body:some View{
         SettingsSection(title:"Diagnostics",icon:"wrench.and.screwdriver"){
+            KMDiagnostics()
             DisclosureGroup("Connection log and checks",isExpanded:$expanded){
                 TimelineView(.periodic(from:.now,by:1)){_ in
                     VStack(alignment:.leading,spacing:10){

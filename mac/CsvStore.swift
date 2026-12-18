@@ -30,6 +30,7 @@ import Foundation
             if id==nil || prefs.string(forKey:k+".stamp") != stamp {
                 let usb=URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") || prefs.bool(forKey:"C2USB."+p)
                 id=try await Task.detached(priority:.utility){ () throws -> UUID? in
+                    if KMStore.owns(p){return try Wire.kmID(KMStore.archive(p))}
                     if !usb{return UUID()}
                     return try Wire.validate(Data(contentsOf:URL(fileURLWithPath:p)),usb:true)
                 }.value
@@ -55,13 +56,14 @@ import Foundation
         return try await Task.detached(priority:.utility){
             let url=URL(fileURLWithPath:p)
             guard let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=Wire.limit else{throw SyncFailure("Recording exceeds 16 MiB.")}
-            let bytes=try Data(contentsOf:url)
+            let bytes=try KMStore.owns(p) ? KMStore.archive(p) : Data(contentsOf:url)
             try checkedSync(Self.stamp(p)==revision,"Recording changed during sync. Retry.")
             return Session(id:id,usb:usb,time:time,csv:bytes)
         }.value
     }
     func install(_ s:Session) async throws {
         let url=try await Task.detached(priority:.utility){
+            if s.km {return try KMStore.restore(s.csv)}
             let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Synced")
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let target=dir.appendingPathComponent(s.id.uuidString+".csv")
@@ -96,6 +98,7 @@ import Foundation
     }
     func origin(_ id:UUID,original:Bool) async -> CaptureOrigin? {
         guard let p=paths[id],let stamp=prefs.string(forKey:Self.key(p)+".stamp") else{return nil}
+        if KMStore.owns(p){return nil}
         if let cached=Recording.capture(p,revision:stamp){return cached}
         guard original,!p.contains("/C2 Link/Synced/") else{return nil}
         return await Task.detached(priority:.utility){ () -> CaptureOrigin? in

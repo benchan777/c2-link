@@ -2,22 +2,26 @@ import SwiftUI
 import Combine
 import CryptoKit
 
-private struct KMRoute:Decodable,Equatable {
+struct KMRoute:Decodable,Equatable {
     let bus:String,address:Int,serial:String?
     var args:[String] {
         ["--usb-bus="+bus,"--usb-address=\(address)"] + (serial.map{["--usb-serial="+$0]} ?? [])
     }
 }
-private struct KMEntry:Decodable {
+struct KMEntry:Decodable {
     let key:String,filename:String,sample_count:Int,interval_ms:Int
+    let final_energy_uwh:Int
+    var duration:Int{max(0,sample_count-1)*interval_ms}
     var description:String {
         let duration=clockText(Double(max(0,sample_count-1)*interval_ms))
         return "\(filename) · \(sample_count) samples · " + (interval_ms>0 ? "\(interval_ms/1000)s · "+duration : "Unknown interval · JSON only")
     }
 }
-private struct KMFile:Decodable {
+struct KMFile:Decodable,Identifiable {
+    var id:String{key}
+    let wire:String
     let key:String,signed:String,csv:String,original:String,events:[Int],uncertain:[Int]
-    func save(_ json:Bool){
+    @MainActor func save(_ json:Bool){
         let panel=NSSavePanel()
         panel.nameFieldStringValue=json ? "KM003C.json":"KM003C.csv"
         if panel.runModal() == .OK,let url=panel.url {
@@ -26,7 +30,7 @@ private struct KMFile:Decodable {
         }
     }
 }
-private enum KMFailure:Error {case changed,timeout,refused,connection}
+private enum KMFailure:Error,Equatable {case changed,timeout,refused,connection}
 private final class KMWorker:@unchecked Sendable {
     private let lock=NSLock()
     private var stopped=false
@@ -77,133 +81,214 @@ private final class KMWorker:@unchecked Sendable {
     }
 }
 
-@MainActor private final class KMModel:ObservableObject {
+private extension KMWorker {var cancelled:Bool{lock.withLock{stopped}}}
+
+enum KMStore {
+    static let folder=URL.applicationSupportDirectory.appendingPathComponent("C2 Link/KM003C")
+    static let library=folder.appendingPathComponent("Library")
+    static func owns(_ path:String)->Bool{URL(fileURLWithPath:path).deletingLastPathComponent().path==library.path}
+    static func snapshot(_ path:String)throws->KMFile{
+        try JSONDecoder().decode(KMFile.self,from:Data(contentsOf:URL(fileURLWithPath:path+".snapshot")))
+    }
+    static func archive(_ path:String)throws->Data{
+        let f=try snapshot(path)
+        try checkedSync(try Data(contentsOf:URL(fileURLWithPath:path))==Data(f.csv.utf8),"KM003C projection changed. Original preserved.")
+        return try unpack(f.wire)
+    }
+    static func unpack(_ text:String)throws->Data{
+        let bytes=Array(text.utf8)
+        guard bytes.count%2==0,bytes.count<2200000 else{throw KMFailure.changed}
+        func nibble(_ b:UInt8)throws->UInt8{
+            switch b{case 48...57:return b-48;case 97...102:return b-87;default:throw KMFailure.changed}
+        }
+        var result=Data(capacity:bytes.count/2)
+        for i in stride(from:0,to:bytes.count,by:2){result.append(try nibble(bytes[i])*16+nibble(bytes[i+1]))}
+        return result
+    }
+    static func restore(_ bytes:Data,legacy:Bool=false)throws->URL{
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer{try? FileManager.default.removeItem(at:url)}
+        try bytes.write(to:url,options:.withoutOverwriting)
+        let data=try KMWorker().run([legacy ? "--upgrade-km":"--restore-km",url.path])
+        return try install(data)
+    }
+    static func install(_ data:Data)throws->URL{
+        let f=try JSONDecoder().decode(KMFile.self,from:data)
+        let binary=try unpack(f.wire)
+        let id=try Wire.kmID(binary).uuidString.lowercased()
+        let url=library.appendingPathComponent("KM-"+id+".csv")
+        let fm=FileManager.default
+        try fm.createDirectory(at:library,withIntermediateDirectories:true)
+        if fm.fileExists(atPath:url.path){
+            try checkedSync(try archive(url.path)==binary,"Local KM003C recording differs.")
+        }else{
+            try data.write(to:URL(fileURLWithPath:url.path+".snapshot"),options:.atomic)
+            try Data(f.csv.utf8).write(to:url,options:.atomic)
+        }
+        let prefs=UserDefaults.standard
+        let name=String(decoding:binary[6..<22].prefix(while:{$0 != 0}),as:UTF8.self)
+        prefs.set(name,forKey:"km.name."+url.path)
+        prefs.set(url.path,forKey:"km.entry."+f.key)
+        return url
+    }
+    @MainActor static func register(_ url:URL) {
+        let store=CsvStore(),path=url.path
+        let key=CsvStore.key(path)
+        store.prefs.set(String(url.deletingPathExtension().lastPathComponent.dropFirst(3)),forKey:key)
+        store.prefs.set(CsvStore.stamp(path),forKey:key+".stamp")
+        if !store.recent.contains(path){store.recent=[path]+store.recent}
+    }
+    @MainActor static func open(_ path:String,_ show:@escaping (KMFile)->Void){
+        Task{
+            do{
+                let f=try await Task.detached{try snapshot(path)}.value
+                if f.key.dropFirst(34).prefix(2)=="00"{f.save(true)}else{show(f)}
+            }catch{NSApp.presentError(error)}
+        }
+    }
+}
+
+@MainActor final class KMModel:ObservableObject {
     static let shared=KMModel()
     @Published var routes=[KMRoute]()
     @Published var route:KMRoute?
     @Published var entries=[KMEntry]()
-    @Published var saved=[URL]()
     @Published var status="Connect the HID/PC port with a USB data cable."
     @Published var log=[String]()
-    @Published var worker:KMWorker?
-    private let folder=URL.applicationSupportDirectory.appendingPathComponent("C2 Link/KM003C")
-    func reload(){
-        saved=((try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) ?? [])
-            .filter{$0.pathExtension=="km"}.sorted{$0.lastPathComponent>$1.lastPathComponent}
-    }
+    @Published var busy=false
+    @Published var last:String?
+    @Published var batch=""
+    @Published var fraction=0.0
+    private var worker:KMWorker?
+    private var scanning=false
+    func stop(){worker?.stop()}
     func record(_ text:String){
         status=text;log.insert(Date.now.formatted(date:.omitted,time:.standard)+" · "+text,at:0)
         if log.count>100{log.removeLast()}
     }
-    func refresh(){
-        guard worker==nil else{return}
-        Task {
-            guard worker==nil else{return}
-            let w=KMWorker();worker=w
-            defer{worker=nil}
+    func monitor()async{
+        let prefs=UserDefaults.standard
+        for url in (try? FileManager.default.contentsOfDirectory(at:KMStore.folder,includingPropertiesForKeys:nil)) ?? [] where url.pathExtension=="km"{
+            let key="km.upgraded."+url.lastPathComponent
+            if prefs.bool(forKey:key){continue}
             do{
-                let devices=try await Task.detached{
-                    try JSONDecoder().decode([KMRoute].self,from:w.run(["devices"]))
+                let path=try await Task.detached{
+                    let obj=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as? [String:Any]
+                    guard let signed=obj?["signed"] as? String else{throw KMFailure.changed}
+                    let target=try KMStore.restore(Data(signed.utf8),legacy:true)
+                    if let date=try url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate{
+                        try FileManager.default.setAttributes([.modificationDate:date],ofItemAtPath:target.path)
+                    }
+                    return target
                 }.value
-                if devices != routes {
-                    routes=devices;entries=[];route=nil
-                    if devices.count==1 {listAfterScan(devices[0])}
-                    else{record(devices.isEmpty ? "USB disconnected":"Choose a KM003C")}
-                }
-            }catch{routes=[];entries=[];route=nil;record("USB scan failed")}
+                KMStore.register(path);prefs.set(true,forKey:key)
+            }catch{record("Upgrade failed · original retained")}
+        }
+        while !Task.isCancelled{
+            refresh()
+            do{try await Task.sleep(for:.seconds(5))}catch{return}
         }
     }
-    private func listAfterScan(_ device:KMRoute){Task{self.start(device)}}
-    func start(_ device:KMRoute,_ index:Int?=nil){
-        guard worker==nil,routes.contains(device) else{return}
-        let w=KMWorker(),folder=self.folder
-        worker=w;route=device
-        let entry=index.map{entries[$0]}
-        if entry==nil{entries=[]}
-        let began=Date()
-        record(entry==nil ? "Checking catalog":"Downloading")
+    func refresh(){
+        guard !scanning && !busy else{return}
+        scanning=true
         Task {
-            defer{worker=nil}
+            defer{scanning=false}
             do{
-                if let entry,let index {
-                    let progress:@Sendable (String)->Void={ [weak self] message in
-                        Task{@MainActor in if self?.worker === w{self?.status=message}}
-                    }
-                    let data=try await Task.detached{
-                        let args=device.args+["download","--review-counters","--progress","--index","\(index)","--format","json","--expected-name="+entry.filename,"--expected-samples=\(entry.sample_count)","--expected-interval=\(entry.interval_ms)"]
-                        do{return try w.run(args+["--block-reads"],key:entry.key,progress:progress)}
-                        catch KMFailure.timeout,KMFailure.refused{
-                            progress("Retrying from the beginning")
-                            try await Task.sleep(for:.seconds(1))
-                            return try w.run(args,key:entry.key,progress:progress)
-                        }
-                    }.value
-                    status="Checking recording…"
-                    let path=try await Task.detached{
-                        let file=try JSONDecoder().decode(KMFile.self,from:data)
-                        guard file.key==entry.key else{throw KMFailure.changed}
-                        let id=SHA256.hash(data:Data(file.signed.utf8)).map{String(format:"%02x",$0)}.joined()
-                        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                        return folder.appendingPathComponent(id+".km")
-                    }.value
-                    guard !w.cancelled else{throw CancellationError()}
-                    if !FileManager.default.fileExists(atPath:path.path){try data.write(to:path,options:.atomic)}
-                    reload();record("Saved locally · \(entry.sample_count) samples · \(Int(-began.timeIntervalSinceNow))s")
-                }else{
+                let devices=try await Task.detached{
+                    try JSONDecoder().decode([KMRoute].self,from:KMWorker().run(["devices"]))
+                }.value
+                guard !busy,devices != routes else{return}
+                routes=devices;entries=[];route=nil
+                if devices.count==1 {start(devices[0])}
+                else{record(devices.isEmpty ? "USB disconnected":"Choose a KM003C")}
+            }catch{if !busy{routes=[];entries=[];route=nil;record("USB scan failed")}}
+        }
+    }
+    func saved(_ entry:KMEntry)->String?{
+        guard let path=UserDefaults.standard.string(forKey:"km.entry."+entry.key),
+            CsvStore().recent.contains(path),FileManager.default.fileExists(atPath:path) else{return nil}
+        return path
+    }
+    func start(_ device:KMRoute,_ selection:[Int]?=nil){
+        guard !busy,routes.contains(device) else{return}
+        let w=KMWorker()
+        worker=w;busy=true;route=device;last=nil;fraction=0
+        Task {
+            defer{worker=nil;busy=false;batch=""}
+            guard let selection else{
+                entries=[];record("Checking catalog")
+                do{
                     entries=try await Task.detached{
                         try JSONDecoder().decode([KMEntry].self,from:w.run(device.args+["metadata","--json"]))
                     }.value
                     record(entries.isEmpty ? "No recordings on meter":"\(entries.count) recordings on meter")
-                }
-            }catch is CancellationError{record("Cancelled")}
-            catch KMFailure.changed{entries=[];record("Recording changed. Refresh and select again.")}
-            catch{
-                entries=[]
-                let reason=(error as? KMFailure).map{String(describing:$0)} ?? "storage or data error"
-                record("Import failed · "+reason+" · Check cable and close other meter apps.")
+                }catch{record(w.cancelled ? "Cancelled":"Catalog unavailable · check cable and close other meter apps")}
+                return
             }
+            var success=0,skipped=0,failed=0
+            for (position,index) in selection.enumerated(){
+                guard !w.cancelled,entries.indices.contains(index) else{break}
+                let entry=entries[index]
+                if saved(entry) != nil{skipped+=1;continue}
+                batch="\(position+1) of \(selection.count)"
+                let began=Date()
+                record("Downloading · \(entry.sample_count) samples")
+                do{
+                    let progress:@Sendable (String)->Void={ [weak self] message in
+                        Task{@MainActor in
+                            guard let self,self.worker === w else{return}
+                            if message.hasPrefix("Retry"){self.record(message)}
+                            else{
+                                self.status=message
+                                let n=Double(message.split(separator:" ").first ?? "0") ?? 0
+                                self.fraction=(Double(position)+n/Double(max(1,entry.sample_count)))/Double(selection.count)
+                            }
+                        }
+                    }
+                    let url=try await Task.detached{
+                        let args=device.args+["download","--review-counters","--progress","--index","\(index)","--format","json","--expected-name="+entry.filename,"--expected-samples=\(entry.sample_count)","--expected-interval=\(entry.interval_ms)"]
+                        let data:Data
+                        do{data=try w.run(args+["--block-reads"],key:entry.key,progress:progress)}
+                        catch KMFailure.timeout,KMFailure.refused{
+                            progress("Retrying once from the beginning")
+                            try await Task.sleep(for:.seconds(1))
+                            data=try w.run(args,key:entry.key,progress:progress)
+                        }
+                        guard try JSONDecoder().decode(KMFile.self,from:data).key==entry.key,!w.cancelled else{throw KMFailure.changed}
+                        return try KMStore.install(data)
+                    }.value
+                    KMStore.register(url);last=url.path;success+=1
+                    let elapsed=max(0.001,-began.timeIntervalSinceNow)
+                    record(String(format:"Verified %d samples · %.2f s · %.1f KB/s",entry.sample_count,elapsed,Double(entry.sample_count)*0.016/elapsed))
+                }catch{
+                    if w.cancelled{break}
+                    failed+=1
+                    let reason=(error as? KMFailure).map{String(describing:$0)} ?? "storage or data error"
+                    record("Failed · "+reason)
+                    if (error as? KMFailure) == .changed {entries=[];break}
+                }
+            }
+            let remaining=selection.count-success-skipped-failed
+            record((w.cancelled ? "Cancelled · ":"")+"\(success) imported · \(skipped+remaining) skipped · \(failed) failed"+(failed>0 ? " · Refresh and reselect":""))
         }
     }
 }
-private extension KMWorker {var cancelled:Bool{lock.withLock{stopped}}}
 
-private struct KMSaved:View {
-    let url:URL
-    @ObservedObject var model:KMModel
-    @State private var file:KMFile?
-    @State private var name="KM003C"
-    @State private var timed=false
-    @State private var graph=false
-    @State private var remove=false
+struct KMDiagnostics:View {
+    @ObservedObject var model=KMModel.shared
     var body:some View{
-        HStack{
-            Text(name).lineLimit(1)
-            Spacer()
-            if let file {
-                if timed {
-                    Button("Graph"){graph=true}.buttonStyle(.borderedProminent)
-                    Button("CSV"){file.save(false)}
-                }
-                Button("JSON"){file.save(true)}
+        DisclosureGroup("KM003C · USB diagnostics"){
+            HStack{
+                Button("Copy report"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(model.log.joined(separator:"\n"),forType:.string)}
+                ShareLink(item:model.log.joined(separator:"\n"))
+                Button("Clear log"){model.log=[]}
             }
-            Button("Delete",systemImage:"trash"){remove=true}.labelStyle(.iconOnly)
-        }.task(id:url){
-            do{
-                let f=try await Task.detached{[url] in try JSONDecoder().decode(KMFile.self,from:Data(contentsOf:url))}.value
-                let meta=(try JSONSerialization.jsonObject(with:Data(f.signed.utf8)) as? [String:Any])?["metadata"] as? [String:Any]
-                timed=(meta?["interval_ms"] as? Int ?? 0)>0
-                let date=try url.resourceValues(forKeys:[.creationDateKey]).creationDate
-                name=(meta?["filename"] as? String ?? "KM003C")+" · Imported "+(date?.formatted() ?? "—")
-                file=f
-            }catch{name="Unable to read local recording"}
-        }.confirmationDialog("Delete local KM003C recording?",isPresented:$remove){
-            Button("Delete",role:.destructive){do{try FileManager.default.removeItem(at:url);model.reload()}catch{NSApp.presentError(error)}}
-        }.sheet(isPresented:$graph){
-            if let file{KMChart(source:file,close:{graph=false}).frame(minWidth:900,minHeight:650)}
+            ScrollView{Text(model.log.joined(separator:"\n")).textSelection(.enabled).font(.caption.monospaced()).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:180)
         }
     }
 }
-private struct KMChart:View {
+struct KMChart:View {
     let source:KMFile,close:()->Void
     @State private var pair=[Snapshot]()
     @State private var failed=false
@@ -231,35 +316,70 @@ private struct KMChart:View {
 
 struct KMPanel:View {
     @ObservedObject private var model=KMModel.shared
-    var body:some View{
+    @State private var selected=Set<Int>()
+    @State private var sort=0
+    @State private var graph:KMFile?
+    private var ordered:[Int] {
+        let list=model.entries
+        return list.indices.filter{list[$0].sample_count>0}.sorted{a,b in
+            if sort==1 && list[a].duration != list[b].duration{return list[a].duration>list[b].duration}
+            if sort==2 && list[a].final_energy_uwh != list[b].final_energy_uwh{return abs(list[a].final_energy_uwh)>abs(list[b].final_energy_uwh)}
+            return list[a].filename<list[b].filename
+        }
+    }
+    private func row(_ i:Int,_ device:KMRoute)->some View{
+        let entry=model.entries[i],path=model.saved(entry)
+        return HStack{
+            Toggle(entry.filename,isOn:Binding(get:{selected.contains(i)},set:{checked in
+                if checked{selected.insert(i)}else{selected.remove(i)}
+            })).toggleStyle(.checkbox).frame(maxWidth:.infinity,alignment:.leading)
+            Text(entry.sample_count.formatted()+" samples").frame(width:122,alignment:.trailing)
+            Text("\(entry.interval_ms/1000)s").frame(width:50)
+            Text(entry.interval_ms==0 ? "JSON only":String(clockText(Double(entry.duration)).prefix(while:{$0 != "."}))).frame(width:110)
+            Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:132,alignment:.trailing).help("Meter summary · processed totals may differ")
+            if let path{
+                Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
+                Button("Open"){KMStore.open(path){graph=$0}}.frame(width:75)
+            }else{
+                Button("Import"){model.start(device,[i])}.frame(width:183,alignment:.trailing)
+            }
+        }.monospacedDigit().padding(.vertical,5)
+    }
+    var body:some View {
         VStack(alignment:.leading,spacing:10){
             HStack{
                 Label("POWER-Z KM003C · USB",systemImage:"cable.connector").font(.headline)
                 Spacer()
-                if let w=model.worker{ProgressView().controlSize(.small);Button("Cancel"){w.stop()}}
-                else{Button("Refresh"){if let route=model.route{model.start(route)}else{model.refresh()}}}
+                if model.busy{Text(model.batch);Button("Cancel"){model.stop()}}
+                else{Button("Refresh"){if let d=model.route{model.start(d)}else{model.refresh()}}}
             }
-            Text(model.status).foregroundStyle(.secondary)
-            if model.routes.count>1 {
+            HStack{
+                Text(model.status).foregroundStyle(.secondary)
+                if let path=model.last,!model.busy,CsvStore().recent.contains(path){
+                    Button("Open graph"){KMStore.open(path){graph=$0}}
+                }
+            }
+            if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}
+            if model.routes.count>1{
                 ForEach(model.routes.indices,id:\.self){i in
-                    Button("KM003C · USB \(model.routes[i].bus) · address \(model.routes[i].address)"){model.start(model.routes[i])}
+                    Button("KM003C · \(model.routes[i].bus) · USB \(model.routes[i].address)"){model.start(model.routes[i])}.disabled(model.busy)
                 }
             }
-            if let route=model.route{
-                ForEach(model.entries.indices,id:\.self){i in
-                    let e=model.entries[i]
-                    HStack{Text(e.description);Spacer();Button("Import"){model.start(route,i)}.disabled(e.sample_count==0 || model.worker != nil)}
-                }
+            if let d=model.route,!model.entries.isEmpty{
+                let indices=ordered
+                HStack{
+                    Picker("Sort",selection:$sort){
+                        Text("Name").tag(0);Text("Duration").tag(1);Text("Meter Wh").tag(2)
+                    }.frame(width:172)
+                    Spacer()
+                    Button(selected.count==indices.count ? "Clear":"Select All"){selected=selected.count==indices.count ? []:Set(indices)}
+                    Button("Import Selected (\(selected.count))"){model.start(d,indices.filter{selected.contains($0)});selected=[]}.disabled(selected.isEmpty)
+                    Button("Import All New"){model.start(d,indices)}.buttonStyle(.borderedProminent)
+                }.disabled(model.busy)
+                ForEach(indices,id:\.self){i in Divider();row(i,d).disabled(model.busy)}
             }
-            Text("Saved locally · Excluded from sync").font(.subheadline)
-            LazyVStack{ForEach(model.saved,id:\.self){url in KMSaved(url:url,model:model)}}
-            DisclosureGroup("USB diagnostics"){
-                Text(model.log.joined(separator:"\n")).textSelection(.enabled).font(.caption.monospaced())
-            }
-        }.padding().background(surface,in:RoundedRectangle(cornerRadius:16))
-        .task{
-            model.reload()
-            while !Task.isCancelled {model.refresh();do{try await Task.sleep(for:.seconds(4))}catch{return}}
-        }
+        }.card(tint:aqua)
+        .onChange(of:model.entries.map(\.key)){_,_ in selected=[]}
+        .sheet(item:$graph){file in KMChart(source:file,close:{graph=nil}).frame(minWidth:900,minHeight:650)}
     }
 }

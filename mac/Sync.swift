@@ -20,7 +20,7 @@ private func recordingID(_ name: String) -> String? {
   guard validID(id) else { return nil }
   let suffix = String(name.dropFirst(prefix.count + 36))
   return suffix.range(
-    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|origin)))$",
+    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|km|origin)))$",
     options: .regularExpression) != nil ? id : nil
 }
 func legacyHelper(_ name: String) -> Bool {
@@ -185,7 +185,7 @@ struct SyncLedger {
   func matchesRemote(_ header:SessionHeader) -> Bool {
     let id = header.id.uuidString.lowercased()
     return !header.revision.isEmpty && !deleted(id) && !pending(header)
-      && value("key." + id).hasSuffix(".bin")
+      && (value("key." + id).hasSuffix(".bin") || value("key." + id).hasSuffix(".km"))
   }
   func pending(_ header:SessionHeader) -> Bool {
     let id = header.id.uuidString.lowercased()
@@ -245,7 +245,7 @@ struct SyncLedger {
         }
         continue
       }
-      let bins = files.filter { $0.hasSuffix(".bin") }
+      let bins = files.filter { $0.hasSuffix(".bin") || $0.hasSuffix(".km") }
       if bins.count >= 2 { progress(uuid) }
       try checkedSync(bins.count < 2, "Conflicting recording copies. Both were preserved.")
       let bin = bins.first
@@ -256,7 +256,7 @@ struct SyncLedger {
           let s = try await local.load(uuid)
           let bytes = try await Task.detached(priority: .utility) { try Wire.encode(s) }.value
           let digest = await Task.detached(priority:.utility){bytes.fingerprint}.value
-          let key = base + "-" + digest + ".bin"
+          let key = base + "-" + digest + (s.km ? ".km" : ".bin")
           if let bin {
             let copy = try await remote.verified(bin)
             if copy != bytes {
@@ -280,6 +280,7 @@ struct SyncLedger {
         let bytes = try await remote.verified(bin)
         let s = try await Task.detached(priority: .utility) { try Wire.decode(bytes, id: uuid) }
           .value
+        try checkedSync(s.km == bin.hasSuffix(".km"))
         guard !deleted(id), !local.locked(uuid) else { continue }
         try await local.install(s)
         transfer(false,true)
@@ -398,7 +399,7 @@ struct SyncLedger {
         markers.insert(id)
         continue
       }
-      guard !archived.contains(id), files.filter({ $0.hasSuffix(".bin") }).count == 1 else { continue }
+      guard !archived.contains(id), files.filter({ $0.hasSuffix(".bin") || $0.hasSuffix(".km") }).count == 1 else { continue }
       let titles = files.filter { $0.hasSuffix(".name") }
       guard titles.count > 1, let winner = titles.max() else { continue }
       // Keep the same revision/hash winner as sync, even for a cleared title.

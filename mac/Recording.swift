@@ -26,6 +26,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     }
     var name:String {
         let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
+        if origin=="KM003C"{return UserDefaults.standard.string(forKey:"km.name."+id) ?? "KM003C recording"}
         if base.hasPrefix("USB Slot "),base.contains(" • "){return "C2 Pro storage · Slot "+String(base.dropFirst(9).prefix(1))}
         if base=="Merged"{return "Merged · C2 Pro"}
         if base.hasPrefix("Automatic "){return suggestedName}
@@ -137,6 +138,11 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
                 date=canonical
                 estimated=info.estimated
             }
+        }
+        if path.contains("/C2 Link/KM003C/Library/"){
+            origin="KM003C";estimated=true
+            date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? date
+            finish=nil
         }
         if origin=="USB"{
             let hash=data.reduce(UInt64(14695981039346656037)){($0 ^ UInt64($1)) &* 1099511628211}

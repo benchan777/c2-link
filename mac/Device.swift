@@ -32,6 +32,8 @@ struct MeterImportButton:View {
 
 struct DevicePage:View {
     let back:()->Void
+    @ObservedObject private var km=KMModel.shared
+    @State private var showC2=false
     private func duration(_ ms:Double)->String{
         let seconds=Int(ms/1000)
         if seconds>=3600{return String(format:"%dh %02dm %02ds",seconds/3600,seconds/60%60,seconds%60)}
@@ -44,12 +46,17 @@ struct DevicePage:View {
             VStack(alignment:.leading,spacing:20){
                 HStack{
                     Button("Back",systemImage:"chevron.left",action:back).disabled(busy)
-                    Label("Recordings stored on the C2 Pro",systemImage:"square.and.arrow.down").font(.title2.bold())
+                    Label("Import meter recordings",systemImage:"square.and.arrow.down").font(.title2.bold())
                     Spacer()
-                    Label(c2usb()==0 ? "USB disconnected":"USB detected",systemImage:"cable.connector")
+                    Label(c2usb()==0 ? "C2 Pro disconnected":"C2 Pro · USB",systemImage:"cable.connector")
                         .foregroundStyle(c2usb()==0 ? Color.secondary:Ink.efficiency)
-                    Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
+                    if c2usb() != 0 || showC2 || busy || km.routes.isEmpty {Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)}
                 }
+                if !km.routes.isEmpty{KMPanel()}
+                if c2usb()==0 && !busy && !km.routes.isEmpty {
+                    Button(showC2 ? "Hide C2 Pro":"Show C2 Pro slots"){showC2.toggle()}
+                }
+                if c2usb() != 0 || busy || showC2 || km.routes.isEmpty {
                 Text("These recordings were made on the C2 Pro and saved in its internal storage. Connect its PC port to this Mac with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
                 HStack{
                     if busy{ProgressView().controlSize(.small)}
@@ -78,7 +85,8 @@ struct DevicePage:View {
                     }
                 }
                 Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
-                KMPanel()
+                }
+                if km.routes.isEmpty{KMPanel()}
                 Spacer()
             }.padding(12)
         }

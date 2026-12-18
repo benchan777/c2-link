@@ -26,12 +26,24 @@ def adapt(path, changes):
             raise ValueError(before)
         code=code.replace(before,after)
     file.write_text(code+'\nmod project;\n')
-    for f in ('project.rs','processed.txt','samples.bin'):
+    for f in ('project.rs','processed.txt','samples.bin','raw.json'):
         shutil.copy(root/f,file.parent)
     with (file.parent/'project.rs').open('a') as dest:
         dest.write((root/'snapshot.rs').read_text())
 
 adapt('android/native/src/lib.rs',[
+    ('    async fn transfer(', '''    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_c2link_monitor_KmBridge_restore(
+        mut unowned: EnvUnowned, _: JObject, bytes:jni::objects::JByteArray, legacy:jboolean
+    )->jbyteArray{
+        unowned.with_env(|env| -> jni::errors::Result<jbyteArray> {
+            let data=env.convert_byte_array(&bytes)?;
+            let result=project::restore(&data,legacy).unwrap_or_default();
+            Ok(env.byte_array_from_slice(&result)?.into_raw())
+        }).resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+    }
+
+    async fn transfer('''),
     ('Java_com_km003c_recordings_Bridge_read','Java_app_c2link_monitor_KmBridge_read'),
     ('        drop(meter);','''        let after = UsbStage::Catalog.run(meter.request_log_metadata()).await?;
         selected(after, &key)?;
@@ -39,6 +51,13 @@ adapt('android/native/src/lib.rs',[
     ('Ok(output(log, raw))','if raw { Ok(project::snapshot(&log)) } else { Ok(output(log, false)) }'),
 ])
 adapt('km003c-rust/km003c-cli/src/bin/offline_log.rs',[
+    ('    let args = Args::parse();','''    if let Some(mode)=std::env::args().nth(1).filter(|v|v=="--restore-km" || v=="--upgrade-km") {
+        let bytes=std::fs::read(std::env::args().nth(2).ok_or("Missing recording")?)?;
+        let output=project::restore(&bytes,mode=="--upgrade-km").ok_or("Invalid KM003C archive")?;
+        std::io::stdout().write_all(&output)?;
+        return Ok(());
+    }
+    let args = Args::parse();'''),
     ('map(metadata_json)', '''map(|entry| {
         let mut obj=metadata_json(entry);
         obj["key"]=json!(hex::encode(entry.to_bytes()));
