@@ -1,11 +1,11 @@
 name: Verify and stage signed assets
 on:
-  push:
-    branches: ['signed-v*-upload']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   stage:
+    if: startsWith(github.ref, 'refs/heads/signed-v') && endsWith(github.ref, '-upload')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

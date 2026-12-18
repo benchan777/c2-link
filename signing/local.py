@@ -1,0 +1,223 @@
+"""Local C2 Link builds. Only the explicit publish command writes to GitHub."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = 'benchan777/c2-link'
+APPS = ('android', 'mac')
+CACHE = Path(os.environ.get('C2_CACHE', ROOT.parent / 'c2-build-cache')).resolve()
+
+
+def run(*args, cwd=ROOT):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def gh(*args):
+    return output('gh', 'release', *args, '--repo', REPO)
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def revision():
+    require(not output('git', 'status', '--porcelain'), 'Commit changes before building.')
+    return output('git', 'rev-parse', 'HEAD')
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fingerprint(app, ref='HEAD', checks=True):
+    paths = ['mac'] if app == 'mac' else ['android/src/main', 'android/build.gradle',
+             'android/settings.gradle', 'android/gradle.properties', 'android/release.pro']
+    if checks:
+        paths += (['tests', 'signing/mac-checks.sh'] if app == 'mac'
+                  else ['android/src/test', 'android/ci/verify.py', 'signing/android-checks.py'])
+    tree = output('git', 'ls-tree', '-r', ref, '--', *paths)
+    if app == 'mac':
+        tree = '\n'.join(line for line in tree.splitlines()
+                         if ('\ttests/' not in line or line.endswith(('.swift', '.m')))
+                         and (checks or not line.endswith('\tmac/build.sh')))
+    require(tree, 'Missing source tree for ' + app)
+    return hashlib.sha256(tree.encode()).hexdigest()
+
+
+def changed():
+    # Each platform has its own most recent published baseline.
+    releases = json.loads(gh('list', '--exclude-drafts', '--exclude-pre-releases',
+                            '--limit', '100', '--json', 'tagName'))
+    baseline = {}
+    for release in releases:
+        tag = release['tagName']
+        if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+            continue
+        data = json.loads(gh('view', tag, '--json', 'assets,targetCommitish'))
+        for app in APPS:
+            if app not in baseline and any(a['name'].startswith('C2-Link-'+app.title()+'-')
+                                           for a in data['assets']):
+                ref = data['targetCommitish']
+                baseline[app] = ref if re.fullmatch('[0-9a-f]{40}', ref) else 'refs/tags/'+tag
+        if len(baseline) == len(APPS):
+            break
+    return [a for a in APPS if a not in baseline or
+            fingerprint(a, baseline[a], False) != fingerprint(a, checks=False)]
+
+
+def version(app):
+    if app == 'mac':
+        return plistlib.loads((ROOT/'mac/Info.plist').read_bytes())['CFBundleShortVersionString']
+    return re.search(r'versionName\s+"([^"]+)"', (ROOT/'android/build.gradle').read_text())[1]
+
+
+def artifact(app):
+    name = 'C2-Link-Mac-'+version(app)+'.zip' if app == 'mac' else 'android-unsigned.apk'
+    return CACHE/app/fingerprint(app)/name
+
+
+def cached(path):
+    stamp = path.with_suffix('.sha256')
+    return path.is_file() and stamp.is_file() and digest(path) == stamp.read_text().strip()
+
+
+def build(app, offline, rebuild):
+    dest = artifact(app)
+    if not rebuild and cached(dest):
+        print('Reusing verified build', dest)
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if app == 'android':
+        if not shutil.which('aapt'):
+            sdk = Path(os.environ.get('ANDROID_HOME', ''))
+            tools = sorted(sdk.glob('build-tools/*/aapt'))
+            require(tools, 'Set ANDROID_HOME or put aapt on PATH.')
+            os.environ['PATH'] = str(tools[-1].parent) + os.pathsep + os.environ['PATH']
+        run('gradle', '-p', 'android', 'testDebugUnitTest', 'assembleRelease',
+            '--build-cache', '--console=plain', *(['--offline'] if offline else []))
+        if not (ROOT/'android/build/compose-screens/monitor.png').exists():
+            # Gradle can restore reports without the screenshots written by Robolectric.
+            run('gradle', '-p', 'android', 'testDebugUnitTest', '--rerun',
+                *(['--offline'] if offline else []))
+        run(sys.executable, 'signing/android-checks.py')
+        outputs = ROOT/'android/build/outputs'
+        src, = (outputs/'apk/release').glob('*unsigned.apk')
+        run(sys.executable, 'android/ci/verify.py', src)
+        shutil.copyfile(outputs/'mapping/release/mapping.txt', dest.parent/'mapping.txt')
+        shutil.copyfile(src, dest)
+    else:
+        require(sys.platform == 'darwin', 'Run build mac on the Xcode Mac and copy its cache directory.')
+        run('bash', 'signing/mac-checks.sh')
+        # Build in a fresh directory to exclude stale resources and objects.
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(ROOT/'mac', Path(tmp)/'mac', ignore=shutil.ignore_patterns('build'))
+            run('bash', 'mac/build.sh', cwd=tmp)
+            shutil.copyfile(Path(tmp)/'mac/build'/dest.name, dest)
+    dest.with_suffix('.sha256').write_text(digest(dest)+'\n')
+    print('Verified build', dest)
+
+
+def prepare(folder, apps, tag, commit):
+    files = [artifact(a) for a in apps]
+    for path in files:
+        require(cached(path), f'Missing or modified build at {path}')
+    folder.mkdir(parents=True, exist_ok=False)
+    packages = folder/'packages'
+    packages.mkdir()
+    (packages/'TAG').write_text(tag+'\n')
+    run('bash', ROOT/'signing/sign.sh', *files, cwd=folder)
+    (folder/'source.json').write_text(json.dumps(dict(commit=commit, apps=apps, tag=tag,
+        sums=digest(packages/'SHA256SUMS'))))
+    print('Signed locally in', packages)
+
+
+def publish(folder, notes, commit):
+    manifest = json.loads((folder/'source.json').read_text())
+    tag = manifest['tag']
+    require(manifest['commit'] == commit and re.fullmatch(r'v\d+\.\d+\.\d+', tag),
+            'Release source or tag mismatch')
+    require(output('git', 'ls-remote', 'origin', 'refs/heads/main').split()[0] == commit,
+            'Push the verified source to main first')
+    packages = folder/'packages'
+    sums = packages/'SHA256SUMS'
+    require(digest(sums) == manifest['sums'], 'Checksum file changed')
+    files = [sums]
+    for app in manifest['apps']:
+        ext = '.zip' if app == 'mac' else '.apk'
+        path = packages/('C2-Link-'+app.title()+'-'+version(app)+ext)
+        require(digest(path)+'  '+path.name in sums.read_text().splitlines(), 'Package changed')
+        files.append(path)
+    require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
+    require(not output('git', 'ls-remote', 'origin', 'refs/tags/'+tag), 'Tag already exists')
+    gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
+       '--notes-file', notes, *files)
+    draft = json.loads(gh('view', tag, '--json', 'isDraft,targetCommitish,assets'))
+    require(draft['isDraft'] and draft['targetCommitish'] == commit and
+            sorted(a['name'] for a in draft['assets']) == sorted(p.name for p in files),
+            'Unexpected draft contents')
+    with tempfile.TemporaryDirectory() as tmp:
+        gh('download', tag, '--dir', tmp)
+        for path in files:
+            require(digest(Path(tmp)/path.name) == digest(path), 'Draft download mismatch')
+    print(gh('edit', tag, '--draft=false', '--latest'))
+    require(output('git', 'ls-remote', 'origin', 'refs/tags/'+tag).split()[0] == commit,
+            'Check published tag')
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    for action in ('plan', 'build', 'prepare'):
+        command = sub.add_parser(action)
+        command.add_argument('platform', choices=(*APPS, 'both', 'auto'), default='auto', nargs='?')
+        if action == 'build':
+            command.add_argument('--offline', action='store_true')
+            command.add_argument('--rebuild', action='store_true')
+        if action == 'prepare':
+            command.add_argument('--tag', required=True)
+            command.add_argument('--out', type=Path, required=True)
+    command = sub.add_parser('publish')
+    command.add_argument('folder', type=Path)
+    command.add_argument('--notes', type=Path, required=True)
+    args = parser.parse_args()
+    commit = revision()
+    if args.command == 'publish':
+        return publish(args.folder.resolve(), args.notes.resolve(), commit)
+    apps = changed() if args.platform == 'auto' else list(APPS) if args.platform == 'both' else [args.platform]
+    if not apps:
+        print('No app changes since release.')
+        return
+    for app in apps:
+        print(app, version(app), 'cached' if cached(artifact(app)) else 'build required')
+    if args.command == 'plan':
+        return
+    if args.command == 'build':
+        run('bash', 'tests/run.sh')
+        for app in apps:
+            build(app, args.offline, args.rebuild)
+    else:
+        require(re.fullmatch(r'v\d+\.\d+\.\d+', args.tag), 'Expected vX.Y.Z')
+        for app in apps:
+            require(args.tag[1:] in (version(app), version(app)+'.0'), 'Version mismatch for '+app)
+        folder = args.out.resolve()
+        require(ROOT not in folder.parents, 'Choose an output directory outside the checkout.')
+        prepare(folder, apps, args.tag, commit)
+
+
+if __name__ == '__main__':
+    main()

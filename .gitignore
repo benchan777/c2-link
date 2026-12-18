@@ -10,3 +10,4 @@
 *.apk
 *.app/
 *.zip
+__pycache__/
