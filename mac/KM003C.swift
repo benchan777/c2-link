@@ -19,6 +19,8 @@ struct KMEntry:Decodable {
 }
 struct KMFile:Decodable,Identifiable {
     var id:String{key}
+    var displayTitle="KM003C"
+    enum CodingKeys:String,CodingKey{case wire,key,signed,csv,original,events,uncertain}
     let wire:String
     let key:String,signed:String,csv:String,original:String,events:[Int],uncertain:[Int]
     @MainActor func save(_ json:Bool){
@@ -142,7 +144,9 @@ enum KMStore {
     @MainActor static func open(_ path:String,_ show:@escaping (KMFile)->Void){
         Task{
             do{
-                let f=try await Task.detached{try snapshot(path)}.value
+                var f=try await Task.detached{try snapshot(path)}.value
+                let label=CsvStore().labels[path] ?? ""
+                f.displayTitle=label.isEmpty ? UserDefaults.standard.string(forKey:"km.name."+path) ?? "KM003C" : label
                 if f.key.dropFirst(34).prefix(2)=="00"{f.save(true)}else{show(f)}
             }catch{NSApp.presentError(error)}
         }
@@ -290,24 +294,27 @@ struct KMDiagnostics:View {
     }
 }
 struct KMChart:View {
-    let source:KMFile,close:()->Void
+    let source:KMFile
     @State private var pair=[Snapshot]()
     @State private var failed=false
     var body:some View{
         VStack{
-            HStack{
-                Button("Back",action:close)
-                Text("KM003C · USB · \(source.events.count) counter events · \(source.uncertain.count) uncertain")
-                Spacer()
-                Button("Processed CSV"){source.save(false)}
-                Button("Signed JSON"){source.save(true)}
-            }.padding(8)
-            if pair.count==2{GraphViewer(file:pair[0],original:pair[1],close:close,events:Set(source.events),uncertain:Set(source.uncertain))}
+            if pair.count==2{
+                GraphViewer(file:pair[0],original:pair[1],events:Set(source.events),uncertain:Set(source.uncertain))
+                    .toolbar{
+                        ToolbarItem(placement:.primaryAction){
+                            Menu("Export",systemImage:"square.and.arrow.up"){
+                                Button("Processed CSV…"){source.save(false)}
+                                Button("Signed JSON…"){source.save(true)}
+                            }
+                        }
+                    }
+            }
             else if failed{Text("Invalid recording")}else{ProgressView()}
         }.task{
             pair=await Task.detached{[source] in
                 [source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
-                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true)}}
+                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:source.displayTitle)}}
                 }
             }.value
             failed=pair.count != 2
@@ -319,7 +326,7 @@ struct KMPanel:View {
     @ObservedObject private var model=KMModel.shared
     @State private var selected=Set<Int>()
     @State private var sort=0
-    @State private var graph:KMFile?
+    @EnvironmentObject private var desk:Desk
     private var ordered:[Int] {
         let list=model.entries
         return list.indices.filter{list[$0].sample_count>0}.sorted{a,b in
@@ -334,17 +341,17 @@ struct KMPanel:View {
             Toggle(entry.filename,isOn:Binding(get:{selected.contains(i)},set:{checked in
                 if checked{selected.insert(i)}else{selected.remove(i)}
             })).toggleStyle(.checkbox).frame(maxWidth:.infinity,alignment:.leading)
-            Text(entry.sample_count.formatted()+" samples").frame(width:122,alignment:.trailing)
+            Text(entry.sample_count.formatted()).frame(width:122,alignment:.trailing)
             Text("\(entry.interval_ms/1000)s").frame(width:50)
             Text(entry.interval_ms==0 ? "JSON only":String(clockText(Double(entry.duration)).prefix(while:{$0 != "."}))).frame(width:110)
             Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:132,alignment:.trailing).help("Meter summary · processed totals may differ")
             if let path{
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
-                Button("Open"){KMStore.open(path){graph=$0}}.frame(width:75)
+                Button("Open"){KMStore.open(path){desk.viewMeter($0)}}.frame(width:75)
             }else{
                 Button("Import"){model.start(device,[i])}.frame(width:183,alignment:.trailing)
             }
-        }.monospacedDigit().padding(.vertical,5)
+        }.monospacedDigit().padding(.vertical,5).background(path==nil ? Color.clear:Ink.efficiency.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
     }
     var body:some View {
         VStack(alignment:.leading,spacing:10){
@@ -357,7 +364,7 @@ struct KMPanel:View {
             HStack{
                 Text(model.status).foregroundStyle(.secondary)
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
-                    Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){KMStore.open(path){graph=$0}}
+                    Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){KMStore.open(path){desk.viewMeter($0)}}
                 }
             }
             if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}
@@ -374,13 +381,20 @@ struct KMPanel:View {
                     }.frame(width:172)
                     Spacer()
                     Button(selected.count==indices.count ? "Clear":"Select All"){selected=selected.count==indices.count ? []:Set(indices)}
-                    Button("Import Selected (\(selected.count))"){model.start(d,indices.filter{selected.contains($0)});selected=[]}.disabled(selected.isEmpty)
-                    Button("Import All New"){model.start(d,indices)}.buttonStyle(.borderedProminent)
+                    let pending=indices.filter{(selected.isEmpty || selected.contains($0)) && model.saved(model.entries[$0])==nil}
+                    Button(selected.isEmpty ? "Import All New":"Import Selected (\(pending.count))"){model.start(d,pending);selected=[]}.buttonStyle(.borderedProminent).disabled(pending.isEmpty)
                 }.disabled(model.busy)
+                HStack{
+                    Text("File").frame(maxWidth:.infinity,alignment:.leading)
+                    Text("Samples").frame(width:122,alignment:.trailing)
+                    Text("Step").frame(width:50)
+                    Text("Duration").frame(width:110)
+                    Text("Meter Wh").frame(width:132,alignment:.trailing)
+                    Text("Status").frame(width:183)
+                }.font(.caption.bold()).foregroundStyle(.secondary)
                 ForEach(indices,id:\.self){i in Divider();row(i,d).disabled(model.busy)}
             }
         }.card(tint:aqua)
         .onChange(of:model.entries.map(\.key)){_,_ in selected=[]}
-        .sheet(item:$graph){file in KMChart(source:file,close:{graph=nil}).frame(minWidth:900,minHeight:650)}
     }
 }

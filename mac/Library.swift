@@ -148,9 +148,20 @@ actor PreviewCache{
     }
 }
 struct Library:View {
-    @State private var kmGraph:KMFile?
+    @EnvironmentObject private var desk:Desk
+    @State private var sourceFilter="All"
+    private func matches(_ r:Recording)->Bool{
+        let kind=locked(r.id) ? "BLE":r.origin
+        switch sourceFilter{
+        case "C2 Pro":return kind=="BLE" || kind=="USB"
+        case "Bluetooth":return kind=="BLE"
+        case "C2 Pro USB":return kind=="USB"
+        case "KM003C":return kind=="KM003C"
+        default:return true
+        }
+    }
     private func openGraph(_ row:Recording){
-        if KMStore.owns(row.id){KMStore.open(row.id){kmGraph=$0}}
+        if KMStore.owns(row.id){KMStore.open(row.id){desk.viewMeter($0)}}
         else{c2open(row.id)}
     }
     @ObservedObject var nas=Synology.shared
@@ -175,7 +186,7 @@ struct Library:View {
     func ordered()->[Recording]{
         let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
         let active=Set([info(16),info(17),info(18)])
-        return rows.filter{r in (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
+        return rows.filter{r in matches(r) && (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "",names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
         .sorted{a,b in
             if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
             switch sort{
@@ -310,6 +321,14 @@ struct Library:View {
                 .onAppear{searchFocus=true}
                 .onExitCommand{query="";searching=false}
         }
+        Menu{
+            Picker("Source",selection:$sourceFilter){
+                ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
+            }.pickerStyle(.inline)
+        }label:{
+            if sourceFilter=="All"{Image(systemName:"line.3.horizontal.decrease.circle")}else{Text(sourceFilter)}
+        }.help("Filter by meter or connection").accessibilityLabel("Recording source")
+        .onChange(of:sourceFilter){_,_ in selection=[];anchor=nil}
         Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
         Menu{
             Picker("Sort",selection:$sort){
@@ -514,6 +533,7 @@ struct Library:View {
             }.buttonStyle(.bordered)
             if open{
                 HStack{
+                    if r.origin=="KM003C"{Text(UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "").foregroundStyle(TileInk.secondary)}
                     Text(r.origin=="KM003C" ? "Imported" : r.estimated ? "Estimated start":"Started")
                     Text(r.date.formatted(date:.abbreviated,time:.standard))
                     if let end=r.finish{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
@@ -533,7 +553,7 @@ struct Library:View {
     }
     var body:some View{
         VStack(spacing:8){
-            actions.sheet(item:$kmGraph){file in KMChart(source:file,close:{kmGraph=nil}).frame(minWidth:900,minHeight:650)}
+            actions
 
             if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -560,7 +580,7 @@ struct Library:View {
         .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
         .sheet(item:$mergeRequest){request in
             MergeSheet(sources:request.sources){path in
-                selection=[];anchor=nil;query="";favorites=false
+                selection=[];anchor=nil;query="";favorites=false;sourceFilter="All"
                 notice="Merged \(request.sources.count) recordings. Originals kept."
                 Task{
                     let r=await Task.detached{Recording(path)}.value

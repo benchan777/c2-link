@@ -223,6 +223,7 @@ struct MeterCommands:View{
     }
 }
 struct MonitorPage:View{
+    @ObservedObject private var km=KMModel.shared
     @AppStorage("liveScale") var scale:LiveScale = .auto
     @AppStorage("liveChannels") var bits=4
     @State var reset=false
@@ -310,20 +311,19 @@ struct MonitorPage:View{
     @AppStorage("showDiagnostics") private var diagnostics=false
     @AppStorage("showSummary") private var showSummary=true
     private var instrument:some View{
+        let details=self.details && flag(13)
         let contract=PowerContract(fields:(10...15).map{pd(Int32($0))})
         return VStack(alignment:.leading,spacing:10){
             HStack(spacing:10){
-                Button{details.toggle()}label:{
+                Button{self.details.toggle()}label:{
                     HStack(spacing:8){
                         Image(systemName:details ? "chevron.down":"chevron.right").frame(width:16)
                         Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
                         Divider().frame(height:14)
                         Text(details || contract.summary.isEmpty ? "USB Power Delivery":contract.summary).lineLimit(1)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Show or hide USB Power Delivery")
+                }.buttonStyle(.plain).disabled(!flag(13)).help("Show or hide USB Power Delivery")
                 Spacer()
-                Text(value(c2metric(7,9),2,"SPS")+" requested · "+value(c2metric(7,3),2,"SPS")+" received")
-                    .monospacedDigit().foregroundStyle(TileInk.secondary).font(.callout)
                 MeterImportButton()
             }
             if details{
@@ -352,12 +352,6 @@ struct MonitorPage:View{
     }
     var timeRanges:some View{
         HStack(spacing:2){
-            Menu{
-                ForEach([15.0,30,60,300,900,0],id:\.self){time in
-                    Button(time==0 ? "All":time<60 ? "\(Int(time)) seconds":"\(Int(time/60)) min"){seconds=time;follow()}
-                }
-            }label:{Image(systemName:"clock")}.menuIndicator(.hidden).buttonStyle(.plain)
-                .frame(width:28).help("Time range").accessibilityLabel("Time range")
             ForEach([60.0,300,900,0],id:\.self){duration in
                 let selected=seconds==duration
                 Button{
@@ -384,70 +378,77 @@ struct MonitorPage:View{
                 .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
         }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Choose measurements")
     }
-    private var activity:(String,Color){
-        let state=info(21)
-        if flag(16){return ("Save failed",.red)}
-        switch state{
-        case "Paused","Reconnecting","Delayed","Initializing":return (state,Ink.loss)
-        case "Stopped":return (info(20),info(20)=="Failed" ? .red:info(20)=="Disconnected" ? .secondary:Ink.loss)
-        case "Confirming":return ("Confirming activity",Ink.loss)
-        case "Manual CSV","Recording":return ("Recording",Ink.efficiency)
-        case "Live":return ("Monitoring",aqua)
-        default:return (state,state.hasPrefix("Idle") ? Ink.loss:.secondary)
+    @ViewBuilder private var recordingItems:some View{
+        if flag(14) && !flag(1){
+            Button(flag(16) ? "Retry save and stop":"Stop automatic recording"){c2action(115)}
+        }
+        if flag(1) || !flag(15){
+            Button(flag(1) ? "Stop manual recording":"Start manual recording…"){c2action(101)}
+                .keyboardShortcut("r",modifiers:[.command,.shift]).disabled((flag(0) && !flag(1)) || flag(16))
+        }
+        Button(flag(0) ? "Resume":"Pause"){c2action(100)}
+            .keyboardShortcut("p",modifiers:[.command,.shift]).disabled(!flag(0) && !flag(6))
+        Button("Recording settings…"){
+            UserDefaults.standard.set(true,forKey:"settings.expanded.Recording activity")
+            c2action(3)
         }
     }
-    var activityBadge:some View{
-        let (label,color)=activity
-        return HStack(spacing:5){
-            Circle().fill(color).frame(width:7,height:7)
-            Text(label).font(.callout.weight(.medium)).foregroundStyle(color)
-            if flag(15) || flag(1){
-                let elapsed=flag(1) ? c2metric(5,3):c2metric(8,0)
-                Text(String(clockText(elapsed).prefix(8))).font(.caption.monospacedDigit()).foregroundStyle(TileInk.secondary)
+    @ViewBuilder private var recordingControl:some View{
+        let active=flag(15) || flag(1)
+        if active || flag(0) || flag(16) || (flag(13) && flag(14)){
+            Menu{recordingItems}label:{
+                HStack(spacing:5){
+                    Circle().fill(flag(0) || flag(16) ? Ink.loss:Ink.efficiency).frame(width:7,height:7)
+                    Text(flag(16) ? "Save failed":flag(0) ? "Paused":active ? "Recording":"Auto")
+                    if active{Text(String(clockText(flag(1) ? c2metric(5,3):c2metric(8,0)).prefix(8))).monospacedDigit()}
+                }
+            }.fixedSize()
+        }else if flag(13){
+            Button("Record…",systemImage:"record.circle"){c2action(101)}.buttonStyle(.borderedProminent)
+        }
+    }
+    private var rangePicker:some View{
+        Picker("Time range",selection:Binding(get:{seconds},set:{seconds=$0;follow()})){
+            ForEach([15.0,30,60,300,900,0],id:\.self){t in
+                Text(t==0 ? "All":t<60 ? "\(Int(t)) seconds":"\(Int(t/60)) min").tag(t)
             }
-        }.fixedSize()
+        }
+    }
+    private var options:some View{
+        MoreActions(title:"Graph and recording options"){
+            Picker("Y-axis scale",selection:$scale){
+                ForEach(LiveScale.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
+            }
+            Picker("Sample rate",selection:Binding(get:{Int(c2rate())},set:{c2action(Int32($0+110))})){
+                ForEach(0..<5,id:\.self){i in Text(["1","2","3.33","5","10"][i]+" SPS").tag(i)}
+            }
+            rangePicker
+            Divider()
+            recordingItems
+            Divider()
+            Button("Export session…"){c2action(105)}.disabled(!flag(7))
+            Button("Export graph…"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
+            Button("Reset session…",role:.destructive){reset=true}.disabled(flag(1) || !flag(6))
+        }
     }
     var actions:some View{
-        let recording=flag(1)
-        return HStack(spacing:8){
-            if flag(14) && !recording{
-                Button(flag(16) ? "Retry save and stop":"Stop auto",systemImage:"stop.fill"){c2action(115)}
-                    .help(flag(16) ? "Retry save and stop":"Stop automatic recording")
-            }
-            if recording || !flag(15){
-                Button(recording ? "Stop":"Record…",systemImage:recording ? "stop.fill":"record.circle"){c2action(101)}
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityLabel(recording ? "Stop manual recording":"Start manual recording")
-                    .keyboardShortcut("r",modifiers:[.command,.shift]).help("Start or stop manual CSV recording (⇧⌘R)")
-                    .disabled((flag(0) && !recording) || flag(16))
-            }
-            Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
-                .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
+        HStack(spacing:8){
             if pinned != nil || heldFraction != nil {
                 Button("Return to Live"){follow()}.buttonStyle(.borderedProminent).help("Restore the selected live range")
-            }else{
+            }else if flag(13) || flag(6){
                 Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
                     .labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help("Reset zoom to 1 minute").disabled(seconds==60)
             }
             Button(expanded ? "Restore graph":"Expand graph",systemImage:expanded ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right"){
                 expanded.toggle();curve=true
             }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(expanded ? "Restore dashboard":"Expand graph")
-            RatePicker(compact:true)
-            MoreActions(title:"Export and reset session"){
-                Button("Export session…"){c2action(105)}.disabled(!flag(7))
-                Button("Export graph…"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
-                Divider()
-                Button("Reset session…",role:.destructive){reset=true}.disabled(recording || !flag(6))
-            }
+            options
         }.fixedSize()
     }
     var graphTitle:some View{
         HStack(spacing:10){
             Button(curve ? "Collapse graph":"Show graph",systemImage:curve ? "chevron.down":"chevron.right"){curve.toggle();expanded=false;follow()}.labelStyle(.iconOnly).buttonStyle(.plain)
             measurement
-            Picker("Scale",selection:$scale){
-                ForEach(LiveScale.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
-            }.labelsHidden().fixedSize().help("Vertical scale for visible readings")
             ForEach(0..<6,id:\.self){i in
                 if bits.nonzeroBitCount>1 && bits & (1<<i) != 0{Label(liveNames[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
             }
@@ -460,17 +461,25 @@ struct MonitorPage:View{
                 HStack{
                     Button("Live graph",systemImage:"chevron.right"){curve=true}.buttonStyle(.plain).bold()
                     Spacer()
-                    activityBadge
+                    recordingControl
                 }
             }else{
             ViewThatFits(in:.horizontal){
-                HStack(spacing:8){graphTitle;Spacer(minLength:0);activityBadge;actions;timeRanges}
-                VStack(spacing:10){
-                    HStack{graphTitle;Spacer();timeRanges}
-                    ViewThatFits(in:.horizontal){HStack{activityBadge;Spacer();actions};VStack(alignment:.leading){activityBadge;actions}}
-                }
+                HStack(spacing:10){graphTitle;Spacer(minLength:4);recordingControl;actions;timeRanges}
+                HStack(spacing:8){graphTitle;Spacer(minLength:4);recordingControl;actions}
+                HStack{measurement;Spacer();actions}
             }
-                interactiveGraph(date)
+                Group{
+                    if c2plotCount()==0 && !flag(13){
+                        VStack(spacing:8){
+                            if !km.routes.isEmpty{
+                                Text("KM003C connected via USB").bold()
+                                Text("Live monitoring requires a C2 Pro.").foregroundStyle(.secondary)
+                                MeterImportButton()
+                            }else{Text("Waiting for live readings").foregroundStyle(.secondary)}
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }else{interactiveGraph(date)}
+                }
                     .frame(height:expanded ? max(320,height-155):bits.nonzeroBitCount>1 ? max(255,min(380,height*0.33)):max(158,min(212,height*0.18)))
             }
         }.card()
@@ -548,9 +557,6 @@ struct MonitorPage:View{
                     let recording=flag(1)
                     VStack(alignment:.leading,spacing:16){
                         let fresh=c2live() != 0
-                        if !flag(2) && !flag(12) && !flag(4) && UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil {
-                            HStack{Text(info(4));Spacer();Button("Scan for another meter…"){c2action(103)}.disabled(!flag(3))}
-                        }
                         if !flag(2) && !flag(19) && (flag(12) || flag(4)){
                             VStack(alignment:.leading,spacing:10){
                                 if flag(4){MeterCommands()}
@@ -560,7 +566,7 @@ struct MonitorPage:View{
                         if !expanded {
                             MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                         }
-                        if !expanded{instrument}
+                        if !expanded && (km.routes.isEmpty || flag(13) || c2usb() != 0){instrument}
                         curvePanel(ctx.date,geo.size.height)
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
                         if !expanded {

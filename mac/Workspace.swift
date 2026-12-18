@@ -46,6 +46,12 @@ func clockText(_ milliseconds:Double)->String{
     @Published var usb=false
     @Published var opening=false
     @Published var problem=""
+    @Published var meterGraph:KMFile?
+    func viewMeter(_ file:KMFile){
+        graph=nil
+        meterGraph=file
+        showGraph?()
+    }
     @Published var graph:Snapshot?
     var showGraph:(()->Void)?
     var serial:Int32=0
@@ -56,7 +62,7 @@ func clockText(_ milliseconds:Double)->String{
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
-            graph=Snapshot(handle)
+            meterGraph=nil;graph=Snapshot(handle)
             showGraph?()
         }
         if page != p {if p==1{storageOrigin=page};page=p}
@@ -126,12 +132,13 @@ struct ViewerHost:View{
     @Environment(\.colorScheme) var scheme
     var body:some View{
         Group{
-            if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
+            if let meter=desk.meterGraph{KMChart(source:meter).id(meter.id)}
+            else if let file=desk.graph{GraphViewer(file:file).id(desk.serial)}
             else{ContentUnavailableView("Open a recording",systemImage:"chart.xyaxis.line")}
         }.frame(minWidth:760,minHeight:580)
          .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
          .tint(aqua)
-         .onDisappear{desk.graph=nil;c2action(50)}
+         .onDisappear{desk.meterGraph=nil;desk.graph=nil;c2action(50)}
     }
 }
 struct SignalMeter:View{
@@ -166,17 +173,22 @@ struct Workspace:View{
         TimelineView(.periodic(from:.now,by:0.5)){_ in
             let saved=UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil
             let linked=flag(2),scanning=flag(12),live=flag(13)
+            let hasUSB = !km.routes.isEmpty || desk.usb
             HStack(spacing:10){
+                if hasUSB{
+                    Label(compact ? "USB" : km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB",systemImage:"cable.connector").foregroundStyle(Ink.efficiency)
+                    Divider().frame(height:14)
+                }
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(info(20)).fixedSize()
+                        Circle().fill(hasUSB && !linked && !scanning ? Color.secondary : info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Text(hasUSB && !linked && !scanning ? "BT offline" : (hasUSB ? "BT ":"")+info(20)).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
                         VStack(alignment:.leading,spacing:10){
-                            Label(info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
+                            Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
                             if !linked && !scanning && saved {
                                 Text(UserDefaults.standard.string(forKey:"LastWorkingName") ?? "C2 Pro").bold()
@@ -195,7 +207,7 @@ struct Workspace:View{
                     }
                 }
                 if live{SignalMeter(db:Int(c2rssi()))}
-                Button(live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (flag(20) ? "Retry":"Reconnect"):"Scan"){
+                Button(live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (hasUSB ? "Connect" : flag(20) ? "Retry":"Reconnect"):"Scan"){
                     showConnection=false
                     if linked{c2action(104)}
                     else if scanning{c2action(108)}
@@ -218,6 +230,7 @@ struct Workspace:View{
         .clipped()
         .foregroundStyle(TileInk.primary).tint(aqua)
         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
+        .environmentObject(desk)
         .task{await km.monitor()}
         .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
         .toolbarBackground(scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor),for:.windowToolbar)
@@ -227,7 +240,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text((km.routes.isEmpty ? "C2 Pro" : desk.usb || c2live() != 0 ? "C2 Pro + KM003C" : "KM003C")+" · v"+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—")).font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text((km.routes.isEmpty ? "C2 Pro" : desk.usb || flag(13) ? "C2 Pro + KM003C" : "KM003C")+" · v"+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—")).font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

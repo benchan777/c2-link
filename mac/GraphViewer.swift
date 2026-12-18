@@ -70,9 +70,9 @@ final class Snapshot:@unchecked Sendable {
     let title:String
     let date:String
     let total:C2Totals
-    init(_ handle:UnsafeMutableRawPointer,km:Bool=false){
+    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB"){
         if km {
-            title="KM003C · USB";date="Elapsed time"
+            title=meterTitle;date="KM003C · USB · Elapsed time"
         }else{
         let path=info(23)
         let names=UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}
@@ -755,7 +755,9 @@ struct GraphViewer:View {
                     Picker("Counters",selection:$useOriginal){
                         Text("Processed").tag(false);Text("Original magnitudes").tag(true)
                     }.pickerStyle(.segmented).fixedSize()
-                    Text(uncertain.contains(cursor) ? "Uncertain counter change":events.contains(cursor) ? "Counter event":"Direction preserved in JSON")
+                    if !events.isEmpty || !uncertain.isEmpty{
+                        Text(uncertain.contains(cursor) ? "Uncertain counter change":events.contains(cursor) ? "Counter event":"\(events.count) events · \(uncertain.count) uncertain")
+                    }
                 }.onChange(of:useOriginal){_,_ in
                     if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
                 }
