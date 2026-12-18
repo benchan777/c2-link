@@ -191,7 +191,8 @@ struct SyncLedger {
   }
   @MainActor func run(
     _ remote: SyncFolder, _ local: LocalLibrary, now: Int64 = Int64(Date().timeIntervalSince1970),
-    sealed:Set<UUID> = [], deferCompaction:Bool = false, progress:(UUID?) -> Void = { _ in }
+    sealed:Set<UUID> = [], deferCompaction:Bool = false,
+    transfer:(Bool, Bool) -> Void = { _,_ in }, progress:(UUID?) -> Void = { _ in }
   ) async throws {
     let names = try await remote.names()
     let (indexes, groups) = await Task.detached(priority:.utility) {
@@ -264,18 +265,22 @@ struct SyncLedger {
             }
           } else {
             guard !deleted(id), uploadOnly || !local.locked(uuid) else { continue }
+            transfer(true,false)
             try await remote.publish(key, bytes)
+            transfer(true,true)
           }
           save("key." + id, bin ?? key)
           save("revision." + id, revision)
         }
       } else if let bin {
         progress(uuid)
+        transfer(false,false)
         let bytes = try await remote.verified(bin)
         let s = try await Task.detached(priority: .utility) { try Wire.decode(bytes, id: uuid) }
           .value
         guard !deleted(id), !local.locked(uuid) else { continue }
         try await local.install(s)
+        transfer(false,true)
         save("key." + id, bin)
         save("revision." + id, local.history.first { $0.id == uuid }?.revision ?? "")
       } else {

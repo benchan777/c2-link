@@ -3,6 +3,8 @@
 #include <string.h>
 #include "live_plot.h"
 int main(void){
+ assert(plotBreak(0,0,0)==0 && plotBreak(1,0,0)==2);
+ assert(plotBreak(1,1,0)==4 && plotBreak(1,1,1)==1);
  for(int i=0;i<100000;i++){
   double values[]={5,i==135?-1:0,i==206?42:1};
   plotAppend(i*.1,i*.1+300,values,i==23,i*.001,i*.02,i==99999?0:-75);

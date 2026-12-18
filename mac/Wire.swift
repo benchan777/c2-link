@@ -32,7 +32,7 @@ extension Data {
   }
 }
 
-struct SessionHeader { let id:UUID; let revision:String }
+struct SessionHeader:Codable { let id:UUID; let revision:String }
 struct Session { let id:UUID; let usb:Bool; let time:Int64; let csv:Data }
 enum Wire {
     static let limit=16*1024*1024

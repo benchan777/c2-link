@@ -53,6 +53,14 @@ int main(void){
   reportLinkLoss();assert(losses==1);
   linkHadReading=YES;
   reportLinkLoss();reportLinkLoss();assert(losses==2);
+  phase=C2_Live;remembered=1;stalled=0;
+  assert(!strcmp(c2info(20),"Initializing"));
+  linkHadReading=YES;
+  assert(!strcmp(c2info(20),"Connected"));
+  stalled=1;
+  assert(!strcmp(c2info(20),"Delayed"));
+  phase=C2_Retry;
+  assert(!strcmp(c2info(20),"Reconnecting"));
   [[NSNotificationCenter defaultCenter]removeObserver:observer];
   puts("Bluetooth timeout, cancel, reentrant disconnect and radio reset passed");
  }

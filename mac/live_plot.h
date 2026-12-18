@@ -1,5 +1,9 @@
 // Display-only cache. Keep the newest 9,216 measurements at native resolution
 // and coalesce older pairs into envelopes, preserving extrema and breaks.
+// 1 is a boundary without missing time (first sample or manual resume).
+static inline int plotBreak(int split,int loss,int resumed){
+ return !split?0:resumed?1:loss?4:2;
+}
 typedef struct {
  double first,last,clock,lo[6],hi[6],value[6];
  int gap;

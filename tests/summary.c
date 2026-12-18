@@ -1,6 +1,13 @@
 #include "metrics.h"
 #include <assert.h>
 int main(void){
+ Poll poll={.period=.3,.due=2};
+ assert(pollNow(&poll,2,.3));
+ assert(!pollNow(&poll,2.31,.3));
+ assert(pollNow(&poll,2.76,.3));
+ poll.pending=0;
+ assert(!pollNow(&poll,2.8,.3));
+ assert(pollNow(&poll,3.06,.3));
  Session s={0};uint8_t p[199]={0};
  for(int i=0;i<=6;i++)addReading(&s,(C2_Sample){i,2,2*i},p,i);
  addReading(&s,(C2_Sample){6.5,2,13},p,6.5);

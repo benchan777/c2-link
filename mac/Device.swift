@@ -30,13 +30,23 @@ struct MeterImportButton:View {
 }
 
 struct DevicePage:View {
+    let back:()->Void
+    private func duration(_ ms:Double)->String{
+        let seconds=Int(ms/1000)
+        if seconds>=3600{return String(format:"%dh %02dm %02ds",seconds/3600,seconds/60%60,seconds%60)}
+        if seconds>=60{return String(format:"%dm %02ds",seconds/60,seconds%60)}
+        return String(format:"%.3g s",ms/1000)
+    }
     var body:some View {
         TimelineView(.periodic(from:.now,by:0.4)){_ in
             let busy=c2busy() != 0
             VStack(alignment:.leading,spacing:20){
                 HStack{
+                    Button("Back",systemImage:"chevron.left",action:back).disabled(busy)
                     Label("Recordings stored on the C2 Pro",systemImage:"square.and.arrow.down").font(.title2.bold())
                     Spacer()
+                    Label(c2usb()==0 ? "USB disconnected":"USB detected",systemImage:"cable.connector")
+                        .foregroundStyle(c2usb()==0 ? Color.secondary:Ink.efficiency)
                     Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
                 }
                 Text("These recordings were made on the C2 Pro and saved in its internal storage. Connect its PC port to this Mac with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
@@ -53,19 +63,20 @@ struct DevicePage:View {
                             VStack(alignment:.leading,spacing:8){
                                 Text("Slot \(i+1)").font(.headline)
                                 if count>0{
-                                    Text(String(format:"%.6f Wh   ·   %.3f mAh",c2device(slot,2),c2device(slot,3))).font(.title2.bold())
-                                    Text(String(format:"%.0f samples   ·   %.3f s   ·   %.3g SPS",count,(count-1)*period/1000,1000/max(1,period)))
-                                }else{Text(c2usb()==0 ? "Disconnected" : busy ? "Checking…" : "No recording listed").foregroundStyle(.secondary)}
+                                    Text(String(format:"Meter totals    %.6f Wh   ·   %.3f mAh",c2device(slot,2),c2device(slot,3))).font(.title2.bold())
+                                    Text(Int(count).formatted()+" samples   ·   "+duration((count-1)*period)+String(format:"   ·   %.3g SPS",1000/max(1,period)))
+                                    if c2flag(21)==slot+1{Label("Already imported · Verified",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)}
+                                }else{Label(c2usb()==0 ? "Connect the meter via USB" : busy ? "Checking…" : "No recording listed",systemImage:"tray").foregroundStyle(.secondary)}
                             }.monospacedDigit()
                             Spacer()
                             if count>0{
                                 Button("Save CSV…"){c2action(12+2*slot)}
-                                Button("Import to Recordings and open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
+                                Button("Import & Open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
                             }
                         }.card(tint:count>0 ? aqua:.clear).disabled(busy)
                     }
                 }
-                Text("Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
+                Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
                 Spacer()
             }.padding(12)
         }

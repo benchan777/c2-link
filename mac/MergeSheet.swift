@@ -16,7 +16,7 @@ struct MergeSheet:View{
         return UserDefaults.standard.string(forKey:"merge."+product.map.operation)
     }
     private var eligible:Bool{
-        !sources.contains{$0.uncertain && !$0.confirmed}
+        sources.count>=2 && !sources.contains{$0.uncertain && !$0.confirmed}
     }
     private func check()throws{
         let recent=Set(CsvStore().recent)
@@ -26,7 +26,7 @@ struct MergeSheet:View{
         }
     }
     private func run(){
-        guard job==nil,!nas.editingLibrary else{return}
+        guard eligible,job==nil,!nas.editingLibrary else{return}
         let input=sources,trim=compact
         progress=0;error="";nas.editingLibrary=true
         job=Task{

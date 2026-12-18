@@ -2,6 +2,7 @@ import SwiftUI
 import Security
 
 private struct Login:Codable {
+    struct AccessDenied:Error{}
     let password:String
     let device:String
     static func query(_ d:Destination)->[String:Any] {
@@ -10,7 +11,9 @@ private struct Login:Codable {
     static func read(_ d:Destination)throws->Login {
         var q=query(d),result:CFTypeRef?
         q[kSecReturnData as String]=true
-        guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let data=result as? Data else{throw SyncFailure("Unlock Keychain or sign in again.")}
+        let status=SecItemCopyMatching(q as CFDictionary,&result)
+        if status==errSecUserCanceled || status==errSecAuthFailed{throw Login.AccessDenied()}
+        guard status==errSecSuccess,let data=result as? Data else{throw SyncFailure("Unlock Keychain or sign in again.")}
         return try JSONDecoder().decode(Self.self,from:data)
     }
     func save(_ d:Destination)throws {
@@ -37,6 +40,20 @@ private struct Login:Codable {
     private var next=Date.distantPast
     // A cached upload ID is not proof that this file revision is on this NAS.
     @Published private var verified = [String:SessionHeader]()
+    @Published var completion=""
+    private var verificationKey:String?{
+        target.map{"c2nas.verified."+Data(($0.identity+$0.pin).utf8).fingerprint}
+    }
+    init(){
+        if let key=verificationKey,let bytes=prefs.data(forKey:key),
+           let prior=try? JSONDecoder().decode([String:SessionHeader].self,from:bytes){
+            verified=prior
+        }
+    }
+    private func clearVerification(){
+        verified.removeAll()
+        if let key=verificationKey{prefs.removeObject(forKey:key)}
+    }
     func synced(_ path:String, revision:String?)->Bool{
         guard let header=verified[path], revision==header.revision,
               !CsvStore.active(path), CsvStore.id(path)==header.id.uuidString.lowercased(),
@@ -77,13 +94,13 @@ private struct Login:Codable {
             defer{busy=false}
             let result=await Task.detached{SecItemDelete(Login.query(d) as CFDictionary)}.value
             guard result==errSecSuccess || result==errSecItemNotFound else{status="Unlock Keychain and retry.";return}
-            verified.removeAll();target=nil;last=nil;status="Sync off"
+            clearVerification();target=nil;last=nil;status="Sync off"
             prefs.removeObject(forKey:"c2nas.target");prefs.removeObject(forKey:"c2nas.last")
         }
     }
     func run(setup:Destination?=nil,password:String="",otp:String="",cleanup:Bool=false){
         guard !editingLibrary,!busy,let d=setup?.cleaned() ?? target else{return}
-        busy=true;failedID=nil;current=false;status="Connecting…"
+        completion="";busy=true;failedID=nil;current=false;status="Connecting…"
         Task{
             var client:Station?
             defer{busy=false;transferring=nil;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
@@ -99,16 +116,22 @@ private struct Login:Codable {
                     try await Task.detached{try Login(password:password,device:device).save(d)}.value
                     prefs.set(try JSONEncoder().encode(d),forKey:"c2nas.target")
                     if target?.identity != d.identity{last=nil;prefs.removeObject(forKey:"c2nas.last")}
-                    verified.removeAll();target=d;status="Connection verified. Choose Sync now to begin."
+                    clearVerification();target=d;clearVerification();status="Connection verified. Choose Sync now to begin."
                 } else {
                     let local=CsvStore(),state=SyncLedger(d.identity)
                     status="Checking local recordings…"
                     try await local.scan()
                     status="Checking Synology File Station…"
                     var report="Up to date"
-                    var transfers=Set<UUID>()
+                    var transfers=Set<UUID>(),uploads=0,downloads=0
                     try await RevisionFolder(station).exchange{remote in
-                        try await state.run(remote,local,deferCompaction:cleanup){id in
+                        try await state.run(remote,local,deferCompaction:cleanup,transfer:{upload,finished in
+                            if finished{
+                                if upload{uploads+=1}else{downloads+=1}
+                            }else{
+                                self.status=upload ? "Uploading recording \(uploads+1)…":"Downloading recording \(downloads+1)…"
+                            }
+                        }){id in
                             self.transferring=id
                             if let id{
                                 transfers.insert(id)
@@ -124,6 +147,8 @@ private struct Login:Codable {
                         }
                     }
                     verified=confirmed
+                    if let key=verificationKey{prefs.set(try JSONEncoder().encode(confirmed),forKey:key)}
+                    completion="\(uploads) uploaded · \(downloads) downloaded"
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
                     checkedPaths=completedPaths
                     if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
@@ -133,10 +158,13 @@ private struct Login:Codable {
                     last=Date();prefs.set(last,forKey:"c2nas.last")
                     status=followUp ? "Changes pending":report
                 }
+            }catch is Login.AccessDenied {
+                clearVerification()
+                automatic=false;status="Keychain access denied. Automatic sync paused. Choose Sync now to retry."
             }catch let error as Station.LoginFailure {
-                verified.removeAll()
+                clearVerification()
                 automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
-            }catch{verified.removeAll();failedID=transferring;status=error.localizedDescription}
+            }catch{clearVerification();failedID=transferring;status=error.localizedDescription}
             await client?.close()
             if followUp && status=="Up to date"{status="Changes pending"}
             current=status=="Up to date" && !followUp

@@ -12,6 +12,17 @@ struct MergeSource:Identifiable,Sendable,Codable {
     var wallSpan:Int64?
     var identity:String
 }
+// One immutable presentation per selection, even when reopening the same files.
+struct MergeRequest:Identifiable {
+    let id=UUID()
+    let sources:[MergeSource]
+    init?(_ rows:[MergeSource]){
+        guard rows.count>=2,Set(rows.map(\.id)).count==rows.count,
+              Set(rows.map(\.identity)).count==rows.count,
+              rows.allSatisfy({$0.samples>0 && !$0.revision.isEmpty}) else{return nil}
+        sources=rows.sorted{$0.start<$1.start}
+    }
+}
 struct MergeSpan:Codable,Sendable {
     let source:String,hash:String
     let start:Int64,end:Int64,firstTick:Int64,offset:Int64

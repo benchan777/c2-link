@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify independent merges and CSV interoperability
-        run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Merge.swift tests/MergeChecks.swift -o /tmp/merge-test && /tmp/merge-test
+        run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Merge.swift mac/LiveScale.swift mac/Recording.swift tests/MergeChecks.swift -o /tmp/merge-test && /tmp/merge-test
       - name: Verify C2 recording interchange and interrupted sync
         run: xcrun swiftc -parse-as-library mac/Wire.swift mac/Sync.swift tests/SyncChecks.swift -o /tmp/sync-test && /tmp/sync-test
       - name: Exercise Bluetooth cancellation and late callbacks
@@ -40,5 +40,5 @@ jobs:
         with:
           name: mac
           compression-level: 0
-          path: mac/build/C2-Link-Mac-2.8.5.zip
+          path: mac/build/C2-Link-Mac-2.8.6.zip
           if-no-files-found: error

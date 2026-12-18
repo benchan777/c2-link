@@ -2,6 +2,7 @@
 static NSString *usbStatus;
 static USBJob *usbJob;
 static MeterSlot shown[2];
+static int verifiedSlot;
 static int usbBusy,usbLastProgress=-1;
 static NSString *meterTotals(void){
  MeterSlot slot=usbJob->slots[usbJob->selected];
@@ -28,6 +29,7 @@ static void usbBegin(int index){
  USBJob *next=calloc(1,sizeof(*next));
  if(!next){put(&usbStatus,@"Not enough memory.");return;}
  if(usbJob){free(usbJob->csv);free(usbJob);}
+ verifiedSlot=0;
  usbJob=next;next->expected=-1;next->selected=index;
  if(index>=0)memcpy(next->wanted,shown[index].meta,21);
  else for(int i=0;i<2;i++){
@@ -75,7 +77,13 @@ static void usbTick(void){
 static void openUSB(void){
  extern void *archiveSlot(void *,unsigned long,int);
  NSString *path=(NSString *)archiveSlot(usbJob->csv,usbJob->csvLength,usbJob->selected+1);
- if(path){storeMeter(path,meterTotals());openFile(path);[path release];return;}
+ if(path){
+  BOOL duplicate=[recent() containsObject:path];
+  storeMeter(path,meterTotals());openFile(path);
+  verifiedSlot=usbJob->selected+1;
+  put(&usbStatus,duplicate?@"Already imported. Opening the verified local copy.":@"Recording imported and verified.");
+  [path release];return;
+ }
  queueGraph(nil,fmt:@"C2 USB • Slot %d",usbJob->selected+1],meterTotals(),[NSData dataWithBytes:usbJob->csv length:usbJob->csvLength]);
 }
 static uint64_t connectedUSB(void){

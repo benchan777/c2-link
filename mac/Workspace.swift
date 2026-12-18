@@ -39,6 +39,8 @@ func clockText(_ milliseconds:Double)->String{
 }
 @MainActor final class Desk:ObservableObject {
     @Published var page:Int32=0
+    var storageOrigin:Int32=0
+    var primaryPage:Int32{page==1 ? storageOrigin:page}
     @Published var status="Offline"
     @Published var power=""
     @Published var usb=false
@@ -57,7 +59,7 @@ func clockText(_ milliseconds:Double)->String{
             graph=Snapshot(handle)
             showGraph?()
         }
-        if page != p {page=p}
+        if page != p {if p==1{storageOrigin=page};page=p}
         if status != text{status=text}
         if usb != found{usb=found}
         if opening != flag(11){opening=flag(11)}
@@ -141,7 +143,8 @@ struct SignalMeter:View{
                 }
             }
             Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:db < -99 ? 66:58,alignment:.leading)
-        }.foregroundStyle(TileInk.secondary).fixedSize().help(info(5))
+        }.foregroundStyle(bars==1 ? AnyShapeStyle(Color.orange):AnyShapeStyle(TileInk.secondary))
+         .fixedSize().help(bars==1 ? "Weak Bluetooth signal. Move closer to the meter.":info(5))
     }
 }
 struct Workspace:View{
@@ -152,7 +155,7 @@ struct Workspace:View{
     @State var showConnection=false
     @State var compact=false
     var navigation:Binding<Page>{
-        Binding(get:{desk.page==0 ? .monitor : desk.page==2 ? .history : .details},
+        Binding(get:{desk.primaryPage==0 ? .monitor : desk.primaryPage==2 ? .history : .details},
                 set:{desk.go($0 == .monitor ? 0 : $0 == .history ? 2 : 3)})
     }
     var connection:some View{
@@ -162,7 +165,7 @@ struct Workspace:View{
             HStack(spacing:10){
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Circle().fill(info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
                         Text(info(20)).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
@@ -179,6 +182,8 @@ struct Workspace:View{
                             if flag(13){
                                 Divider()
                                 Text(info(5))
+                                if c2rssi() < -80{Text("Weak signal · Move closer to the meter").foregroundStyle(.orange)}
+                                Text(info(25)).font(.callout).monospacedDigit()
                                 Text(info(22)).monospacedDigit()
                                 Button("Refresh power",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
                             }
@@ -199,7 +204,7 @@ struct Workspace:View{
     var body:some View{
         Group{
             switch desk.page{
-            case 1:ScrollView{DevicePage()}
+            case 1:ScrollView{DevicePage{desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:ScrollView{Preferences()}
             case 4:Diagnostics()
@@ -217,7 +222,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v2.8.5").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text("C2 Pro · v2.8.6").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

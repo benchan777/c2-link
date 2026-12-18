@@ -88,7 +88,7 @@ static void restoreActivity(void){
   double t=end-(elapsed-ms)/1000.;
   addReading(&restored,s,empty,t);
   Point point=restored.points[restored.n-1];
-  plotAppend(t,wall-(elapsed-ms)/1000.,point.v,point.split,restored.wh,restored.mah,0);
+  plotAppend(t,wall-(elapsed-ms)/1000.,point.v,point.split && prev>=0 ? 8:point.split,restored.wh,restored.mah,0);
   prev=ms;
  }
  if(prev!=elapsed||ferror(copy)||fseek(copy,0,SEEK_END))goto invalid;

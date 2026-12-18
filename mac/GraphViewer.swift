@@ -668,7 +668,10 @@ struct GraphViewer:View {
                 }
             }.font(.callout).lineLimit(1).minimumScaleFactor(0.75)
             if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
-            if !info(2).isEmpty{Text(info(2)).font(.caption)}
+            if !info(2).isEmpty{
+                Text(info(2)+"   ·   Saved samples  "+num(file.total.wh,6)+" Wh  ·  "+num(file.total.mah,3)+" mAh")
+                    .font(.caption).help("Meter totals use the device’s internal counter. Sample totals use the downloaded readings.")
+            }
         }.monospacedDigit()
     }
     private var inspection:some View{

@@ -17,6 +17,32 @@ import Foundation
         }
         let a=try source("A",0,["10,1,10,10,1,2,0","10,1,10,10,1.002778,2.000278,1000","10,1,10,10,1.005556,2.000556,2000"])
         var b=try source("B",3000,["10,2,20,5,0,0,0","10,2,20,5,0.005556,0.000556,1000"])
+        precondition(MergeRequest([])==nil && MergeRequest([a])==nil && MergeRequest([a,a])==nil)
+        let first=MergeRequest([b,a])!
+        let reopened=MergeRequest([a,b])!
+        precondition(first.sources.map(\.id)==[a.id,b.id] && reopened.id != first.id)
+        let sessions=dir.appendingPathComponent("C2 Link/Sessions")
+        try fm.createDirectory(at:sessions,withIntermediateDirectories:true)
+        let live=sessions.appendingPathComponent("Session 2026-12-17 16.06.44.000.csv")
+        try fm.copyItem(atPath:a.id,toPath:live.path)
+        let active=Recording(live.path)
+        try fm.setAttributes([.modificationDate:Date().addingTimeInterval(120)],ofItemAtPath:live.path)
+        let updated=Recording(live.path)
+        precondition(!updated.estimated && active.date==updated.date && active.finish != updated.finish)
+        precondition(active.name=="10 W charging session" && active.source.start==updated.source.start)
+        precondition(Recording(a.id).estimated)
+        let idleAxis=LiveScale.auto.bounds(0,0,channel:2)
+        precondition(idleAxis.low==0 && idleAxis.high>0 && idleAxis.step>0)
+        let detail=LiveScale.detail.bounds(57.01,57.09,channel:2)
+        let auto=LiveScale.auto.bounds(57.01,57.09,channel:2)
+        precondition(auto.low>0 && detail.high-detail.low<auto.high-auto.low)
+        for mode in LiveScale.allCases{
+            for (lo,hi) in [(-3.0,-2.99),(-5.0,5.0),(0.0,0.0),(57.01,57.09)]{
+                let axis=mode.bounds(lo,hi,channel:2)
+                precondition(axis.low<=lo && axis.high>=hi && axis.step>0)
+                if mode == .zero{precondition(axis.low<=0 && axis.high>=0)}
+            }
+        }
         let left=try Data(contentsOf:URL(fileURLWithPath:a.id))
         let r=try MeterMerge.prepare([b,a],compact:false)
         let other=try MeterMerge.prepare([a,b],compact:false)

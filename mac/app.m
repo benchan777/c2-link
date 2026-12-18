@@ -65,7 +65,8 @@ static void detachMeter(BOOL cancel){
  [previous release];
 }
 static int phase,remaining,retries;
-static double deadline,last;
+static double deadline,last,replyDelay;
+static unsigned long long expiredPolls,blockedPolls;
 static C2_Frames queues[16];
 static uint64_t usbID;
 static double lastWatch;
@@ -78,7 +79,7 @@ static void watch(void){
  if(!usbBusy&&!modal&&t-lastWatch>2&&(!off(@"USBManual")||page==1)){
   lastWatch=t;uint64_t found=connectedUSB();
   if(usbID!=found){
-   usbID=found;memset(shown,0,sizeof shown);
+   usbID=found;verifiedSlot=0;memset(shown,0,sizeof shown);
    if(found&&!off(@"USBManual")&&page!=4)usbBegin(USB_LIST);
    else put(&usbStatus,found?@"Meter detected. Choose Check slots.":@"Connect the C2 Pro’s PC port with a USB data cable.");
 
@@ -189,7 +190,9 @@ static C2Controller *controller;
   if(!activityEnd(&gate,(Policy){.discard=1},saveActivity)){fclose(fp);return;}
   setArmed(0);
  }
- [recordPath release];recordPath=[destPath retain];remember(recordPath);
+ [recordPath release];recordPath=[destPath retain];
+ [[NSUserDefaults standardUserDefaults]removeObjectForKey:[@"C2Start." stringByAppendingString:recordPath]];
+ remember(recordPath);
  rec=(RecordingTotals){0};recordError=0;recording=fp;
  put(&fileNotice,@"CSV open   ·   Waiting for data");
 }
@@ -201,7 +204,11 @@ static C2Controller *controller;
  while(!err&&(n=fread(buf,1,sizeof buf,historyFile)))if(fwrite(buf,1,n,fp)!=n)err=1;
  if(ferror(historyFile)||fseek(historyFile,0,SEEK_END))err=1;
  if(fclose(fp))err=1;
- if(!err){exportedCount=stats.count;tagCapture(destPath,@"BLE");remember(destPath);}
+ if(!err){
+  exportedCount=stats.count;
+  [[NSUserDefaults standardUserDefaults]removeObjectForKey:[@"C2Start." stringByAppendingString:destPath]];
+  tagCapture(destPath,@"BLE");remember(destPath);
+ }
  put(&fileNotice,err?@"Export failed. Check disk space and retry.":fmt:@"Exported %llu readings to CSV.",stats.count]);
 }
 -(void)noSignal{
@@ -285,6 +292,7 @@ static C2Controller *controller;
  }
 }
 -(void)find:(id)sender{
+ reconnectTimeout=0;
  [self stop:@"Scanning for C2 devices and meters advertising service FFF0…"];
  [devices removeAllObjects];[namesList removeAllObjects];selected=-1;preferredRank=explicitSelection=0;phase=C2_Scan;deadline=now()+12;
  [central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey:@YES}];
@@ -318,6 +326,7 @@ static C2Controller *controller;
  if(autoScan&&known){selected=index;[self toggle:nil];}
 }
 -(void)begin{
+ replyDelay=-1;expiredPolls=blockedPolls=0;
  writeFailures=0;stalled=0;phase=C2_Connecting;deadline=now()+(remembered?20:10);memset(queues,0,sizeof queues);clearChannels();
  put(&status,remembered?@"Reconnecting to the same meter…":@"Connecting to the meter…");[central connectPeripheral:meter options:nil];
 }
@@ -374,7 +383,7 @@ static C2Controller *controller;
 }
 -(void)display:(C2_Sample)s payload:(const uint8_t*)p{
  linkHadReading=YES;
- last=now();retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
+ last=now();replyDelay=pollClock.pending ? (last-pollClock.sent)*1000:-1;retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
  if(!remembered){
   NSString *uid=[[meter identifier]UUIDString];
   if(uid){
@@ -417,7 +426,7 @@ static C2Controller *controller;
      for(int i=0;i<count;i++){
       Reading r=gate.rows[(first+i)%PendingLimit];
       double v[]={r.v,r.a,r.w},ago=(reading.ms-r.ms)/1000.;
-      plotAppend(sampleTime-ago,[NSDate timeIntervalSinceReferenceDate]-ago,v,!i||r.split,r.wh-liveBase.wh,r.mah-liveBase.mah,r.rssi);
+      plotAppend(sampleTime-ago,[NSDate timeIntervalSinceReferenceDate]-ago,v,!i ? 1:plotBreak(r.split,r.loss,r.resumed),r.wh-liveBase.wh,r.mah-liveBase.mah,r.rssi);
      }
      rebuilt=1;
      if(edge==1){
@@ -437,7 +446,7 @@ static C2Controller *controller;
    }
   }
  }
- if(!rebuilt)plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,stats.points[n1].split,stats.wh,stats.mah,liveRSSI);
+ if(!rebuilt)plotAppend(sampleTime,[NSDate timeIntervalSinceReferenceDate],stats.points[n1].v,plotBreak(stats.points[n1].split,stats.points[n1].loss,stats.points[n1].resumed),stats.wh,stats.mah,liveRSSI);
  char row[512];int n=atkRow(row,sizeof row,&sessionBase,&stats,sampleTime);
  if(n<=0||n>=(int)sizeof row){put(&fileNotice,@"Unable to format CSV reading.");historyError=1;return;}
  if(!historyFile&&!historyError){
@@ -453,6 +462,7 @@ static C2Controller *controller;
  }
  if(!historyError&&(fputs(row,historyFile)<0||(archived&&fflush(historyFile))))historyError=1;
  if(recording){
+  if(!rec.rows)[[NSUserDefaults standardUserDefaults]setObject:[NSDate date] forKey:[@"C2Start." stringByAppendingString:recordPath]];
   if(!writeReading(recording,&rec,&stats,sampleTime)){
    [self finishRecording];recordError=1;put(&fileNotice,@"Recording stopped. Check disk space.");
   }else put(&fileNotice,@"●  Recording CSV");
@@ -490,7 +500,15 @@ static C2Controller *controller;
   }
   if(signalAt&&t-signalAt>3.5)[self noSignal];
   if(t>=nextSignal){nextSignal=t+1;[meter readRSSI];}
-  if(pollNow(&pollClock,t,intervalFor(rateIndex)))[self send:4];
+  Poll candidate=pollClock;
+  if(pollNow(&candidate,t,intervalFor(rateIndex))){
+   // Avoid queuing writes while CoreBluetooth applies backpressure.
+   if(([tx properties]&CBCharacteristicPropertyWriteWithoutResponse)&&![meter canSendWriteWithoutResponse]){
+    blockedPolls++;return;
+   }
+   if(pollClock.pending)expiredPolls++;
+   pollClock=candidate;[self send:4];
+  }
   return;
  }
  if(t<deadline||phase==C2_Idle||phase==C2_Radio)return;
@@ -500,7 +518,11 @@ static C2Controller *controller;
    if([central state]!=5||!meter)return;
    if([meter state]!=0){[central cancelPeripheralConnection:meter];deadline=t+1;return;}
    [self begin];break;
- case C2_Handshake:phase=C2_Live;last=t;pollClock=(Poll){.sent=t,.pending=1};[self send:4];break;
+ case C2_Handshake:
+  phase=C2_Live;last=t;linkHadReading=NO;
+  // Let the next timer tick submit the first poll through the same flow-control check.
+  pollClock=(Poll){.period=intervalFor(rateIndex),.due=t};
+  break;
  case C2_Identify:[self recover:@"No C2 identification reply. Check that XTool is disconnected."];break;
  default:[self recover:@"Connection timed out. Move the meter closer and scan again."];
  }
@@ -568,6 +590,7 @@ int c2flag(int key){
  case 17:return phase==C2_Live&&!pollClock.pending;
  case 19:return autoScan;
  case 20:return reconnectTimeout;
+ case 21:return verifiedSlot;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;
  }
@@ -577,7 +600,9 @@ const char *c2info(int field){
  if(field>=10&&field<16)return stats.active&&stats.field[field-10][0]?stats.field[field-10]:"—";
  NSString *v=nil;
  switch(field){
- case 0:v=stats.paused?@"Paused":recording?@"Recording":phase==C2_Retry?@"Reconnecting":phase==C2_Live?@"Connected":@"Offline";break;
+ case 0:
+  if(!stats.paused&&!recording)return c2info(20);
+  v=stats.paused?@"Paused":@"Recording";break;
  case 1:v=chartTitle;break;
  case 23:v=chartPath;break;
  case 24:v=chartDate;break;
@@ -593,14 +618,24 @@ const char *c2info(int field){
  case 21:
   if(stats.paused)v=@"Paused";
   else if(phase==C2_Retry||phase==C2_Radio)v=@"Reconnecting";
+  else if(phase==C2_Live&&stalled)v=@"Delayed";
+  else if(phase==C2_Live&&!linkHadReading)v=@"Initializing";
   else if(!c2live())v=meter?@"Waiting for data":@"Stopped";
   else if(gate.failed)v=@"Save failed";
   else if(recording)v=@"Manual CSV";
   else if(armed())v=gate.active?(gate.remaining?fmt:@"Idle · %d s",gate.remaining]:@"Recording"):gate.candidate?@"Confirming":@"Waiting for activity";
   else v=@"Live";
   break;
- case 22:v=remembered?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
- case 20:v=phase==C2_Scan?(autoScan?@"Finding meter…":@"Scanning"):phase==C2_Identify||phase==C2_Handshake?@"Authenticating…":phase==C2_Live?(stalled?@"Stale":!remembered?@"Waiting for data":@"Connected"):phase==C2_Retry||phase==C2_Radio?@"Reconnecting":meter?@"Connecting":@"Disconnected";break;
+ case 25:v=fmt:@"Poll retries %llu · Busy ticks %llu\nLatest request to reading  %@",expiredPolls,blockedPolls,replyDelay>=0?fmt:@"%.0f ms",replyDelay]:@"—"];break;
+ case 22:v=linkHadReading?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
+ case 20:
+  if(phase==C2_Scan)v=autoScan?@"Finding meter…":@"Scanning";
+  else if(phase==C2_Identify||phase==C2_Handshake)v=@"Authenticating…";
+  else if(phase==C2_Live)v=stalled?@"Delayed":!linkHadReading?@"Initializing":@"Connected";
+  else if(phase==C2_Retry||phase==C2_Radio||(meter&&remembered))v=@"Reconnecting";
+  else if(meter)v=@"Connecting";
+  else v=reconnectTimeout?@"Failed":@"Disconnected";
+  break;
  case 17:v=archived?activeArchive:nil;break;
  case 8:if(usbJob&&!usbBusy)v=fmt:@"%u devices · %u candidates · %u replies · %u sample bytes",usbJob->devices,usbJob->candidates,usbJob->frames,usbJob->received];break;
  }

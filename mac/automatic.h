@@ -41,7 +41,10 @@ static int saveActivity(const Reading *r){
  if(!committed)remember(autoPath);
  digest=foldBytes(digest,bytes,n);
  savedWall=[NSDate timeIntervalSinceReferenceDate]-(gate.previous-r->ms)/1000.;
- if(!committed)savedCoverage=(SavedCoverage){0};
+ if(!committed){
+  [[NSUserDefaults standardUserDefaults]setObject:[NSDate dateWithTimeIntervalSinceReferenceDate:savedWall] forKey:[@"C2Start." stringByAppendingString:autoPath]];
+  savedCoverage=(SavedCoverage){0};
+ }
  else{
   long long dt=r->ms-tail.ms;
   if(!r->split)savedCoverage.activeMs+=dt;

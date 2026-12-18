@@ -27,7 +27,7 @@ enum Midnight {
   static let second = rgb(0x252321)
   static let border = rgb(0x2A3541)
   static let label = rgb(0xE6EBF0)
-  static let detail = rgb(0x98A6B5)
+  static let detail = rgb(0xABB9C7)
 }
 
 enum TileInk: ShapeStyle {

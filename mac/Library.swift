@@ -2,114 +2,27 @@ import SwiftUI
 import Charts
 import UniformTypeIdentifiers
 
-struct Recording:Identifiable,Sendable,Codable,Hashable {
-    let id:String
-    var watts:[Double]=[]
-    var samples=0
-    var charge=0.0
-    var ticks:[Double]=[]
-    var voltage:[Double]=[],current:[Double]=[]
-    var energy=0.0,seconds=0.0,peak=0.0
-    var date=Date.distantPast
-    var name:String {
-        let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
-        if base.hasPrefix("USB Slot "),base.contains(" • "){return "Meter slot "+String(base.dropFirst(9).prefix(1))+" · USB"}
-        if base=="Merged"{return "Merged · C2 Pro"}
-        if base.hasPrefix("Automatic "){return "Automatic · C2 Pro"}
-        if base.hasPrefix("Session "),base.count==31{return "C2 Pro session"}
-        if id.contains("/C2 Link/Synced/"){return "Synced recording"}
-        return base
-    }
-    var segments:[Int]=[]
-    var origin:String?
-    var revision:String?
-    var source:MergeSource{
-        let prior=MergeMap.read(id)
-        let formatter=DateFormatter()
-        formatter.locale=Locale(identifier:"en_US_POSIX")
-        formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"
-        let base=URL(fileURLWithPath:id).deletingPathExtension().lastPathComponent
-        let native=base.hasPrefix("Session ") ? formatter.date(from:String(base.dropFirst(8))):nil
-        let wall=prior?.spans.first?.start
-        let time=wall ?? Int64(((native ?? date.addingTimeInterval(-seconds)).timeIntervalSince1970*1000).rounded())
-        let span=prior.flatMap{m in m.spans.last.map{$0.end-time}}
-        return MergeSource(id:id,revision:revision ?? "",name:name,samples:samples,start:time,uncertain:wall==nil && native==nil,wallSpan:span,identity:Data(id.utf8).fingerprint)
-    }
-    init(_ path:String){
-        id=path
-        revision=MeterMerge.stamp(path)
-        let url=URL(fileURLWithPath:path)
-        date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        guard let data=try? Data(contentsOf:url) else{return}
-        let map=MergeMap.read(path)
-        let breaks=Set(map?.breaks ?? [])
-        let prefs=UserDefaults.standard
-        if map != nil {origin="Merged"}
-        else if let tag=prefs.dictionary(forKey:"C2Origin."+path){
-            if let d=tag["date"] as? Date,let size=tag["size"] as? NSNumber,
-               revision=="\(size)-\(d.timeIntervalSince1970)" {origin=tag["source"] as? String}
-        }else if path.contains("/C2 Link/Sessions/") && (url.lastPathComponent.hasPrefix("Session ") || url.lastPathComponent.hasPrefix("Automatic ")){
-            origin="BLE"
-        }else if prefs.bool(forKey:"C2USB."+path) || path.contains("/C2 Link/Recordings/USB Slot "){
-            origin="USB"
-        }else{
-            let key="c2sync.file."+Data(path.utf8).fingerprint
-            if prefs.bool(forKey:key+".usb") && prefs.string(forKey:key+".stamp")==revision{origin="USB"}
-        }
-        // Retain first, extrema and last per elapsed-time bucket, including narrow spikes.
-        typealias Point=(i:Int,t:Double,w:Double,v:Double,a:Double,segment:Int)
-        var first:Point?,last:Point?,lo:Point?,hi:Point?
-        var column = -1,segment=0,previous = -1.0
-        func flush(){
-            guard let first,let last,let lo,let hi else{return}
-            var before = -1
-            for p in [first,lo.i<hi.i ? lo:hi,lo.i<hi.i ? hi:lo,last] where p.i != before{
-                ticks.append(p.t);watts.append(p.w);voltage.append(p.v);current.append(p.a)
-                segments.append(p.segment);before=p.i
-            }
-        }
-        data.withUnsafeBytes{(raw:UnsafeRawBufferPointer) in
-            let b=raw.bindMemory(to:UInt8.self)
-            var end=b.count
-            while end>0 && (b[end-1]==10 || b[end-1]==13){end-=1}
-            var offset=end
-            while offset>0 && b[offset-1] != 44 && b[offset-1] != 10{offset-=1}
-            let span=Double(String(decoding:b[offset..<end],as:UTF8.self)) ?? 0
-            var start=0
-            for i in 0...b.count where i==b.count || b[i]==10{
-                defer{start=i+1}
-                if Task.isCancelled{return}
-                if i-start>512 || i<=start{continue}
-                let c=String(decoding:b[start..<i],as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines).split(separator:",",omittingEmptySubsequences:false)
-                guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite,t>=0,t<=1e14 else{continue}
-                if previous>=0 && (t-previous>1500 || t<=previous || breaks.contains(samples)){segment+=1}
-                previous=t
-                peak=samples==0 ? w:max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
-                charge=(Double(c[5]) ?? 0)*1000
-                let point:Point=(samples,seconds,w,Double(c[0]) ?? 0,Double(c[1]) ?? 0,segment)
-                let bin=span>0 ? Int(min(255,256*t/span)):0
-                if bin != column{flush();first=point;lo=point;hi=point;column=bin}
-                if w<(lo?.w ?? w){lo=point}
-                if w>(hi?.w ?? w){hi=point}
-                last=point;samples+=1
-            }
-            flush()
-        }
-    }
-}
 private struct Sparkline:View{
     let r:Recording
     var body:some View{
         Canvas{context,size in
             let low=min(0,r.watts.min() ?? 0),high=max(0.01,r.peak)
-            var path=Path()
+            var path=Path(),area=Path()
+            let zero=1+(size.height-2)*high/(high-low)
             for i in r.ticks.indices{
                 let x=size.width*r.ticks[i]/max(0.001,r.seconds)
                 let y=1+(size.height-2)*(high-r.watts[i])/(high-low)
                 let point=CGPoint(x:x,y:y)
-                if i==0 || r.segments[i] != r.segments[i-1]{path.move(to:point)}else{path.addLine(to:point)}
+                if i==0 || r.segments[i] != r.segments[i-1]{
+                    path.move(to:point);area.move(to:CGPoint(x:x,y:zero))
+                }else{path.addLine(to:point)}
+                area.addLine(to:point)
+                if i+1==r.ticks.count || r.segments[i+1] != r.segments[i]{
+                    area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
+                }
             }
-            context.stroke(path,with:.color(aqua),lineWidth:1.5)
+            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.24),aqua.opacity(0.02)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.5)
         }.accessibilityLabel("Power preview")
     }
 }
@@ -190,7 +103,7 @@ actor PreviewCache{
     private var order=[String]()
     func read(_ path:String,revision:String?,live:Bool)->Recording{
         if !live,let cached=entries[path],cached.revision==revision{return cached}
-        let row=Recording(path)
+        let row=Recording(path,activeManual:live ? path:nil)
         if !live && revision != nil && row.revision==revision{
             entries[path]=row;order.removeAll{$0==path};order.append(path)
             if order.count>64{entries.removeValue(forKey:order.removeFirst())}
@@ -239,8 +152,7 @@ struct Library:View {
     }
     @State private var draft=""
     @FocusState private var focus:String?
-    @State private var mergeInputs:[MergeSource]=[]
-    @State private var merging=false
+    @State private var mergeRequest:MergeRequest?
     @State private var targets:[Recording]=[]
     @State private var deleting=false
     @State private var removalTask:Task<Void,Never>?
@@ -297,11 +209,15 @@ struct Library:View {
         guard chosen.count>=2,chosen.allSatisfy({!protected($0.id) && $0.samples>0}) else{
             notice="Choose complete recordings and clear any comparison reference first.";return
         }
-        mergeInputs=chosen.map{r in
+        guard chosen.reduce(0,{ $0+$1.samples })<=MeterMerge.limit else{
+            notice="Choose recordings totalling at most 100,000 samples.";return
+        }
+        let inputs=chosen.map{r in
             let s=r.source
             return MergeSource(id:s.id,revision:s.revision,name:title(r),samples:s.samples,start:s.start,uncertain:s.uncertain,wallSpan:s.wallSpan,identity:CsvStore.id(s.id) ?? s.identity)
-        }.sorted{$0.start<$1.start}
-        merging=true
+        }
+        guard let request=MergeRequest(inputs) else{notice="Select distinct, complete recordings and try again.";return}
+        mergeRequest=request
     }
     private func requestDelete(_ ids:Set<String>){
         guard !disabled else{return}
@@ -334,7 +250,7 @@ struct Library:View {
         anchor=nil
         notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."+(removed.count<targets.count ? " Changed or protected recordings were skipped.":"")
     }
-    @ViewBuilder private var common:some View{
+    @ViewBuilder private var fileActions:some View{
         if nas.target != nil{
             Button{nas.run()}label:{
                 HStack(spacing:5){
@@ -344,8 +260,10 @@ struct Library:View {
             }.buttonStyle(.borderedProminent).disabled(nas.busy || nas.editingLibrary).help(nas.status)
         }
         Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
+    }
+    private var selectAll:some View{
         let eligible=Set(ordered().map(\.id).filter{!locked($0)})
-        Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
+        return Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
     }
     @ViewBuilder private var filters:some View{
                 TextField("Search",text:$query).frame(width:122)
@@ -359,11 +277,11 @@ struct Library:View {
             if selection.isEmpty{
                 ViewThatFits(in:.horizontal){
                     HStack(spacing:10){
-                        recordingCount;Spacer();filters;MeterImportButton();common
+                        recordingCount;Spacer();filters;MeterImportButton();fileActions;selectAll
                     }
                     VStack(spacing:10){
                         HStack(spacing:10){recordingCount;Spacer();filters}
-                        HStack(spacing:10){MeterImportButton();Spacer();common}
+                        HStack(spacing:10){MeterImportButton();Spacer();fileActions;selectAll}
                     }
                 }
             }else{
@@ -371,7 +289,7 @@ struct Library:View {
                 Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
                 Text("\(selection.count) of \(ordered().count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
-                common
+                selectAll
                 if selection.count==1,let r=rows.first(where:{selection.contains($0.id)}){
                     Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
                 }else{
@@ -380,10 +298,20 @@ struct Library:View {
                 }
                 Button("Delete Selected",systemImage:"trash",role:.destructive){requestDelete(selection)}.keyboardShortcut(.delete,modifiers:.command).disabled(disabled)
                 MoreActions(title:"More selection actions"){
+                    fileActions
+                    Divider()
                     Button("Favorite"){for id in selection{field($stars,id).wrappedValue="1"};selection=[]}
                 }
 
                 }
+            }
+            if nas.target != nil{
+                HStack{
+                    if nas.busy{ProgressView().controlSize(.small)}
+                    Text(nas.busy || nas.completion.isEmpty ? nas.status:nas.completion+" · "+nas.status)
+                    Spacer()
+                    if let last=nas.last{Text("Last sync "+last.formatted(date:.abbreviated,time:.standard))}
+                }.font(.callout).foregroundStyle(TileInk.secondary)
             }
         }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
     }
@@ -412,7 +340,7 @@ struct Library:View {
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
         default:(icon,label,hint,color)=("doc","CSV","Original capture method unknown",Color.secondary)
         }
-        return Label(label,systemImage:icon).labelStyle(.titleAndIcon).font(.caption.bold())
+        return Label(label,systemImage:icon).labelStyle(.titleAndIcon).font(.callout.bold())
             .foregroundStyle(color).fixedSize().help(hint).accessibilityLabel(hint)
     }
     private func badge(_ r:Recording)->some View{
@@ -421,7 +349,7 @@ struct Library:View {
         let sending=id != nil && nas.transferring==id
         let failure=id != nil && nas.failedID==id
         let symbol=locked(r.id) ? "clock":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
-        let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync":"Sync pending or unverified. Choose Sync now."
+        let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync · "+(nas.last?.formatted() ?? ""):"Sync pending or unverified. Choose Sync now."
         return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:sent && !sending && !locked(r.id) ? Ink.efficiency:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
@@ -446,7 +374,7 @@ struct Library:View {
                 }
                 HStack(spacing:8){
                     sourceBadge(r)
-                    Text(r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
+                    Text((r.estimated ? "≈ ":"")+r.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.date.formatted(date:.omitted,time:.shortened)+" · "+duration(r.seconds)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
                 }
                 HStack{
                     Button{expanded=expanded==r.id ? nil:r.id}label:{
@@ -458,7 +386,8 @@ struct Library:View {
                     Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
                 }
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
-            Sparkline(r:r).frame(width:preview,height:34)
+            Sparkline(r:r).frame(width:preview,height:42)
+                .help(duration(r.seconds)+" · "+num(r.peak,2)+" W peak · "+num(r.energy,6)+" Wh · "+num(r.charge,3)+" mAh")
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
                 Text(num(r.energy,6)+" Wh").bold().foregroundStyle(aqua).readingColumn(104)
@@ -502,6 +431,16 @@ struct Library:View {
                 MoreActions(title:"More recording actions"){secondaryActions(r)}
             }.buttonStyle(.bordered)
             if open{
+                HStack{
+                    Text(r.estimated ? "Estimated start":"Started")
+                    Text(r.date.formatted(date:.abbreviated,time:.standard))
+                    if let end=r.finish{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
+                }.foregroundStyle(TileInk.secondary)
+                if let meter=r.meterSummary{
+                    Text(meter).bold()
+                    Text("Sample totals  "+num(r.energy,6)+" Wh  ·  "+num(r.charge,3)+" mAh")
+                    Text("The meter tracks its own totals. C2 Link integrates saved readings between sample times.").foregroundStyle(TileInk.secondary)
+                }
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
@@ -536,10 +475,10 @@ struct Library:View {
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
         .onDisappear{commit();cancelRemoval()}
         .onExitCommand{if editing != nil{editing=nil}else{selection=[];anchor=nil}}
-        .sheet(isPresented:$merging){
-            MergeSheet(sources:mergeInputs){path in
+        .sheet(item:$mergeRequest){request in
+            MergeSheet(sources:request.sources){path in
                 selection=[];anchor=nil;query="";favorites=false
-                notice="Merged \(mergeInputs.count) recordings. Originals kept."
+                notice="Merged \(request.sources.count) recordings. Originals kept."
                 Task{
                     let r=await Task.detached{Recording(path)}.value
                     if !rows.contains(where:{$0.id==path}){rows.append(r)}
