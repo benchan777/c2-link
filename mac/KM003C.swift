@@ -157,7 +157,11 @@ private final class KMWorker:@unchecked Sendable {
                 }
             }catch is CancellationError{record("Cancelled")}
             catch KMFailure.changed{entries=[];record("Recording changed. Refresh and select again.")}
-            catch{entries=[];record("Import failed · \(String(describing:type(of:error))) · Check cable and close other meter apps.")}
+            catch{
+                entries=[]
+                let reason=(error as? KMFailure).map{String(describing:$0)} ?? "storage or data error"
+                record("Import failed · "+reason+" · Check cable and close other meter apps.")
+            }
         }
     }
 }
@@ -216,7 +220,9 @@ private struct KMChart:View {
             else if failed{Text("Invalid recording")}else{ProgressView()}
         }.task{
             pair=await Task.detached{[source] in
-                [source.csv,source.original].compactMap{csv in kmSeries(csv).map{Snapshot($0,km:true)}}
+                [source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
+                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true)}}
+                }
             }.value
             failed=pair.count != 2
         }
@@ -236,7 +242,7 @@ struct KMPanel:View {
             Text(model.status).foregroundStyle(.secondary)
             if model.routes.count>1 {
                 ForEach(model.routes.indices,id:\.self){i in
-                    Button("KM003C · USB address \(model.routes[i].address)"){model.start(model.routes[i])}
+                    Button("KM003C · USB \(model.routes[i].bus) · address \(model.routes[i].address)"){model.start(model.routes[i])}
                 }
             }
             if let route=model.route{

@@ -125,6 +125,7 @@ def build(app, offline, rebuild):
         # Build in a fresh directory to exclude stale resources and objects.
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(ROOT/'mac', Path(tmp)/'mac', ignore=shutil.ignore_patterns('build'))
+            shutil.copytree(ROOT/'km', Path(tmp)/'km')
             run('bash', 'mac/build.sh', cwd=tmp)
             shutil.copyfile(Path(tmp)/'mac/build'/dest.name, dest)
     dest.with_suffix('.sha256').write_text(digest(dest)+'\n')
