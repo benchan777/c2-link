@@ -78,8 +78,8 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
      }
     }
    }
-   IconButton({large=!large}){
-    Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph")
+   FilledTonalIconButton({large=!large},shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp)){
+    Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph",Modifier.size(22.dp))
    }
   }
   if(live){

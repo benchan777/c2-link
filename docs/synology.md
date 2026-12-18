@@ -1,4 +1,4 @@
-# Recording sync for C2 Link 2.14
+# Recording sync for C2 Link 2.15
 
 ## First connection
 

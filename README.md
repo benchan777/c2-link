@@ -1,4 +1,4 @@
-# C2 Link 2.14
+# C2 Link 2.15
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 

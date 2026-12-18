@@ -71,6 +71,9 @@ class HomeTest {
             ui.onNodeWithText("Scan").assertExists()
             assertEquals(1.4f,ui.activity.resources.configuration.fontScale,0.01f)
             capture("larger")
+            ui.onNodeWithContentDescription("Start manual recording").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithContentDescription("Session actions").performScrollTo().assertIsDisplayed()
+            capture("large-controls")
         } finally { RuntimeEnvironment.setFontScale(1f) }
     }
 
@@ -86,6 +89,11 @@ class HomeTest {
         scrollTap("Sampling")
         ui.onAllNodesWithText("Power").onFirst().performScrollTo()
         capture("monitor")
+        ui.onNodeWithContentDescription("Start manual recording").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Session actions").performClick()
+        ui.onNodeWithText("Export session").assertIsDisplayed()
+        tap("Reset session")
+        tap("Cancel")
         ui.onNodeWithContentDescription("Short time ranges").performClick()
         tap("15s")
         ui.onNodeWithText("15s").assertIsDisplayed()

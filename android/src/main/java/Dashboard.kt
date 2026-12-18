@@ -300,55 +300,7 @@ fun mount(h:Home){
       },green=ui.fresh&&(ui.recording||ui.receiving),failed=ui.failed,
         interrupted=engine?.paused==true||ui.chip in listOf("Delayed","Reconnecting","Initializing"))
      }
-   BoxWithConstraints(full){
-    val compact=maxWidth<scaled(295)
-    val shape=RoundedCornerShape(14.dp)
-    Row(full,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-     val automatic=ui.activity.isNotEmpty()&&!ui.recording
-     val stopping=automatic||ui.recording
-     val action=when{
-       automatic&&ui.failed->"Retry and stop"
-       automatic->"Stop automatic recording"
-       else->ui.record
-     }
-     Button({
-       if(automatic){
-          if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
-       }else h.s?.toggleRecord()
-       h.refresh()
-     },Modifier.weight(1f).semantics{contentDescription=action},
-       enabled=if(automatic)h.s!=null else ui.recordEnabled,shape=shape,
-       colors=if(stopping)ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.errorContainer,contentColor=MaterialTheme.colorScheme.onErrorContainer) else ButtonDefaults.buttonColors(),
-       contentPadding=PaddingValues(horizontal=4.dp)){
-        Box(Modifier.size(13.dp).background(LocalContentColor.current, RoundedCornerShape(if(stopping)3.dp else 7.dp)))
-        if(!compact){
-          Spacer(Modifier.width(7.dp))
-          Text(when{automatic&&ui.failed->"Retry";automatic->"Stop auto";ui.recording->"Stop";else->"Record"},maxLines=1)
-        }
-     }
-     FilledTonalIconButton({h.s?.pause();h.refresh()},enabled=ui.pauseEnabled,shape=shape){
-        if(ui.pause=="Resume")Icon(Icons.Default.PlayArrow,ui.pause)
-        else Row(Modifier.semantics{contentDescription=ui.pause},horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            repeat(2){Box(Modifier.size(4.dp,16.dp).background(LocalContentColor.current,RoundedCornerShape(1.5.dp)))}
-        }
-     }
-     RateMenu(h,ui.rate)
-     var actions by remember{mutableStateOf(false)}
-     Box{
-       FilledTonalIconButton({actions=true},shape=shape){Icon(Icons.Default.MoreVert,"Session actions",Modifier.size(20.dp))}
-       DropdownMenu(actions,{actions=false}){
-          if(automatic&&ui.recordEnabled)DropdownMenuItem({Text("Start manual recording")},{
-             actions=false;h.s?.toggleRecord();h.refresh()
-          })
-          DropdownMenuItem({Text("Export session")},{
-             actions=false
-             try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
-          })
-          DropdownMenuItem({Text("Reset session")},{actions=false;h.routes.show("Reset session")})
-       }
-     }
-    }
-   }
+   MonitorControls(h,ui)
    }
    Panel{
      Row(full.clickable{details=!details;h.prefs.edit().putBoolean("showDetails",details).apply()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
@@ -916,17 +868,77 @@ internal fun shortDuration(ms:Long):String{
     }
 }
 
-@Composable private fun RateMenu(h:Home,rate:String,drawer:Boolean=false){
+@Composable private fun MonitorControls(h:Home,ui:MonitorState){
+ BoxWithConstraints(full){
+  val stacked=maxWidth<172.dp+scaled(135)
+  val muted=MaterialTheme.colorScheme.onSurface.copy(alpha=.60f)
+  val compactRate=maxWidth<124.dp+scaled(80)
+  val shape=RoundedCornerShape(14.dp)
+  Column(full,verticalArrangement=Arrangement.spacedBy(4.dp)){
+   val automatic=ui.activity.isNotEmpty()&&!ui.recording
+   val stopping=automatic||ui.recording
+   val action=when{
+     automatic&&ui.failed->"Retry and stop"
+     automatic->"Stop automatic recording"
+     else->ui.record
+   }
+   val recordButton:@Composable (Modifier)->Unit={modifier->
+    Button({
+      if(automatic){
+         if(h.s?.arm(false)!=true)h.say("Could not finish saving. Free storage and retry.")
+      }else h.s?.toggleRecord()
+      h.refresh()
+    },modifier.heightIn(min=40.dp).semantics{contentDescription=action},
+      enabled=if(automatic)h.s!=null else ui.recordEnabled,shape=shape,
+      colors=if(stopping)ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.errorContainer,contentColor=MaterialTheme.colorScheme.onErrorContainer) else ButtonDefaults.buttonColors(disabledContentColor=muted),
+      contentPadding=PaddingValues(horizontal=4.dp)){
+       Box(Modifier.size(13.dp).background(LocalContentColor.current, RoundedCornerShape(if(stopping)3.dp else 7.dp)))
+         Spacer(Modifier.width(7.dp))
+         Text(when{automatic&&ui.failed->"Retry";automatic->"Stop auto";ui.recording->"Stop";else->"Record"},maxLines=1)
+    }
+   }
+   if(stacked)recordButton(full)
+   Row(full,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(stacked)Arrangement.SpaceBetween else Arrangement.spacedBy(4.dp)){
+    if(!stacked)recordButton(Modifier.weight(1f))
+    FilledTonalIconButton({h.s?.pause();h.refresh()},enabled=ui.pauseEnabled,shape=shape,
+       colors=IconButtonDefaults.filledTonalIconButtonColors(disabledContentColor=muted)){
+       if(ui.pause=="Resume")Icon(Icons.Default.PlayArrow,ui.pause)
+       else Row(Modifier.semantics{contentDescription=ui.pause},horizontalArrangement=Arrangement.spacedBy(4.dp)){
+           repeat(2){Box(Modifier.size(4.dp,16.dp).background(LocalContentColor.current,RoundedCornerShape(1.5.dp)))}
+       }
+    }
+    RateMenu(h,ui.rate,compact=compactRate)
+    var actions by remember{mutableStateOf(false)}
+    Box{
+      FilledTonalIconButton({actions=true},shape=shape){Icon(Icons.Default.MoreVert,"Session actions",Modifier.size(22.dp))}
+      DropdownMenu(actions,{actions=false}){
+         if(automatic&&ui.recordEnabled)DropdownMenuItem({Text("Start manual recording")},{
+            actions=false;h.s?.toggleRecord();h.refresh()
+         })
+         DropdownMenuItem({Text("Export session")},{
+            actions=false
+            try{h.s?.exportSession()?.let{h.fileMenu(it)}?:h.say("No samples yet")}catch(ex:java.io.IOException){h.say("Session export failed. Check storage.")}
+         })
+         DropdownMenuItem({Text("Reset session")},{actions=false;h.routes.show("Reset session")})
+      }
+    }
+   }
+  }
+ }
+}
+
+@Composable private fun RateMenu(h:Home,rate:String,drawer:Boolean=false,compact:Boolean=false){
  var open by remember{mutableStateOf(false)}
  Box{
    TextButton({open=true},enabled=h.s!=null,shape=RoundedCornerShape(14.dp),
-     colors=if(drawer)ButtonDefaults.textButtonColors() else ButtonDefaults.filledTonalButtonColors(),
-     contentPadding=if(drawer)PaddingValues(2.dp) else PaddingValues(start=12.dp,end=6.dp)){
+     colors=if(drawer)ButtonDefaults.textButtonColors() else ButtonDefaults.filledTonalButtonColors(disabledContentColor=MaterialTheme.colorScheme.onSurface.copy(alpha=.60f)),
+     contentPadding=if(drawer)PaddingValues(2.dp) else PaddingValues(start=10.dp,end=6.dp)){
      if(drawer){
        Icon(Icons.Default.Settings,null,Modifier.size(18.dp))
        Spacer(Modifier.width(10.dp))
      }
-     Text(if(drawer)"Sample rate" else rate,maxLines=1)
+     Text(when{drawer->"Sample rate";compact->rate.removeSuffix(" SPS");else->rate},
+       Modifier.semantics{if(!drawer)contentDescription="Sample rate, $rate"},maxLines=1)
      Spacer(Modifier.width(3.dp))
      Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(18.dp))
    }
