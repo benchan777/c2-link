@@ -181,7 +181,11 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val send by rememberUpdatedState(move)
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
-    val divisions=((height.value-52)/54).toInt().coerceIn(3,8)
+    val divisions=when{
+        height>=484.dp->8
+        height>=376.dp->6
+        else->((height.value-52)/54).toInt().coerceIn(3,5)
+    }
     val model by produceState<Render?>(null,data,viewport,size,mask,style,pins,stack,smooth,density,divisions){
         if(size.width>0 && size.height>0)value=withContext(Dispatchers.Default){
             val f=Focus.Frame(data,mask,viewport.left,viewport.span,style,pins,if(nav)8 else divisions)
@@ -338,6 +342,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val tint=plotInk
     val paper=panel
     val guide=MaterialTheme.colorScheme.onSurface
+    var customMask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphCustomMask",15) and 63).coerceAtLeast(1))}
     var mask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphMask",15) and 63).coerceAtLeast(1))}
     var solo by rememberSaveable{mutableIntStateOf(0)}
     var stack by rememberSaveable{mutableStateOf(h.prefs.getBoolean("graphStack",false))}
@@ -380,11 +385,32 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     fun export(){
         scope.launch{
             try{
-                val image=layer.toImageBitmap().asAndroidBitmap()
-                withContext(Dispatchers.IO){File(h.cacheDir,"chart.png").outputStream().use{check(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))}}
+                val plot=layer.toImageBitmap().asAndroidBitmap()
+                val units=(0..5).filter{mask and (1 shl it)!=0}.joinToString(" · "){Focus.units[it]}
+                val caption="C2 Link   $units   ·   "+(if(smooth)"Smooth" else "Raw")+"   ·   "+time(left.toLong())+" – "+time((left+span).toLong())
+                val image=if(plot.config==android.graphics.Bitmap.Config.HARDWARE)plot.copy(android.graphics.Bitmap.Config.ARGB_8888,false) else plot
+                val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+                    color=android.graphics.Color.WHITE
+                    textSize=plot.width/28f
+                    textSize*=minOf(1f,plot.width*.94f/measureText(caption))
+                }
+                val header=(paint.textSize*2).toInt()
+                val output=android.graphics.Bitmap.createBitmap(image.width,image.height+header,android.graphics.Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(output).apply{
+                    drawColor(android.graphics.Color.rgb(20,28,39))
+                    drawText(caption,width*.03f,header*.68f,paint)
+                    drawBitmap(image,0f,header.toFloat(),null)
+                }
+                withContext(Dispatchers.IO){File(h.cacheDir,"chart.png").outputStream().use{check(output.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))}}
                 h.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("image/png").putExtra(Intent.EXTRA_TITLE,"C2-Link.png"),17)
             }catch(e:Exception){h.say("Could not export graph")}
         }
+    }
+    val presets=listOf("W/Wh" to 12,"V/A/W" to 7,"V/A/W/Wh" to 15,"All" to 63)
+    fun preset(bits:Int){
+        solo=0
+        mask=bits
+        h.prefs.edit().putInt("graphMask",bits).apply()
     }
     val columns=if(config.screenWidthDp>=660)6 else 3
     val compact=columns==6 && config.screenHeightDp<540
@@ -431,11 +457,25 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         Column(Modifier.fillMaxWidth().onSizeChanged{controlsPx=it.height},verticalArrangement=Arrangement.spacedBy(6.dp)){
         val tick=LocalHapticFeedback.current
         if(!full){
+            if(!compact && config.screenHeightDp>=680 && config.screenWidthDp>=350 && density.fontScale<=1.15f){
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+                    presets.forEachIndexed{i,(name,bits)->
+                        SegmentedButton(selected=mask==bits,onClick={preset(bits)},
+                            shape=SegmentedButtonDefaults.itemShape(i,presets.size),icon={}){
+                            Text(name,maxLines=1,style=MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
             for(row in 0 until 6/columns)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 for(k in row*columns until (row+1)*columns){
                     val bit=1 shl k
                     val on=mask and bit!=0
-                    fun change(n:Int){mask=n;h.prefs.edit().putInt("graphMask",mask).apply()}
+                    fun change(n:Int){
+                        mask=n
+                        customMask=n
+                        h.prefs.edit().putInt("graphMask",n).putInt("graphCustomMask",n).apply()
+                    }
                     val shape=RoundedCornerShape(11.dp)
                     Column(Modifier.weight(1f).height(if(compact)52.dp else 64.dp)
                         .semantics{selected=on}
@@ -557,8 +597,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     }
                     Text("Trace presets",style=MaterialTheme.typography.labelLarge)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        for((label,bits) in listOf("Power" to 12,"Electrical" to 7,"Capacity" to 24,"All" to 63,"Custom" to mask)){
-                            FilterChip(chosenMask==bits&&(label!="Custom"||mask !in listOf(12,7,24,63)),{chosenMask=bits},{Text(label)})
+                        for((label,bits) in listOf("Power" to 12,"Electrical" to 7,"V/A/W/Wh" to 15,"Capacity" to 24,"All" to 63,"Custom" to customMask)){
+                            FilterChip(chosenMask==bits&&(label!="Custom"||customMask !in listOf(12,7,15,24,63)),{chosenMask=bits},{Text(label)})
                         }
                     }
                     Text("Limits apply in Auto. Leave either side blank to follow the data.")
@@ -572,7 +612,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 Row{
                     TextButton({fields.indices.forEach{fields[it]=""};choice=0}){Text("Clear limits")}
                     Button({
-                        if(mask!=chosenMask){mask=chosenMask;solo=0;h.prefs.edit().putInt("graphMask",mask).apply()}
+                        if(mask!=chosenMask)preset(chosenMask)
                         mode=choice;pins=limits;settings=false
                     },enabled=(0..5).all{Focus.valid(limits[2*it],limits[2*it+1])}){Text("Apply")}
                 }

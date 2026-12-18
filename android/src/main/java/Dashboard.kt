@@ -290,10 +290,14 @@ fun mount(h:Home){
    Panel(compact=true){
      key(engine){
       Overview(h,points,origin,true,when{
+       ui.failed->"Save failed"
+       engine?.paused==true->"Paused"
+       ui.chip in listOf("Delayed","Reconnecting","Initializing")->ui.chip
        ui.recording->ui.recTitle.removePrefix("● ")+" · "+Engine.duration(engine?.rec?.elapsed?:0L)
        ui.activity.isNotEmpty()->ui.activity.substringBefore(" · Saved")
        else->ui.status
-      },ui.fresh&&engine?.paused==false&&!ui.failed)
+      },green=ui.fresh&&(ui.recording||ui.receiving),failed=ui.failed,
+        interrupted=engine?.paused==true||ui.chip in listOf("Delayed","Reconnecting","Initializing"))
      }
    Line{
      val automatic=ui.activity.isNotEmpty()&&!ui.recording
@@ -340,7 +344,12 @@ fun mount(h:Home){
      if(details)PowerDelivery(if(live)engine?.latest else null)
    }
    Panel{
-     Summary(points,ui.count.toLong(),engine?.all?.active?:0L,engine?.high?.get(2)?:0.0,live,engine?.breaks?.toLong()?:0L,engine?.linkGap?:0L){
+     Summary(points,ui.count.toLong(),engine?.all?.active?:0L,engine?.high?.get(2)?:0.0,live,engine?.breaks?.toLong()?:0L,engine?.linkGap?:0L,h.prefs){
+       val sample=engine?.latest
+       if(live&&sample!=null){
+          val resistance=sample.v[0]/sample.v[1]
+          Small("Resistance · "+if(resistance.isFinite())Engine.fmt("%.4f Ω",resistance) else "—")
+       }
        engine?.let{e->
          Small("Requested · "+ui.rate)
          if(live)Small(Engine.fmt("Received · %.2f SPS over up to 6 s",e.sps()))
@@ -387,7 +396,7 @@ private fun displayName(h:Home,e:Entry):String{
      when{
        source(h,f).startsWith("USB")->"C2 Pro storage · USB"
        peak==0f->"Idle session"
-       else->Engine.fmt(if(peak<1)"%.2f W peak" else "%.0f W peak",peak)
+       else->Engine.fmt(if(peak<10)"%.2f W" else "%.0f W",peak)+(if(e.trace.any{it.watts>0})" charging session" else " session")
      }
    }
    f.name.startsWith("C2-Import-")->"Imported CSV"
@@ -441,6 +450,10 @@ private fun entry(h:Home,f:File):Entry {
  fun rename(f:File){editing=f.name;draft=h.prefs.getString("label:"+editing,"").orEmpty();expanded=editing;selecting=false;selected=emptyList()}
  BackHandler(editing.isNotEmpty()){editing=""}
  var manage by remember{mutableStateOf<Pair<String,List<Entry>>?>(null)}
+ val pending by produceState(0,entries,Synology.last,Synology.busy,Synology.target){
+    val complete=entries.filter{it.bytes<=MAX_SYNC_BYTES&&!h.isOpen(it.file)}
+    value=if(Synology.target==null||Synology.busy)0 else withContext(Dispatchers.IO){complete.count{!Synology.synced(it.file)}}
+ }
  val starts=remember(entries,Synology.last){entries.associate{it.file to h.prefs.recorded(it.file)}}
  val chosenEntries=entries.filter{it.file.name in selected}.sortedBy{starts[it.file]}
  fun clear(){selecting=false;selected=emptyList()}
@@ -448,7 +461,7 @@ private fun entry(h:Home,f:File):Entry {
  BackHandler(selecting){clear()}
  val rows=entries.filter{(!stars||it.favorite)&&(query.isEmpty()||("${displayName(h,it)} ${it.name} ${source(h,it.file)} ${it.note} ${h.stamp(it.file)}").contains(query,true))}
    .sortedBy{h.prefs.getString("sync:"+it.file.name,it.file.name)}
-   .sortedByDescending{when(order){1->it.wh;2->it.duration.toDouble();3->it.trace.maxOfOrNull{p->p.watts}?.toDouble()?:0.0;else->starts.getValue(it.file).toDouble()}}
+   .sortedByDescending{when(order){1->it.wh.takeIf{w->w.isFinite()}?:Double.NEGATIVE_INFINITY;2->it.duration.toDouble();3->it.trace.maxOfOrNull{p->kotlin.math.abs(p.watts)}?.toDouble()?:0.0;else->starts.getValue(it.file).toDouble()}}
    .sortedByDescending{h.isOpen(it.file)}
  val c=MaterialTheme.colorScheme
  val power=outputInk()
@@ -460,7 +473,8 @@ private fun entry(h:Home,f:File):Entry {
    if(Synology.busy)LinearProgressIndicator(full)
    if(Synology.target!=null&&!selecting)Line{
       Column(Modifier.weight(1f)){
-        Text(Synology.status,style=MaterialTheme.typography.bodySmall,maxLines=2)
+        val status=if(pending>0&&!Synology.busy&&!Synology.failed)"$pending unverified" else Synology.status
+        Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2)
         if(Synology.last>0)LastSync(Synology.last)
       }
       TextButton({Synology.run()},enabled=!Synology.busy){
@@ -556,7 +570,8 @@ private fun entry(h:Home,f:File):Entry {
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
                     val synced=!active&&Synology.synced(f)
                     val failed=!active&&!synced&&Synology.failed
-                    Icon(painterResource(when{active->R.drawable.sync_waiting;synced->R.drawable.sync_verified;failed->R.drawable.sync_error;else->R.drawable.sync_pending}),
+                    if(!active&&Synology.checkingFile(f))CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                    else Icon(painterResource(when{active->R.drawable.sync_waiting;synced->R.drawable.sync_verified;failed->R.drawable.sync_error;else->R.drawable.sync_pending}),
                         when{active->"Waiting for completion";synced->"Synced";failed->"Pending · last sync failed";else->"Pending sync"},Modifier.size(16.dp),
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
@@ -623,16 +638,23 @@ private fun entry(h:Home,f:File):Entry {
  }
 }
 
-@Composable private fun Spark(e:Entry,a:Entry?,power:Color,reference:Color,modifier:Modifier){
+@Composable private fun Spark(e:Entry,a:Entry?,power:Color,reference:Color,modifier:Modifier,end:Long?=null,group:List<Entry>?=null,cursor:Float?=null){
+ val domain=remember(group){group?.flatMap{it.trace}}
  Canvas(modifier){
-    val max=maxOf(.001f,e.trace.maxOfOrNull{it.watts}?:0f,a?.trace?.maxOfOrNull{it.watts}?:0f)
-    val min=minOf(0f,e.trace.minOfOrNull{it.watts}?:0f,a?.trace?.minOfOrNull{it.watts}?:0f)
-    fun trace(v:List<PreviewPoint>,color:Color){
-      fun p(i:Int)=androidx.compose.ui.geometry.Offset(size.width*v[i].fraction,size.height*(max-v[i].watts)/(max-min))
+    val max=maxOf(.001f,(domain?:e.trace).maxOfOrNull{it.watts}?:0f,a?.trace?.maxOfOrNull{it.watts}?:0f)
+    val min=minOf(0f,(domain?:e.trace).minOfOrNull{it.watts}?:0f,a?.trace?.minOfOrNull{it.watts}?:0f)
+    fun trace(row:Entry,color:Color){
+      val v=row.trace
+      val width=if(end==null)size.width else size.width*row.duration/end
+      fun p(i:Int)=androidx.compose.ui.geometry.Offset(width*v[i].fraction,size.height*(max-v[i].watts)/(max-min))
       for(i in 1 until v.size)if(!v[i].split)drawLine(color,p(i-1),p(i),1.5.dp.toPx())
     }
-    if(a!=null)trace(a.trace,reference)
-    trace(e.trace,power)
+    if(a!=null)trace(a,reference)
+    trace(e,power)
+    if(cursor!=null){
+       val x=size.width*cursor
+       drawLine(reference,androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),1.dp.toPx())
+    }
  }
 }
 
@@ -750,6 +772,9 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
 @Composable private fun Manage(h:Home,action:String,items:List<Entry>,close:()->Unit,done:()->Unit){
  val fmt=remember{java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",java.util.Locale.US).apply{isLenient=false}}
  val inputs=remember{items.map{Part(it.file,h.prefs.recorded(it.file))}}
+ var elapsed by rememberSaveable{mutableStateOf(true)}
+ var cursor by rememberSaveable{mutableFloatStateOf(.5f)}
+ val longest=items.maxOf{it.duration}.coerceAtLeast(1)
  var dates by remember{mutableStateOf(inputs.map{fmt.format(java.util.Date(it.start))})}
  var compact by remember{mutableStateOf(false)}
  var plan by remember{mutableStateOf<MergePlan?>(null)}
@@ -784,6 +809,12 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
  }
  AlertDialog(onDismissRequest={if(!busy)close()},title={Text(action)},text={
    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    if(action=="Compare"){
+      SettingSwitch("Align by elapsed time",elapsed){elapsed=it}
+      Small(if(elapsed)"Elapsed · "+Engine.duration((longest*cursor).toLong())+" / "+Engine.duration(longest) else Engine.fmt("Progress · %.1f%%",cursor*100))
+      Slider(cursor,{cursor=it})
+      Small("Shared power scale · blue shows the first recording")
+    }
     if(action=="Merge")Small("Check local start times. USB and imported dates may reflect import time. Originals are kept.")
     if(action=="Delete")Text(if(Synology.target==null)"Remove from this phone? Meter storage is unchanged." else "Remove from this phone and synced libraries? Meter storage is unchanged.")
     items.forEachIndexed{i,e->
@@ -791,7 +822,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
       Small(Engine.duration(e.duration)+Engine.fmt(" · %.6f Wh · %.3f mAh",e.wh,e.mah))
       if(action=="Merge")OutlinedTextField(dates[i],{dates=dates.toMutableList().apply{set(i,it)};plan=null;error=""},full,enabled=!busy,label={Text("Start · yyyy-MM-dd HH:mm:ss.SSS")})
       if(action=="Compare"){
-       Spark(e,items.first(),outputInk(),inputInk(),full.height(70.dp))
+       Spark(e,items.first(),outputInk(),inputInk(),full.height(70.dp),if(elapsed)longest else null,items,cursor)
        Small(Engine.fmt("Δ %+.6f Wh · %+.3f mAh vs first",e.wh-items.first().wh,e.mah-items.first().mah))
       }
     }
@@ -825,7 +856,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
          plan=runInterruptible(Dispatchers.IO){Merge.prepare(parts,compact)}
         }else{
          val file=withContext(Dispatchers.IO){Merge.save(current)}
-         h.prefs.edit().putString("label:"+file.name,"Merged · C2 Pro").apply()
+         if(!h.prefs.contains("label:"+file.name))h.prefs.edit().putString("label:"+file.name,"Merged · C2 Pro").apply()
          done()
         }
        }catch(ex:CancellationException){throw ex}

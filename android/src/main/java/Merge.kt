@@ -2,12 +2,11 @@ package app.c2link.monitor
 
 import java.io.*
 import java.math.BigDecimal
-import java.util.UUID
 
 internal fun File.revision()="${length()}-${lastModified()}"
 internal data class Part(val file:File,val start:Long,val stamp:String=file.revision())
 internal data class MergePlan(val parts:List<Part>,val bytes:ByteArray,val joins:List<Int>,val end:Long,
-    val elapsed:Long,val rows:Int,val wh:BigDecimal,val ah:BigDecimal,val hashes:List<String>)
+    val elapsed:Long,val rows:Int,val wh:BigDecimal,val ah:BigDecimal,val hashes:List<String>,val compact:Boolean)
 
 internal object Merge {
     private fun read(part:Part):ByteArray {
@@ -89,24 +88,42 @@ internal object Merge {
             require(n>0 && (!shared || n>1)){"A source has no unique samples."}
             end=part.start+maxOf(wallSpan,last-first)
         }
-        return MergePlan(parts,output.toByteArray(),joins,end,elapsed,rows,wh,ah,hashes)
+        return MergePlan(parts,output.toByteArray(),joins,end,elapsed,rows,wh,ah,hashes,compact)
     }
-    fun save(plan:MergePlan):File{
+    @Synchronized fun save(plan:MergePlan):File{
         plan.parts.forEachIndexed{i,p->require(read(p).digest()==plan.hashes[i]){"A recording changed. Reopen Merge."}}
         CsvWire.validate(plan.bytes,false)
         val dir=plan.parts.first().file.parentFile!!
         val date=java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",java.util.Locale.US).format(java.util.Date(plan.parts.first().start))
-        val file=File(dir,"C2-Merged-$date-${UUID.randomUUID()}.csv")
+        val buffer=ByteArrayOutputStream()
+        DataOutputStream(buffer).use{out->
+            out.writeUTF(plan.bytes.digest());out.writeLong(plan.end-plan.parts.first().start)
+            out.writeInt(plan.joins.size);plan.joins.forEach(out::writeInt)
+            plan.parts.forEachIndexed{i,p->out.writeUTF(p.file.name);out.writeLong(p.start);out.writeUTF(plan.hashes[i])}
+        }
+        // The sidecar includes ordered source names, times, hashes and join boundaries.
+        val joins=buffer.toByteArray()
+        val operation=(("C2Merge1|"+plan.compact+"|").toByteArray()+joins).digest()
+        val suffix="-$operation.csv"
+        // The local date in the filename can change when travelling.
+        val prior=dir.listFiles()?.firstOrNull{it.name.startsWith("C2-Merged-")&&it.name.endsWith(suffix)}
+        if(prior!=null){
+            val index=File(prior.path+".joins")
+            require(prior.length()==plan.bytes.size.toLong() && prior.readBytes().contentEquals(plan.bytes)
+                && index.length()==joins.size.toLong() && index.readBytes().contentEquals(joins)){
+                "A previous merge was modified. Check the existing recording."
+            }
+            return prior
+        }
+        val file=File(dir,"C2-Merged-$date$suffix")
+        check(!file.exists()){"Could not verify the previous merge."}
         val tmp=File.createTempFile("merge-",".part",dir)
         val map=File(file.path+".joins")
         try{
             tmp.outputStream().use{it.write(plan.bytes);it.fd.sync()}
             check(tmp.readBytes().contentEquals(plan.bytes))
-            DataOutputStream(map.outputStream().buffered()).use{out->
-                out.writeUTF(plan.bytes.digest());out.writeLong(plan.end-plan.parts.first().start)
-                out.writeInt(plan.joins.size);plan.joins.forEach(out::writeInt)
-                plan.parts.forEachIndexed{i,p->out.writeUTF(p.file.name);out.writeLong(p.start);out.writeUTF(plan.hashes[i])}
-            }
+            map.outputStream().use{it.write(joins);it.fd.sync()}
+            check(map.readBytes().contentEquals(joins))
             check(tmp.renameTo(file))
             return file
         }finally{

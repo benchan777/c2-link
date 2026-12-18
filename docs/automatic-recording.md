@@ -1,6 +1,6 @@
 # Automatic recording on the Alientek C2 Pro
 
-Automatic recording is off by default. Choose **Settings → Recording activity** on Mac or **Menu → Monitoring settings → Recording activity** on Android. On Android tap **Save settings**. To archive only detected activity, enable the setting before connecting or reset the session and resume after enabling it.
+Automatic recording is off by default. Choose **Settings → Recording activity** on Mac or **Menu → Recording activity** on Android. Valid changes save automatically. **Short sessions** sets a 2-second confirmation and a 15-second idle timeout while preserving the threshold and buffers. You can undo this preset. To archive only detected activity, enable the setting before connecting or reset the session and resume after enabling it.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |

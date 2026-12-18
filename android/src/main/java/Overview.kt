@@ -32,7 +32,13 @@ private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-
 private val units=listOf("V","A","W","Wh","mAh","dBm")
 private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
 
-@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,status:String="",green:Boolean=false){
+@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,status:String="",green:Boolean=false,failed:Boolean=false,interrupted:Boolean=false){
+ val statusInk=when{
+    failed->MaterialTheme.colorScheme.error
+    interrupted->currentInk()
+    green->voltageInk()
+    else->MaterialTheme.colorScheme.onSurfaceVariant
+ }
  val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
  var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
  var range by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewRange",1) else 0)}
@@ -40,8 +46,8 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  var expanded by rememberSaveable{mutableStateOf(!live||h.prefs.getBoolean("liveChart",true))}
  if(live&&!expanded){
    Row(full.heightIn(min=48.dp).clickable{expanded=true;h.prefs.edit().putBoolean("liveChart",true).apply()},verticalAlignment=Alignment.CenterVertically){
-      Text(metrics[choice],Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
-      Small(status)
+      Text("Live graph",Modifier.weight(1f),color=MaterialTheme.colorScheme.primary)
+      Text("●  "+status,Modifier.weight(1.5f),style=MaterialTheme.typography.labelMedium,color=statusInk)
       Icon(Icons.Default.KeyboardArrowDown,"Toggle graph")
    }
    return
@@ -109,7 +115,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  BoxWithConstraints(full){
    val narrow=maxWidth<scaled(328)
    @Composable fun statusLabel(mod:Modifier){
-     Text("●  "+status,mod,style=MaterialTheme.typography.labelMedium,color=if(green)voltageInk() else c.onSurfaceVariant)
+     Text("●  "+status,mod,style=MaterialTheme.typography.labelMedium,color=statusInk)
    }
    if(narrow)Column{if(live)statusLabel(full);if(!multi)ranges()}
    else Line{if(live)statusLabel(Modifier.weight(1f)) else Spacer(Modifier.weight(1f));if(!multi)ranges()}
@@ -237,16 +243,16 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
 }
 
-@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,interruptions:Long=0,linkGap:Long=0,extra:@Composable ()->Unit={}){
- var open by rememberSaveable{mutableStateOf(true)}
- var sampling by rememberSaveable{mutableStateOf(false)}
+@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,interruptions:Long=0,linkGap:Long=0,prefs:android.content.SharedPreferences?=null,extra:@Composable ()->Unit={}){
+ var open by rememberSaveable{mutableStateOf(prefs?.getBoolean("showSummary",true)?:true)}
+ var sampling by rememberSaveable{mutableStateOf(prefs?.getBoolean("showSampling",false)?:false)}
  val last=points.lastOrNull()
  val elapsed=last?.t?:0L
  val wh=last?.v?.get(3)?:0.0
  val mah=last?.v?.get(4)?:0.0
  Line{
   Text("Session summary",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-  IconButton({open=!open}){Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle summary")}
+  IconButton({open=!open;prefs?.edit()?.putBoolean("showSummary",open)?.apply()}){Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle summary")}
  }
  if(!open)return
  val recent=mutableListOf<Engine.Point>()
@@ -275,7 +281,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
   if(interruptions>0)Text("Bluetooth interruptions · $interruptions · "+Engine.duration(linkGap),color=currentInk(),style=MaterialTheme.typography.labelLarge)
   if(elapsed>active)Small("Excluded time · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0))
  }
- TextButton({sampling=!sampling}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
+ TextButton({sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
  if(sampling){
   Line{cell("Charge",formatValue(mah,4),chargeInk());cell("Samples",count.toString())}
   if(elapsed>0)Small(Engine.fmt("%.2f SPS overall",(count-1)*1000.0/elapsed))

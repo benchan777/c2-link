@@ -1,4 +1,4 @@
-# Recording sync for C2 Link 2.8
+# Recording sync for C2 Link 2.14
 
 ## First connection
 
@@ -7,6 +7,10 @@
 3. Leave SHA-256 blank for system HTTPS trust. If your NAS uses a private certificate, inspect the certificate first. Compare the complete leaf fingerprint with an independent trusted copy before entering it. Do not approve a mismatch. Use a trusted LAN or VPN. No Internet-facing port forwarding is necessary.
 4. Enter the password and, if required, a fresh six-digit authenticator code. Choose **Test and save account**. This checks a temporary upload, read-back and removal. It does not copy the recording library.
 5. Use **Sync now** from one device, then the other. Check a short recording on each. A first sync can send all eligible recordings, including previously imported files. Enable **Automatic sync** separately on each device if desired. Sign in again if DSM rejects the stored credentials. To change endpoints or replace a pin, turn off sync and set up the new destination.
+
+## Checking progress
+
+Open connection details for the last sync time and up to five recent results from this app session. A completed sync can leave files unverified when they changed during the check. Wait for active sessions to finish, then choose **Sync now** to verify eligible recordings. Files over 16 MiB stay on the device.
 
 ## Behavior
 

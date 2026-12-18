@@ -64,6 +64,10 @@ internal object Synology {
     private fun ledger(d:NasTarget)=context.getSharedPreferences("c2nas."+d.identity(),0)
     var target by mutableStateOf<NasTarget?>(null)
         private set
+    var recent by mutableStateOf(emptyList<String>())
+        private set
+    private var checking by mutableStateOf<String?>(null)
+    fun checkingFile(f:File)=checking!=null && checking==labels.getString("sync:"+f.name,null)
     var busy by mutableStateOf(false)
         private set
     var failed by mutableStateOf(false)
@@ -99,7 +103,7 @@ internal object Synology {
         if(busy)return
         auto(false)
         prefs.edit().clear().apply()
-        failed=false;target=null;status="Sync off";last=0
+        recent=emptyList();failed=false;target=null;status="Sync off";last=0
     }
     private fun store()=CsvStore(Exports.folder(context),labels){f->
         Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
@@ -169,9 +173,11 @@ internal object Synology {
                             station.exchange{folder->
                                 var checked=0
                                 sync.run(folder,deferCompaction=cleanup,progress={ id->
+                                    checking=id
                                     if(id!=null)status="Checking recording "+(++checked)+"…"
                                 })
-                                if(sync.uploads!=0||sync.downloads!=0)report+=" · "+sync.uploads+" uploaded · "+sync.downloads+" downloaded"
+                                if(sync.uploads>0)report+=" · "+sync.uploads+" uploaded"
+                                if(sync.downloads>0)report+=" · "+sync.downloads+" downloaded"
                                 if(cleanup)report=sync.cleanup(folder).summary()
                                 if(local.skipped>0)report+=" · ${local.skipped} over 16 MiB kept local"
                             }
@@ -189,7 +195,13 @@ internal object Synology {
             }catch(e:javax.net.ssl.SSLException){failed=true;status="Check the HTTPS certificate and SHA-256 fingerprint."}
             catch(e:java.io.IOException){failed=true;status="Could not complete transfer. Check the NAS connection and storage."}
             catch(e:Exception){failed=true;status="Could not verify recording or NAS response. Check files and retry."}
-            finally{busy=false;next=android.os.SystemClock.elapsedRealtime()+if(followUp)3000 else if(visible)45000 else 120000;followUp=false}
+            finally{
+                if(setup==null){
+                    val stamp=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date())
+                    val result=if(failed)"Failed" else if(cleanup)"Cleanup complete" else status
+                    recent=(listOf("$stamp · $result")+recent).take(5)
+                }else if(!failed)recent=emptyList()
+                checking=null;busy=false;next=android.os.SystemClock.elapsedRealtime()+if(followUp)3000 else if(visible)45000 else 120000;followUp=false}
         }
     }
 }
@@ -281,6 +293,11 @@ internal object Synology {
                     ConnectionField("Server","${d.ip}:${d.port}")
                     ConnectionField("Folder",d.folder)
                     ConnectionField("DSM account",d.user)
+                    if(sync.last>0)ConnectionField("Last synced",java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.last)))
+                    if(sync.recent.isNotEmpty()){
+                        Text("Recent syncs on this device",style=MaterialTheme.typography.titleSmall)
+                        sync.recent.forEach{Small(it)}
+                    }
                 }
             }
             }

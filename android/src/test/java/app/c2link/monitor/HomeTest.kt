@@ -119,6 +119,12 @@ class HomeTest {
         scrollTap("Recording activity")
         ui.onNodeWithText("Save settings").assertDoesNotExist()
         scrollTap("Automatic recording")
+        scrollTap("Short sessions · 2 s start · 15 s idle")
+        ui.runOnIdle{
+            assertEquals(2,ui.activity.prefs.getInt("Confirm",0))
+            assertEquals(15,ui.activity.prefs.getInt("Timeout",0))
+        }
+        scrollTap("Undo")
         scrollTap("3 s")
         tap("2 s")
         scrollTap("120 s")
@@ -323,8 +329,16 @@ class HomeTest {
         ui.onNodeWithContentDescription("Inspect graph").performClick()
         await("Ref")
         val plot=ui.onNodeWithContentDescription("Measurement plot")
-        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(523.dp)
-        plot.performTouchInput{click(androidx.compose.ui.geometry.Offset(572.5f,centerY))}
+        // The four quick presets take 48 dp and one 6 dp gap.
+        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(469.dp)
+        tap("W/Wh")
+        ui.onNodeWithText("Voltage").assertIsNotSelected()
+        tap("V/A/W/Wh")
+        ui.onNodeWithText("Voltage").assertIsSelected()
+        ui.onNodeWithText("Energy").assertIsSelected()
+        val four=Focus.Frame(s,15,s.first.toDouble(),s.durationMs(),0,DoubleArray(12){Double.NaN},6)
+        val midpoint=PlotArea(four,1164f,469f*3,3f,6).x(.5f)
+        plot.performTouchInput{click(androidx.compose.ui.geometry.Offset(midpoint,centerY))}
         await("Sample 301 of 601")
         capture("four")
         tap("Smooth")

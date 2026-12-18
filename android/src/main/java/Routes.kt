@@ -272,6 +272,14 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     else->false
                 }
                 Small(if(invalidInput)"Invalid entries are ignored. The last valid values still apply." else "Changes save automatically.")
+                if(section=="Settings"){
+                    TextButton({
+                        val previous=fields.toList()
+                        val skip=discard
+                        policy(previous.toMutableList().apply{set(1,"2");set(2,"15")},skip)
+                        undo={policy(previous,skip)}
+                    },enabled=!invalidInput){Text("Short sessions · 2 s start · 15 s idle")}
+                }
                 Line{
                     TextButton({
                         when(section){
