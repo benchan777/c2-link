@@ -77,5 +77,9 @@ int main(void){
  // Manual ownership cancels an unconfirmed burst.
  p.confirm=3000;feed(1000,10,0);assert(g.candidate&&!rows);
  assert(activityEnd(&g,p,collect)&&!rows&&!g.candidate);
+ end();p=(Policy){-1,0,120000,600000,0,1};
+ for(int i=1;i<=150;i++)feed(i*1000,i==80?-5:0,0);
+ assert(g.active&&rows==150&&!g.remaining);end();
+ feed(151000,0,0);assert(g.active&&rows==1);end();
  puts("Mac activity replay passed");
 }

@@ -75,6 +75,10 @@ class ActivityTest {
   live.start();
   for(int i=2;i<=180;i++)live.accept(new Sample(5,0),1000*i);
   assert live.recording&&live.rec.count==179&&live.rec.wh==0;
+  end();p.threshold=-1;p.confirm=0;p.before=600000;
+  for(int i=1;i<=150;i++)feed(i*1000,i==80?-5:0,false);
+  assert g.active&&rows==150&&g.remaining==0;end();
+  feed(151000,0,false);assert g.active&&rows==1;end();
   System.out.println("Android activity replay and cross-platform CSV comparison passed");
  }
 }

@@ -14,10 +14,13 @@ static PlotBucket plotBuckets[PLOT_CAP];
 // bucket width only when full keeps old events in their original time span.
 static int headCount,tailCount,tailStart;
 static unsigned long long stride=1,partial;
+// Copy only on explicit inspection. The writer continues rolling independently.
+static PlotBucket inspected[PLOT_CAP];
+static int inspectedCount;
 static unsigned int plotEpoch;
 unsigned int c2plotEpoch(void){return plotEpoch;}
 static void plotReset(void){
- plotEpoch++;
+ inspectedCount=0;plotEpoch++;
  headCount=tailCount=tailStart=0;
  stride=1;partial=0;
 }
@@ -49,10 +52,19 @@ static void plotAppend(double t,double clock,const double raw[3],int gap,double 
  bucket->first=bucket->last=t;bucket->clock=clock;bucket->gap=gap;
  for(int k=0;k<6;k++)bucket->lo[k]=bucket->hi[k]=bucket->value[k]=v[k];
 }
-int c2plotCount(void){return headCount+tailCount;}
+static PlotBucket *liveBucket(int i){
+ return plotBuckets+(i<headCount?i:PLOT_HALF+(tailStart+i-headCount)%PLOT_HALF);
+}
+void c2plotHold(int hold){
+ if(!hold){inspectedCount=0;return;}
+ if(inspectedCount)return;
+ inspectedCount=headCount+tailCount;
+ for(int i=0;i<inspectedCount;i++)inspected[i]=*liveBucket(i);
+}
+int c2plotCount(void){return inspectedCount?inspectedCount:headCount+tailCount;}
 double c2plot(int i,int k,int field){
  if(i<0||i>=c2plotCount()||k<0||k>5)return NAN;
- PlotBucket *p=plotBuckets+(i<headCount?i:PLOT_HALF+(tailStart+i-headCount)%PLOT_HALF);
+ PlotBucket *p=inspectedCount?inspected+i:liveBucket(i);
  switch(field){
   case 0:return p->last;
   case 1:return p->clock;

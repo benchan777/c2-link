@@ -34,6 +34,12 @@ int main(void){
   double t=c2plot(i,0,0);
   assert(c2plotBound(t,0)==i&&c2plotBound(t,1)==i+1);
  }
+ c2plotHold(1);
+ double end=c2plot(plotCount-1,0,0),v[]={5,1,5};
+ for(int i=0;i<PLOT_CAP;i++)plotAppend(10001+i,10001+i,v,0,0,0,-70);
+ assert(c2plotCount()==plotCount&&c2plot(plotCount-1,0,0)==end);
+ c2plotHold(0);assert(c2plot(c2plotCount()-1,0,0)>end);
+ c2plotHold(1);
  plotReset();assert(c2plotCount()==0&&isnan(c2plot(0,0,0)));
  assert(epoch!=c2plotEpoch()&&c2plotBound(0,1)==0);
 }

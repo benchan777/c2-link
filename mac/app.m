@@ -644,7 +644,7 @@ int c2flag(int key){
  case 7:return historyFile&&!recording&&!historyError;
  case 8:return sessionKey;
  case 9:return usbJob&&!usbBusy;
- case 10:return stats.count>exportedCount&&(!archived||historyError);
+ case 10:return stats.count>exportedCount&&!armed()&&!recording;
  case 11:return pending!=NULL;
  case 12:return phase==C2_Scan;
  case 13:return phase==C2_Live;

@@ -246,11 +246,12 @@ struct MonitorPage:View{
     private var endpoint:Double?{pinned ?? inspecting}
     private var span:Double{zoomSpan ?? (seconds>0 ? seconds:max(1,(endpoint ?? latest)-earliest))}
     private func follow(){
+        c2plotHold(0)
         heldFraction=nil;pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
     }
     private func pan(to proposed:Double, width:Double){
         guard c2plotCount()>0 else{return}
-        heldFraction=nil;pointer=nil
+        c2plotHold(1);heldFraction=nil;pointer=nil
         pinned=min(latest,max(earliest+width,proposed))
         zoomSpan=width
     }
@@ -279,7 +280,7 @@ struct MonitorPage:View{
                     guard p.x>=inset,p.x<=inset+width,c2plotCount()>0 else{return}
                     heldFraction=heldFraction==nil ? (p.x-inset)/width:nil
                     pointer=p.x
-                    if heldFraction != nil{inspecting=endpoint ?? latest}else{follow()}
+                    if heldFraction != nil{c2plotHold(1);inspecting=endpoint ?? latest}else{follow()}
                 }
                 .onContinuousHover{phase in
                     guard heldFraction==nil else{return}
@@ -545,6 +546,7 @@ struct MonitorPage:View{
                         }
                         if !expanded && (km.routes.isEmpty || flag(13) || c2usb() != 0){instrument}
                         curvePanel(ctx.date,geo.size.height)
+                            .onDisappear{follow()}
                             .onChange(of:bits){_,_ in follow()}
                             .onChange(of:expanded){_,_ in follow()}
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
