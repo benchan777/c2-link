@@ -34,7 +34,7 @@ static void kmSortTails(double *v,int n,int limit){
 enum {AUTO_RANGE,FIT_RANGE,ZERO_RANGE,NAV_RANGE};
 typedef struct {double low,high,lo,hi;int present,active;} Band;
 static double value(Series s,int i,int k){
- const Sample *a=s.v+i;return k<3?a->val[k]:k==3?a->wh:k==4?a->ah*1000:a->ohms;
+ const Sample *a=s.v+i;return k<3?a->val[k]:k==3?a->wh:k==4?a->ah*1000:(!isfinite(a->val[1])||a->val[1]==0?NAN:a->ohms);
 }
 static int splitBefore(Series s,int i){return i>0&&(s.v[i].boundary||s.v[i].raw==s.v[i-1].raw||(!s.regular&&s.v[i].raw-s.v[i-1].raw>1500));}
 static double filtered(Series s,int i,int k){
@@ -91,7 +91,8 @@ static Band boundsFor(Series s,int k,int l,int r,int mode,double minY,double max
   if(b>a&&2*(b-a)<hi-lo){lo=a;hi=b;}
  }
  double a=lo,b=hi;
- ticks(&a,&b,k,mask,div);
+ // Match Android Auto headroom while retaining the Mac Fit, Zero and overview scales.
+ ticks(&a,&b,k,mode==AUTO_RANGE&&k==2 ? mask&~2:mask,div);
  if(mode==ZERO_RANGE){a=fmin(0,a);b=fmax(0,b);ticks(&a,&b,-1,0,div);}
  if(mode==AUTO_RANGE||mode==NAV_RANGE){
   double w=k==0?.5:k==1?fmax(.2,.2*fabs(sum/n)):k==2?fmax(2,.2*fabs(sum/n)):0;

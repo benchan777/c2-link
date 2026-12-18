@@ -21,4 +21,4 @@ xcrun lipo "$bin" -verify_arch arm64
 xcrun vtool -show-build "$bin" | tee build/versions
 grep -E 'minos 27\.0' build/versions
 otool -L "$bin"
-ditto -c -k --keepParent "build/C2 Link.app" build/C2-Link-Mac-2.11.zip
+ditto -c -k --keepParent "build/C2 Link.app" build/C2-Link-Mac-2.13.1.zip

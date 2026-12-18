@@ -4,6 +4,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 temp=$(mktemp -d)
 cd "$temp"
 mkdir -p tests/out
+cp "$root/android/src/test/resources/parity.csv.txt" parity.csv
 for name in summary boundaries activity live_plot discovery pause reset usb_test snapshot graph_parity; do
   cc -I"$root/mac" "$root/tests/$name.c" -o "$name" -lm
   "./$name"

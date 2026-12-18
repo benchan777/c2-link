@@ -10,6 +10,12 @@ struct ActivityField:View {
     @AppStorage var value:Double
     @State var editing=false
     @State var draft=""
+    @FocusState private var focused:Bool
+    private func finish(){
+        guard editing else{return}
+        if let n=parsed{value=n}
+        editing=false
+    }
     init(_ key:String,_ title:String,_ hint:String,_ choices:[Double],_ initial:Double,_ maximum:Double){
         self.key=key;self.title=title;self.hint=hint;self.choices=choices;self.initial=initial;self.maximum=maximum
         _value=AppStorage(wrappedValue:initial,key)
@@ -37,27 +43,33 @@ struct ActivityField:View {
         HStack(spacing:12){
             SettingTitle(title,hint)
             Spacer()
-            Menu{
-                ForEach(choices,id:\.self){n in
-                    Button{value=n}label:{
-                        if n==value{Label(display(n),systemImage:"checkmark")}
-                        else{Text(display(n))}
+            if editing{
+                if parsed==nil{Text(key=="Threshold" ? "Enter watts, up to 3 decimals":"Enter seconds or m:ss, max \(Int(maximum))s").foregroundStyle(.orange)}
+                TextField(title,text:$draft).textFieldStyle(.roundedBorder).frame(width:116)
+                    .focused($focused).onAppear{focused=true}
+                    .onSubmit{if parsed != nil{finish()}}
+                    .onExitCommand{editing=false}
+                    .onChange(of:focused){_,active in if !active{finish()}}
+                    .onDisappear{finish()}
+            }else{
+                Menu{
+                    ForEach(choices,id:\.self){n in
+                        Button{value=n}label:{
+                            if n==value{Label(display(n),systemImage:"checkmark")}
+                            else{Text(display(n))}
+                        }
                     }
-                }
-                Divider()
-                Button("Custom…",action:edit)
-            }label:{Text(display(value))}
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle())
-            .accessibilityLabel(title).accessibilityValue(display(value))
-            Button(action:edit){
-                Image(systemName:"pencil").font(.system(size:12,weight:.medium))
-                    .foregroundStyle(TileInk.secondary).frame(width:22,height:24).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Edit "+title).help("Edit "+title)
-        }.alert(title,isPresented:$editing){
-            TextField(title,text:$draft)
-            Button("Cancel",role:.cancel){}
-            Button("Save"){if let n=parsed{value=n}}.disabled(parsed==nil)
-        }message:{Text(key=="Threshold" ? "Watts, up to three decimals":"Whole seconds or m:ss, up to \(Int(maximum)) seconds")}
+                    Divider()
+                    Button("Custom…",action:edit)
+                }label:{Text(display(value))}
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(SettingMenuStyle())
+                .accessibilityLabel(title).accessibilityValue(display(value))
+                Button(action:edit){
+                    Image(systemName:"pencil").font(.system(size:12,weight:.medium))
+                        .foregroundStyle(TileInk.secondary).frame(width:22,height:24).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Edit "+title).help("Edit "+title)
+            }
+        }
     }
 }
 struct ActivitySettings:View {
@@ -65,13 +77,29 @@ struct ActivitySettings:View {
     @AppStorage("KeepIdle") var keep=false
     @AppStorage("Threshold") var threshold=0.1
     @AppStorage("Timeout") var timeout=120.0
+    @AppStorage("Before") var before=5.0
+    @AppStorage("Confirm") var confirm=3.0
+    @State private var previous:(Double,Double,Double,Double,Double,Bool)?
     @AppStorage("After") var after=5.0
     var body:some View{
         SettingsSection(title:"Recording activity",icon:"waveform"){
-            Text(thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
             HStack{
-                SettingTitle("Automatic recording",flag(1) ? "Stop manual CSV recording to enable this option." : "Record charging activity and skip long idle periods.")
-                SettingsInfo(title:"Automatic session reset",text:"After the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual CSV recording runs until you stop it.")
+                Text(thresholdText(threshold)+" threshold · "+num(confirm,0)+"s confirmation · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
+                Spacer()
+                if let old=previous{
+                    Button("Undo reset"){
+                        (threshold,confirm,timeout,before,after,keep)=old
+                        previous=nil
+                    }
+                }
+                Button("Restore defaults"){
+                    previous=(threshold,confirm,timeout,before,after,keep)
+                    threshold=0.1;confirm=3;timeout=120;before=5;after=5;keep=false
+                }.help("Restore timing, activity threshold, buffers and idle filtering. Automatic recording stays unchanged.")
+            }
+            HStack{
+                SettingTitle("Automatic recording",flag(1) ? "Stop manual recording to enable this option." : "Record charging activity and skip long idle periods.")
+                SettingsInfo(title:"Automatic session reset",text:"After the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual recording runs until you stop it.")
                 Spacer()
                 Toggle("Automatic recording",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }

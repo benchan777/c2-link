@@ -146,7 +146,7 @@ private actor Projector {
 private let palette=[0x76ED91,0xFF974A,0x81AFFF,0xD5B4FF,0xFFC043,0x38DCE6].map(Midnight.rgb)
 private let panel=Midnight.rgb(0x181F28)
 private let pale=Midnight.rgb(0xB2C0D2)
-private func metric(_ v:Double,_ k:Int)->String{num(v,k==3 ? 6:4)+" "+units[k]}
+private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? num(v,k==3 ? 6:4)+" "+units[k]:"—"}
 private func durationLabel(_ s:Int)->String{
     if s>=3600{return "\(s/3600)h \(s/60%60)m \(s%60)s"}
     return s>=60 ? "\(s/60)m \(s%60)s":"\(s)s"
@@ -308,7 +308,24 @@ struct GraphViewer:View {
     let file:Snapshot
     @AppStorage("GraphMask") private var bits=15
     @AppStorage("GraphStacked") private var stacked=false
+    @AppStorage("GraphCustomMask") private var customMask=15
+    private let presets=[("Power",12),("Electrical",7),("Capacity",24),("All traces",63)]
     @State private var solo:Int?
+    private var traceMenu:some View{
+        Menu{
+            ForEach(presets,id:\.1){item in
+                Button{
+                    if !presets.contains(where:{$0.1==bits}){customMask=bits}
+                    bits=item.1;solo=nil;highlight=nil;focused=true
+                }label:{
+                    if mask==item.1{Label(item.0,systemImage:"checkmark")}else{Text(item.0)}
+                }
+            }
+            Divider()
+            Button("Restore custom traces"){bits=customMask;solo=nil;highlight=nil;focused=true}
+        }label:{Label(presets.first(where:{$0.1==mask})?.0 ?? "Custom",systemImage:"waveform.path.ecg")}
+        .fixedSize().help("Choose a trace preset or restore your last manual selection")
+    }
     @State private var highlight:Int?
     @State private var showCounts=false
     @Environment(\.accessibilityReduceTransparency) private var reduced
@@ -374,7 +391,7 @@ struct GraphViewer:View {
             }else{solo=bit}
         }else{
             let next=mask==bit ? mask:mask^bit
-            solo=nil;bits=next
+            solo=nil;bits=next;customMask=next
         }
         highlight=nil;focused=true
     }
@@ -398,7 +415,7 @@ struct GraphViewer:View {
                         }.padding(.horizontal,narrow ? 8:12).frame(width:g.size.width,height:61,alignment:.leading)
                     }.frame(height:61).background(panel,in:RoundedRectangle(cornerRadius:12))
                     .backgroundStyle(panel)
-                    .overlay(RoundedRectangle(cornerRadius:12).fill(color.opacity(on ? 0.115:0)).stroke(on ? color.opacity(0.63):Midnight.border,lineWidth:1.1))
+                    .overlay(RoundedRectangle(cornerRadius:12).fill(color.opacity(on ? 0.16:0)).stroke(on ? color.opacity(0.84):Midnight.border,lineWidth:on ? 1.4:1))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain).onHover{inside in highlight=inside && on ? k:nil}
                 .accessibilityLabel(channels[k]+" "+metric(file.at(cursor,k),k))
@@ -471,7 +488,7 @@ struct GraphViewer:View {
         }.padding(.horizontal,10).frame(height:40).glassEffect()
     }
     private func warning(_ data:Traces)->some View{
-        Button("\(data.clipped) off scale"){showCounts=true}
+        Button("\(data.clipped) off scale · Fit all…"){showCounts=true}
             .buttonStyle(.plain).foregroundStyle(Midnight.rgb(0xFFC56B))
             .padding(.horizontal,10).frame(height:28).background(Midnight.rgb(0x49351E),in:Capsule())
             .popover(isPresented:$showCounts){
@@ -497,6 +514,7 @@ struct GraphViewer:View {
                             Text(["Start","End","Width"][k]).font(.caption).foregroundStyle(pale)
                             Text(values[k]).bold().foregroundStyle(k==2 && zoomed ? Color.mint:Color.primary)
                         }.frame(minWidth:84,alignment:.trailing)
+                        .help(clockText([range.left,range.left+range.span,range.span][k]))
                     }
                 }
                 VStack(alignment:.leading,spacing:2){
@@ -730,6 +748,7 @@ struct GraphViewer:View {
                     if !file.date.isEmpty{Text(file.date).font(.system(size:12)).foregroundStyle(pale).help("File modification date")}
                 }
                 Spacer()
+                traceMenu
                 Button("Peak"){choose(Int(c2peak(file.ptr)))}
                 Toggle("Stacked",isOn:$stacked)
                 Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}

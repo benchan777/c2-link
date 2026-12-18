@@ -5,12 +5,17 @@ private let liveDigits=[4,4,3,6,3,0]
 private let liveNames=["Voltage","Current","Power","Energy","Charge","Signal"]
 
 struct LiveTraces:View{
+    var inset:Double {
+        let font=NSFont.monospacedDigitSystemFont(ofSize:NSFont.smallSystemFontSize,weight:.regular)
+        let sample=bits==32 ? "−100":bits & 4 != 0 ? "−0.0001 mW":"−0.000001"
+        return ceil((sample as NSString).size(withAttributes:[.font:font]).width)+10
+    }
     var pointer:Double? = nil
     var refresh:Date? = nil
     var pinnedEnd:Double? = nil
     private func inspection(_ x:Double?,_ start:Double,_ span:Double,_ width:Double,_ first:Int32,_ last:Int32)->Int32?{
-        guard let x, x>=58, x<=58+width, first<=last else{return nil}
-        let time=start+(x-58)*span/width
+        guard let x, x>=inset, x<=inset+width, first<=last else{return nil}
+        let time=start+(x-inset)*span/width
         var a=first,b=last
         while a<b{
             let mid=(a+b)/2
@@ -52,7 +57,7 @@ struct LiveTraces:View{
             // A historical bucket can contain multiple breaks. Only annotate
             // exact boundaries so a coarse preview never invents missing time.
             guard b>a,c2plot(i,0,0)==b else{continue}
-            let left=58+width*max(0,a-start)/span,right=58+width*(b-start)/span
+            let left=inset+width*max(0,a-start)/span,right=inset+width*(b-start)/span
             let loss=kind==4
             let rect=CGRect(x:left,y:6,width:max(1,right-left),height:max(0,size.height-34))
             context.fill(Path(rect),with:.color((loss ? Color.red:Color.orange).opacity(0.12)))
@@ -69,16 +74,17 @@ struct LiveTraces:View{
     var body:some View {
         Canvas{context,size in
             _ = refresh
+            let inset=self.inset
             let n=c2plotCount()
             let latest=n>0 ? c2plot(n-1,0,0):0
             let end=min(latest,pinnedEnd ?? latest)
             let span=seconds>0 ? seconds:max(1,n>0 ? end-c2plot(0,0,5):1)
             let start=end-span
             let first=c2plotBound(start,0),last=c2plotBound(end,1)-1
-            let width=max(1,Double(size.width)-72)
+            let width=max(1,Double(size.width)-inset-14)
             let gap=gaps(&context,size,start,span,width,first,last)
             let selected=gap == nil ? inspection(pointer,start,span,width,first,last):nil
-            let cross=selected.map{58+width*(c2plot($0,0,0)-start)/span} ?? 0
+            let cross=selected.map{inset+width*(c2plot($0,0,0)-start)/span} ?? 0
             if selected != nil{
                 var rule=Path()
                 rule.move(to:CGPoint(x:cross,y:5))
@@ -111,15 +117,15 @@ struct LiveTraces:View{
                     let v=low+(high-low)*Double(tick)/Double(steps)
                     let z=level(v)
                     var line=Path()
-                    line.move(to:CGPoint(x:58,y:z));line.addLine(to:CGPoint(x:58+width,y:z))
-                    context.stroke(line,with:.color(.primary.opacity(0.13)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
+                    line.move(to:CGPoint(x:inset,y:z));line.addLine(to:CGPoint(x:inset+width,y:z))
+                    context.stroke(line,with:.color(.primary.opacity(0.18)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
                     let label=abs(v)<step*1e-7 ? "0":milli ? String(format:"%.4g mW",v*1000):String(format:"%.6g",v)
-                    context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:51,y:z),anchor:.trailing)
+                    context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset-7,y:z),anchor:.trailing)
                 }
                 var path=Path()
                 var previousPoint:CGPoint?
                 for i in first..<(last+1){
-                    let x=58+width*(c2plot(i,channel,0)-start)/span
+                    let x=inset+width*(c2plot(i,channel,0)-start)/span
                     let reading=c2plot(i,channel,6)
                     guard reading.isFinite else{previousPoint=nil;continue}
                     let pt=CGPoint(x:x,y:level(reading))
@@ -150,7 +156,7 @@ struct LiveTraces:View{
             }
             if first<=last{
                 if let gap{
-                    let box=CGRect(x:max(58,min((pointer ?? 58)-145,size.width-304)),y:12,width:296,height:54)
+                    let box=CGRect(x:max(inset,min((pointer ?? inset)-145,size.width-304)),y:12,width:296,height:54)
                     context.fill(Path(roundedRect:box,cornerRadius:9),with:.color(surface.opacity(0.97)))
                     context.draw(Text(gap).font(.callout.monospacedDigit()),at:CGPoint(x:box.midX,y:box.midY))
                 }
@@ -160,7 +166,7 @@ struct LiveTraces:View{
                     let t=start+span*Double(tick)/4
                     while j<last && c2plot(j,0,0)<t{j+=1}
                     let stamp=c2plot(j,0,1)+t-c2plot(j,0,0)
-                    context.draw(Text(clock(stamp)).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:58+width*Double(tick)/4,y:size.height-7),anchor:tick==4 ? .trailing:tick==0 ? .leading:.center)
+                    context.draw(Text(clock(stamp)).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset+width*Double(tick)/4,y:size.height-7),anchor:tick==4 ? .trailing:tick==0 ? .leading:.center)
                 }
             }else{
                 context.draw(Text(n>0 ? "No readings in this interval":"Waiting for readings").foregroundColor(.secondary),at:CGPoint(x:size.width/2,y:size.height/2))
@@ -176,8 +182,9 @@ struct RatePicker:View{
             Menu{
                 ForEach(choices.indices,id:\.self){i in
                     Button{c2action(Int32(i+110))}label:{
-                        if rate==i{Label(choices[i]+" SPS",systemImage:"checkmark")}
-                        else{Text(choices[i]+" SPS")}
+                        let label=choices[i]+" SPS · "+String([1000,500,300,200,100][i])+" ms"
+                        if rate==i{Label(label,systemImage:"checkmark")}
+                        else{Text(label)}
                     }
                 }
             }label:{Text(choices.indices.contains(rate) ? choices[rate]+" SPS":"—")}
@@ -242,14 +249,16 @@ struct MonitorPage:View{
     }
     private func interactiveGraph(_ date:Date)->some View{
         GeometryReader{geo in
-            let width=max(1,geo.size.width-72)
-            LiveTraces(pointer:pointer,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale)
+            let graph=LiveTraces(pointer:pointer,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale)
+            let inset=graph.inset
+            let width=max(1,geo.size.width-inset-14)
+            graph
                 .contentShape(Rectangle())
                 .onTapGesture(count:2){follow()}
                 .onContinuousHover{phase in
                     switch phase{
                     case .active(let p):
-                        if p.x>=58 && p.x<=58+width && c2plotCount()>0 {
+                        if p.x>=inset && p.x<=inset+width && c2plotCount()>0 {
                             if inspecting==nil{inspecting=latest}
                             pointer=p.x
                         }else{pointer=nil;inspecting=nil}
@@ -262,7 +271,7 @@ struct MonitorPage:View{
                     pan(to:start-v.translation.width*span/width,width:span)
                 }.onEnded{_ in origin=nil})
                 .overlay {
-                    PlotWheel(scroll:navigate).padding(.leading,58).padding(.trailing,14).padding(.bottom,22)
+                    PlotWheel(scroll:navigate).padding(.leading,inset).padding(.trailing,14).padding(.bottom,22)
                 }
                 .help("Hover to inspect. Scroll to zoom. Drag or scroll sideways to pan. Double-click to return to live.")
         }
@@ -274,48 +283,47 @@ struct MonitorPage:View{
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func pd(_ i:Int32)->String{c2live() != 0 ? info(i):"—"}
-    private var hasPD:Bool{(10...15).contains{pd(Int32($0)) != "—"}}
-    private var negotiation:some View{
-        HStack{
-            summary("Protocol",pd(10),aqua)
-            summary("PD power",pd(11),aqua)
-            summary("Source",pd(12),.primary)
-            summary("Position",pd(13),.primary)
-            summary("PD voltage",pd(14),Ink.voltage)
-            summary("PD current",pd(15),Ink.current)
-        }.monospacedDigit()
-    }
+    @State private var diagnostics=false
     private var instrument:some View{
-        VStack(alignment:.leading,spacing:12){
+        let contract=PowerContract(fields:(10...15).map{pd(Int32($0))})
+        return VStack(alignment:.leading,spacing:10){
             HStack(spacing:10){
                 Button{details.toggle()}label:{
                     HStack(spacing:8){
                         Image(systemName:details ? "chevron.down":"chevron.right").frame(width:16)
                         Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
                         Divider().frame(height:14)
-                        Text("USB Power Delivery").font(.headline)
+                        Text(details || contract.summary.isEmpty ? "USB Power Delivery":contract.summary).lineLimit(1)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).help(details ? "Hide power details":"Show negotiation and signal voltages")
+                }.buttonStyle(.plain).help("Show or hide USB Power Delivery")
                 Spacer()
-                Text(info(4)).lineLimit(2).foregroundStyle(TileInk.secondary)
+                Text(value(c2metric(7,9),2,"SPS")+" requested · "+value(c2metric(7,3),2,"SPS")+" received")
+                    .monospacedDigit().foregroundStyle(TileInk.secondary).font(.callout)
                 MeterImportButton()
-            }
-            if details || hasPD{
-                Divider()
-                if details{Text("Power negotiation").font(.subheadline.bold())}
-                negotiation
             }
             if details{
                 Divider()
-                Text("Signal voltages").font(.subheadline.bold())
                 HStack{
-                    ForEach(0..<4,id:\.self){i in
-                        let v=c2live() != 0 ? value(c2metric(6,Int32(i)),3,"V"):"—"
-                        summary(["D+","D−","CC1","CC2"][i],v,Ink.voltage)
-                    }
+                    summary("Protocol",contract.standard,aqua)
+                    summary("Reported PD power",contract.reported,aqua)
+                    summary("Fixed limit",contract.limit.map{String(format:"%.6g W",$0)} ?? "—",Ink.input)
+                        .help("Fixed profile voltage × current. Live power is measured separately.")
+                    summary("PD voltage",contract.voltage,Ink.voltage)
+                    summary("PD current",contract.current,Ink.current)
+                    summary("Source",contract.source,.primary)
+                    summary("Position",contract.profile,.primary)
                 }.monospacedDigit()
+                DisclosureGroup("Advanced diagnostics",isExpanded:$diagnostics){
+                    Text(contract.fields.joined(separator:"  ·  ")).foregroundStyle(TileInk.secondary).textSelection(.enabled)
+                    HStack{
+                        ForEach(0..<4,id:\.self){i in
+                            let v=c2live() != 0 ? value(c2metric(6,Int32(i)),3,"V"):"—"
+                            summary(["D+","D−","CC1","CC2"][i],v,Ink.voltage)
+                        }
+                    }.monospacedDigit()
+                }
             }
-        }.card(tint:aqua,verticalPadding:14)
+        }.card(tint:aqua,verticalPadding:10)
     }
     var timeRanges:some View{
         HStack(spacing:2){
@@ -369,7 +377,9 @@ struct MonitorPage:View{
             Circle().fill(color).frame(width:7,height:7)
             Text(label).fontWeight(.semibold).foregroundStyle(color)
             if flag(15) || flag(1){
-                Text(String(clockText(c2metric(flag(1) ? 5:4,3)).prefix(8))).font(.caption).monospacedDigit().foregroundStyle(TileInk.secondary)
+                let elapsed=flag(1) ? c2metric(5,3):c2metric(8,0)
+                let saved=flag(1) ? c2metric(5,1):c2metric(8,1)
+                Text(String(clockText(elapsed).prefix(8))+" · "+value(saved,6,"Wh")).monospacedDigit().bold().foregroundStyle(Ink.efficiency)
             }
         }.fixedSize()
     }
@@ -377,17 +387,17 @@ struct MonitorPage:View{
         let recording=flag(1)
         return HStack(spacing:8){
             if flag(14) && !recording{
-                Button(flag(16) ? "Retry save and stop":"Stop automatic"){c2action(115)}
+                Button(flag(16) ? "Retry save and stop":"Stop automatic recording"){c2action(115)}
             }
             if recording || !flag(15){
-                Button(recording ? "Stop CSV":"Record CSV…"){c2action(101)}.buttonStyle(.borderedProminent)
+                Button(recording ? "Stop manual recording":"Start manual recording…"){c2action(101)}.buttonStyle(.borderedProminent)
                     .keyboardShortcut("r",modifiers:[.command,.shift]).help("Start or stop manual CSV recording (⇧⌘R)")
                     .disabled((flag(0) && !recording) || flag(16))
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
                 .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
             if pinned != nil {
-                Button("Return to Live"){follow()}.help("Restore the selected live range")
+                Button("Return to Live"){follow()}.buttonStyle(.borderedProminent).help("Restore the selected live range")
             }else{
                 Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
                     .labelStyle(.iconOnly).help("Reset zoom to 1 minute").disabled(seconds==60).opacity(seconds==60 ? 0.45:1)
@@ -423,7 +433,7 @@ struct MonitorPage:View{
                 HStack(spacing:12){graphTitle;Spacer();activityBadge;actions;timeRanges}
                 VStack(spacing:10){
                     HStack{graphTitle;Spacer();timeRanges}
-                    HStack{activityBadge;Spacer();actions}
+                    ViewThatFits(in:.horizontal){HStack{activityBadge;Spacer();actions};VStack(alignment:.leading){activityBadge;actions}}
                 }
             }
             if curve{
@@ -458,8 +468,7 @@ struct MonitorPage:View{
             }
             HStack{
                 summary("Energy",flag(6) ? value(energy,6,"Wh"):"—",Ink.energy)
-                summary("Charge",flag(6) ? value(c2metric(4,0),3,"mAh"):"—",inks[4])
-                summary("Time-weighted average",duration>0 ? value(3600*energy/duration,3,"W"):"—",aqua)
+                summary("Average power",duration>0 ? value(3600*energy/duration,3,"W"):"—",aqua).help("Time-weighted over active readings")
                 summary("Peak power",value(c2metric(3,2),3,"W"),Ink.loss)
                 summary("Coverage",value(c2metric(7,4),2,"%"),c2metric(7,5)>0 ? Ink.loss:Ink.efficiency)
             }
@@ -467,9 +476,9 @@ struct MonitorPage:View{
             HStack{
                 summary("Active",clockText(duration*1000),.primary)
                 summary("Elapsed",clockText(c2metric(4,3)),.primary)
-                summary("Total excluded",clockText(c2metric(7,5)*1000),aqua)
-                summary("Bluetooth interruptions",clockText(c2metric(7,8)*1000),Ink.input)
-                summary("Other gaps",clockText(max(0,c2metric(7,5)-c2metric(7,8))*1000),Ink.loss)
+                if c2metric(7,5)>0{summary("Total excluded",clockText(c2metric(7,5)*1000),aqua)}
+                if c2metric(7,8)>0{summary("Bluetooth interruptions",clockText(c2metric(7,8)*1000),Ink.input)}
+                if c2metric(7,5)>c2metric(7,8){summary("Other gaps",clockText(max(0,c2metric(7,5)-c2metric(7,8))*1000),Ink.loss)}
                 Button("About timing",systemImage:"info.circle"){gapHelp.toggle()}
                     .labelStyle(.iconOnly).buttonStyle(.plain).help("How timing and coverage work")
                     .popover(isPresented:$gapHelp){
@@ -515,14 +524,13 @@ struct MonitorPage:View{
                             }.card(verticalPadding:12)
                         }
                         if !expanded {
-                            MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil,mah:flag(6) ? c2metric(4,0):nil)
+                            MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                         }
                         curvePanel(ctx.date,geo.size.height)
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
                         if !expanded {
-                            if flag(14){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
+                            if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
-                            if recording{Text("● Manual CSV   "+num(c2metric(5,1),6)+" Wh   ·   "+num(c2metric(5,0),3)+" mAh   ·   "+clockText(c2metric(5,3))).foregroundStyle(Ink.efficiency)}
                             instrument
                             VStack(alignment:.leading,spacing:12){
                                 Text("Session summary").font(.system(size:15,weight:.bold))
@@ -532,6 +540,7 @@ struct MonitorPage:View{
                                     VStack(alignment:.leading,spacing:10){
 
                                         sampling
+                                        Text("Session charge  "+value(c2metric(4,0),3,"mAh")).foregroundStyle(inks[4])
                                         if recording || c2metric(5,4)>0{
                                         Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
                                             GridRow{ForEach(["","Charge","Energy","Active","Elapsed","Samples"],id:\.self){Text($0).foregroundStyle(TileInk.secondary)}}

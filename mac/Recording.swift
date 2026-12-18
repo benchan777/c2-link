@@ -25,7 +25,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         if base=="Merged"{return "Merged · C2 Pro"}
         if base.hasPrefix("Automatic "){return "Automatic · "+suggestedName}
         if base.hasPrefix("Session "),base.count==31{return suggestedName}
-        if id.contains("/C2 Link/Synced/"){return "Synced recording"}
+        if id.contains("/C2 Link/Synced/"){return origin=="USB" ? "C2 Pro storage · USB":origin=="Merged" ? "Merged · C2 Pro":suggestedName}
         return base
     }
     var segments:[Int]=[]

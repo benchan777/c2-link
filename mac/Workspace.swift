@@ -95,7 +95,7 @@ func clockText(_ milliseconds:Double)->String{
                 Button("Monitor"){desk.go(0)}.keyboardShortcut("1")
                 Button("Recordings"){desk.go(2)}.keyboardShortcut("2")
                 Button("Settings"){desk.go(3)}.keyboardShortcut("3")
-                Button("Import recordings from meter storage…"){desk.go(1)}
+                Button("Import meter recordings…"){desk.go(1)}
                 Button("Diagnostics"){desk.go(4)}
             }
         }
@@ -152,6 +152,7 @@ struct Workspace:View{
     @ObservedObject var lifecycle:Lifecycle
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var settingsPosition=ScrollPosition(edge:.top)
     @State var showConnection=false
     @State var compact=false
     var navigation:Binding<Page>{
@@ -206,7 +207,7 @@ struct Workspace:View{
             switch desk.page{
             case 1:ScrollView{DevicePage{desk.go(desk.storageOrigin)}}
             case 2:Library()
-            case 3:ScrollView{Preferences()}
+            case 3:ScrollView{Preferences()}.scrollPosition($settingsPosition)
             case 4:Diagnostics()
             default:MonitorPage()
             }
@@ -222,7 +223,7 @@ struct Workspace:View{
                     HStack(spacing:6){
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().scaledToFit().frame(width:26,height:26)
                         Text("C2 Link").font(.system(size:13,weight:.semibold))
-                        if !compact{Text("C2 Pro · v2.11").font(.system(size:11)).foregroundStyle(TileInk.secondary)}
+                        if !compact{Text("C2 Pro · v"+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—")).font(.system(size:11)).foregroundStyle(TileInk.secondary)}
                         if desk.opening{ProgressView().controlSize(.small)}
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)

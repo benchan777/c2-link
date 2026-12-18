@@ -162,14 +162,12 @@ struct MeterNavigation: View {
   }
 }
 struct MeterMetricStrip: View {
-  let watts, wh, volts, amps, mah: Double?
+  let watts, wh, volts, amps: Double?
   var body: some View {
     HStack(spacing:12) {
       metric("Power",number(watts,3),Ink.output,"W")
       Divider()
       metric("Session energy",number(wh,6),Ink.energy,"Wh")
-      Divider()
-      metric("Charge",number(mah,3),inks[4],"mAh")
       Divider()
       metric("Voltage",number(volts,4),Ink.voltage,"V")
       Divider()
@@ -218,16 +216,28 @@ struct SettingsSection<Content:View>:View {
     let title:String
     let icon:String
     @ViewBuilder let content:()->Content
-
+    @AppStorage private var expanded:Bool
+    init(title:String,icon:String,@ViewBuilder content:@escaping ()->Content){
+        self.title=title;self.icon=icon;self.content=content
+        _expanded=AppStorage(wrappedValue:true,"settings.expanded."+title)
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:12){
-            Label {
-                Text(title).font(.system(size:13,weight:.bold))
-            } icon:{
-                Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
+            Button{expanded.toggle()}label:{
+                HStack{
+                    Label {
+                        Text(title).font(.system(size:13,weight:.bold))
+                    } icon:{
+                        Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
+                    }
+                    Spacer()
+                    Image(systemName:expanded ? "chevron.down":"chevron.right").foregroundStyle(TileInk.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded":"Collapsed")
+            if expanded{
+                Divider()
+                content()
             }
-            Divider()
-            content()
         }
         .font(.system(size:13))
         .modifier(CardSurface(tint:.clear,verticalPadding:16,horizontalPadding:16))

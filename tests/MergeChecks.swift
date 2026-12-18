@@ -2,6 +2,18 @@ import Foundation
 
 @main struct MergeChecks{
     static func main()throws{
+        let fixed=PowerContract(fields:["PD3.0","105W","SRC:7","POS:4","FIX: 15.0V","3.00A"])
+        precondition(fixed.limit==45 && fixed.reported=="105 W" && fixed.profile=="Profile 4")
+        precondition(fixed.summary=="USB PD 3.0 · Fixed 15.0 V · 3.00 A")
+        for voltage in ["PPS: 15V","FIX: -5V","FIX: NaNV","FIX: 9V?","—"]{
+            precondition(PowerContract(fields:["","","","",voltage,"3A"]).limit==nil)
+        }
+        precondition(PowerContract(fields:Array(repeating:"—",count:6)).summary.isEmpty)
+        var imported=Recording("/tmp/C2 Link/Synced/a.csv")
+        imported.samples=1;imported.peak=57
+        precondition(imported.name=="57 W charging session")
+        imported.origin="USB"
+        precondition(imported.name=="C2 Pro storage · USB")
         let fm=FileManager.default
         let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:dir,withIntermediateDirectories:true)

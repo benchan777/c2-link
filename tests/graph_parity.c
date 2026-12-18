@@ -50,6 +50,21 @@ static const double expected[4][6][4]={
  },
 };
 int main(void){
+ FILE *fp=fopen("parity.csv","r");Series android={0};
+ assert(fp && parseCSV(fp,NULL,&android));fclose(fp);
+ assert(android.n==601 && isnan(value(android,0,5)));
+ for(int i=0;i<android.n;i++){
+  assert(filtered(android,i,3)==value(android,i,3));
+  assert(filtered(android,i,4)==value(android,i,4));
+ }
+ for(int div=6;div<=8;div+=2){
+  C2Axis axis[6]={0};Check output={0};double pins[12];
+  for(int i=0;i<12;i++)pins[i]=NAN;
+  c2render(&android,15,0,pins,1,0,600000,800,div,axis,sample,&output);
+  double targets[]={24,div==6?3.6:4,div==6?72:80,1.2};
+  for(int k=0;k<4;k++)assert(fabs(axis[k].max-targets[k])<1e-8);
+ }
+ free(android.v);
  Sample v[601]={0};
  Series file={v,601,140,1000,0};
  for(int i=0;i<601;i++){

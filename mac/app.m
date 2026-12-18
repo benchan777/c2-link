@@ -466,7 +466,7 @@ static C2Controller *controller;
   if(!writeReading(recording,&rec,&stats,sampleTime)){
    [self finishRecording];recordError=1;put(&fileNotice,@"Recording stopped. Check disk space.");
   }else put(&fileNotice,@"●  Recording CSV");
- }else if(historyError)put(&fileNotice,@"Session export unavailable. Use Record CSV.");
+ }else if(historyError)put(&fileNotice,@"Session export unavailable. Use Start manual recording.");
 
 
 }
@@ -645,6 +645,7 @@ double c2device(int i,int field){
  MeterSlot s=shown[i];return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
 }
 double c2metric(int group,int k){
+ if(group==8)return autoFD>=0&&committed?(k==0?tail.ms-origin.ms:tail.wh-origin.wh):0;
  if(group==7){
   if(k<4)return c2live()?recentMetric(&stats,k):NAN;
   double total=stats.seconds+stats.excluded;

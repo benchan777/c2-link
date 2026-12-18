@@ -148,7 +148,7 @@ private struct Login:Codable {
                     }
                     verified=confirmed
                     if let key=verificationKey{prefs.set(try JSONEncoder().encode(confirmed),forKey:key)}
-                    completion="\(uploads) uploaded · \(downloads) downloaded"
+                    completion=uploads+downloads==0 ? "":"\(uploads) uploaded · \(downloads) downloaded"
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
                     checkedPaths=completedPaths
                     if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
@@ -183,14 +183,6 @@ struct NasPanel:View {
     private var syncInfo:some View{
         SettingsInfo(title:"About sync",text:"Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.")
     }
-    private var lastSync:String{
-        guard let date=sync.last else{return "Never"}
-        let formatter=DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting=true
-        return formatter.string(from:date)
-    }
     @State private var credentials=false
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
@@ -198,7 +190,7 @@ struct NasPanel:View {
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
-                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);Text(lastSync)}
+                GridRow{Text("Last synced").foregroundStyle(TileInk.secondary);if let last=sync.last{Text("\(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}else{Text("Never")}}
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
         }label:{
             HStack{

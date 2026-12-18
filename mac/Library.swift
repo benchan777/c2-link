@@ -94,6 +94,20 @@ struct SessionPreview:View {
 actor PreviewCache{
     static let shared=PreviewCache()
     private var entries=[String:Recording]()
+    func usage()->String{
+        var bytes=0
+        for row in entries.values{
+            bytes += (row.watts.count+row.ticks.count+row.voltage.count+row.current.count)*MemoryLayout<Double>.stride
+        }
+        let size=ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.memory)
+        return "\(entries.count) cached previews · \(size) of sample data"
+    }
+    func localUsage()->String{
+        let paths=Set(UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? [])
+        let sizes=paths.compactMap{path in (try? URL(fileURLWithPath:path).resourceValues(forKeys:[.fileSizeKey]))?.fileSize}
+        let size=ByteCountFormatter.string(fromByteCount:Int64(sizes.reduce(0,+)),countStyle:.file)
+        return "\(sizes.count) local recordings · \(size)"
+    }
     func clear() -> Int {
         let count=entries.count
         entries.removeAll()
@@ -320,7 +334,9 @@ struct Library:View {
                     if nas.busy{ProgressView().controlSize(.small)}
                     Text(nas.busy || nas.completion.isEmpty ? nas.status:nas.completion+" · "+nas.status)
                     Spacer()
-                    if let last=nas.last{Text("Last sync "+last.formatted(date:.abbreviated,time:.standard))}
+                    let pending=rows.filter{!locked($0.id) && $0.samples>0 && !nas.synced($0.id,revision:$0.revision)}.count
+                    if pending>0{Text("\(pending) unverified").foregroundStyle(.orange)}
+                    if let last=nas.last{Text("Last sync \(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}
                 }.font(.callout).foregroundStyle(TileInk.secondary)
             }
         }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
@@ -359,9 +375,10 @@ struct Library:View {
         let sent=nas.synced(r.id,revision:r.revision)
         let sending=id != nil && nas.transferring==id
         let failure=id != nil && nas.failedID==id
-        let symbol=locked(r.id) ? "clock":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
+        let symbol=locked(r.id) ? "record.circle.fill":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
         let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync · "+(nas.last?.formatted() ?? ""):"Sync pending or unverified. Choose Sync now."
-        return Image(systemName:symbol).foregroundStyle(failure ? Color.orange:sent && !sending && !locked(r.id) ? Ink.efficiency:Color.secondary).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
+        let tint:Color=locked(r.id) ? Ink.efficiency:sending ? aqua:failure ? .red:sent ? Ink.efficiency:.orange
+        return Image(systemName:symbol).symbolEffect(.pulse,isActive:sending).foregroundStyle(tint).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
     private func recordingHeading(_ r:Recording)->some View{
         HStack(spacing:7){
@@ -388,7 +405,6 @@ struct Library:View {
                 Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
             }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
             Text(num(r.peak,2)+" W peak").foregroundStyle(aqua)
-            Text(num(r.charge,3)+" mAh").foregroundStyle(Ink.current)
             Spacer()
             Text(r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary).readingColumn(112)
         }
@@ -412,10 +428,10 @@ struct Library:View {
                 recordingStats(r)
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
             Sparkline(r:r).frame(width:preview,height:42)
-                .help(previewHelp(r))
+                .help(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
                 Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
-                Text(num(r.energy,6)+" Wh").bold().foregroundStyle(aqua).readingColumn(104)
+                Text(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(122)
             }
         }.contentShape(Rectangle())
         .onTapGesture(count:2){if editing==nil{expanded=expanded==r.id ? nil:r.id}}
@@ -469,7 +485,7 @@ struct Library:View {
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
-        }.card(tint:open ? aqua:.clear,verticalPadding:12)
+        }.card(tint:locked(r.id) ? Ink.efficiency:open ? aqua:.clear,verticalPadding:12)
         .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:editing==r.id ? 0.8:open ? 0.55:0),lineWidth:selected ? 2:1.5))
         .contextMenu{secondaryActions(r)}
         .padding(.bottom,open ? 12:0)

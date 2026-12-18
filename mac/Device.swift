@@ -23,7 +23,7 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
 
 struct MeterImportButton:View {
     var body:some View{
-        Button("Import recordings from meter storage…",systemImage:"square.and.arrow.down"){c2action(1)}
+        Button("Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
             .fixedSize()
             .help("Retrieve recordings made and saved on the C2 Pro itself. Connect via USB to copy them to this Mac. Both originals stay on the meter.")
     }
@@ -91,6 +91,8 @@ struct Preferences:View {
     @AppStorage("Appearance") var appearance=0
     @State private var clearing=false
     @State private var cacheStatus=""
+    @State private var usage=""
+    @State private var localUsage=""
 
     private func clearPreviews(){
         clearing=true
@@ -98,6 +100,7 @@ struct Preferences:View {
         Task{
             let count=await PreviewCache.shared.clear()
             cacheStatus=count==0 ? "Cache empty":count==1 ? "1 preview cleared":"\(count) previews cleared"
+            usage=await PreviewCache.shared.usage()
             clearing=false
         }
     }
@@ -111,7 +114,11 @@ struct Preferences:View {
     private var storage:some View{
         SettingsSection(title:"Storage",icon:"internaldrive"){
             HStack{
-                SettingTitle("Recording previews","Clear generated previews. Recordings and sync settings are kept.")
+                SettingTitle("Recording previews",usage).help("Clearing previews keeps recordings and sync settings.")
+                    .task{
+                        usage=await PreviewCache.shared.usage()
+                        localUsage=await PreviewCache.shared.localUsage()
+                    }
                 Spacer()
                 Text(cacheStatus).font(.caption).foregroundStyle(TileInk.secondary)
                 Button("Clear Cache",action:clearPreviews).disabled(clearing)
@@ -125,7 +132,7 @@ struct Preferences:View {
             }
             Divider()
             HStack{
-                SettingTitle("Local recordings","View sessions and imported USB files in Finder.")
+                SettingTitle("Local recordings",localUsage)
                 Spacer()
                 Button("Show in Finder"){
                     let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
@@ -144,7 +151,9 @@ struct Preferences:View {
             DisconnectPreference()
             Divider()
             HStack{
-                Text("Sample rate")
+                TimelineView(.periodic(from:.now,by:1)){_ in
+                    SettingTitle("Sample rate",num(c2metric(7,9),2)+" SPS requested · "+num(c2metric(7,3),2)+" SPS received")
+                }
                 Spacer()
                 RatePicker()
             }.help("Requested Bluetooth readings per second.")

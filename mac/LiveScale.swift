@@ -26,3 +26,28 @@ enum LiveScale:String,CaseIterable{
         return (lower,upper-lower<floorSpan ? lower+4*step:upper,step)
     }
 }
+
+struct PowerContract {
+    let fields:[String]
+    private func number(_ field:Int,_ prefix:String,_ suffix:String)->Double? {
+        let raw=fields[field]
+        guard raw.hasPrefix(prefix),raw.hasSuffix(suffix) else{return nil}
+        let text=String(raw.dropFirst(prefix.count).dropLast(suffix.count)).trimmingCharacters(in:.whitespaces)
+        guard text.range(of:#"^[0-9]+(?:\.[0-9]+)?$"#,options:.regularExpression) != nil,
+              let n=Double(text),n.isFinite,n>0 else{return nil}
+        return n
+    }
+    var volts:Double?{number(4,"FIX:","V")}
+    var amps:Double?{number(5,"","A")}
+    var limit:Double?{
+        guard let v=volts,let a=amps,(v*a).isFinite else{return nil}
+        return v*a
+    }
+    var standard:String{fields[0].hasPrefix("PD") ? "USB PD "+String(fields[0].dropFirst(2)):fields[0]}
+    var reported:String{number(1,"","W").map{String(format:"%.6g W",$0)} ?? fields[1]}
+    var voltage:String{volts.map{String(format:"Fixed %.1f V",$0)} ?? fields[4]}
+    var current:String{amps.map{String(format:"%.2f A",$0)} ?? fields[5]}
+    var profile:String{fields[3].replacingOccurrences(of:"POS:",with:"Profile ")}
+    var source:String{fields[2].replacingOccurrences(of:"SRC:",with:"")}
+    var summary:String{[standard,voltage,current].filter{$0 != "—" && !$0.isEmpty}.joined(separator:" · ")}
+}
