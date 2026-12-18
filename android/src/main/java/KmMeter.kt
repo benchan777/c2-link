@@ -8,6 +8,12 @@ import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +32,7 @@ import org.json.*
 
 internal object KmBridge {
     init { System.loadLibrary("kmphone") }
+    external fun restore(input:ByteArray,legacy:Boolean):ByteArray
     external fun read(fd:Int,key:String,raw:Boolean,blocks:Boolean,monitor:KmProgress):ByteArray
 }
 internal class KmProgress {
@@ -37,7 +44,7 @@ internal class KmProgress {
         return !cancelled
     }
 }
-internal data class KmEntry(val key:String,val name:String,val n:Int,val ms:Long)
+internal data class KmEntry(val key:String,val name:String,val n:Int,val ms:Long,val energy:Double)
 internal fun kmDevices(context:Context):List<UsbDevice> = runCatching {
     context.getSystemService(UsbManager::class.java).deviceList.values.filter{
         it.vendorId==0x5fc9 && it.productId==0x63
@@ -50,14 +57,23 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     private val folder=File(app.filesDir,"km003c")
     private var awaiting:UsbDevice?=null
     private var selected:UsbDevice?=null
-    private var generation=0
+    @Volatile private var generation=0
     internal var devices by mutableStateOf(kmDevices(app))
     internal var catalog by mutableStateOf(emptyList<KmEntry>())
     internal var progress by mutableStateOf<KmProgress?>(null)
     internal var status by mutableStateOf("Connect the HID/PC port with a USB data cable.")
     internal var reports by mutableStateOf(emptyList<String>())
-    internal var files by mutableStateOf(emptyList<File>())
-    internal var export:File?=null
+    private val prefs=app.getSharedPreferences("c2",0)
+    private val dir=Exports.folder(app)
+    internal var last by mutableStateOf<File?>(null)
+    internal var batch by mutableStateOf("")
+    internal var position by mutableIntStateOf(0)
+    internal var total by mutableIntStateOf(0)
+    internal var version by mutableIntStateOf(0)
+    internal fun saved(e:KmEntry):File? {
+        val name=prefs.getString("km.entry:"+e.key,null)?:return null
+        return File(dir,name).takeIf{it.isFile && it.isKm}
+    }
     private fun log(s:String){
         status=s
         reports=(listOf("${SystemClock.elapsedRealtime()} ms · $s")+reports).take(100)
@@ -82,13 +98,24 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         },Context.RECEIVER_NOT_EXPORTED)
-        reload()
+        viewModelScope.launch {
+            for(old in folder.listFiles().orEmpty().filter{it.name.matches(Regex("[0-9a-f]{64}"))}){
+                val marker="km.upgraded."+old.name
+                if(prefs.getBoolean(marker,false))continue
+                try{
+                    withContext(Dispatchers.IO){
+                        val raw=File(old,"KM003C.json")
+                        val data=KmStore.restore(raw.readBytes(),true)
+                        KmStore.install(dir,prefs,data,date=old.lastModified())
+                        prefs.edit().putBoolean(marker,true).apply()
+                    }
+                    version++
+                }catch(ex:Exception){log("Upgrade failed · original preserved")}
+                catch(ex:LinkageError){log("Upgrade requires native KM003C support")}
+            }
+        }
     }
     override fun onCleared(){generation++;progress?.cancelled=true;app.unregisterReceiver(receiver)}
-    fun reload(){
-        files=folder.listFiles()?.filter{it.isDirectory && it.name.matches(Regex("[0-9a-f]{64}"))}
-            ?.sortedByDescending{it.lastModified()}.orEmpty()
-    }
     fun scan(){
         devices=kmDevices(app)
         val d=devices.singleOrNull()
@@ -112,147 +139,180 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             return KmBridge.read(connection.fileDescriptor,e?.key.orEmpty(),true,blocks,p)
         }finally{connection.close()}
     }
-    internal fun read(e:KmEntry?){
+    internal fun read(selection:List<KmEntry>?){
         val d=selected ?: return
-        if(progress!=null || (e!=null && e !in catalog))return
+        if(progress!=null || selection?.any{it !in catalog}==true)return
         val token=generation
         val p=KmProgress()
-        progress=p
-        val started=SystemClock.elapsedRealtime()
-        log(if(e==null)"Checking catalog" else "Downloading")
+        progress=p;last=null;position=0;total=selection?.size?:0
         viewModelScope.launch{
+            var imported=0
+            var failed=0
             try{
-                val bytes=try{withContext(Dispatchers.IO){attempt(d,e,p,e!=null)}}
-                catch(ex:IOException){
-                    if(e==null || p.cancelled || listOf("KM_TIMEOUT|","KM_REFUSED|").none{ex.message.orEmpty().contains(it)})throw ex
-                    log("Retrying once from the beginning")
-                    delay(1000)
-                    withContext(Dispatchers.IO){attempt(d,e,p,false)}
-                }
-                if(token!=generation || p.cancelled || !attached(d))throw IOException()
-                if(e==null){
-                    val list=JSONArray(String(bytes,Charsets.UTF_8))
+                if(selection==null){
+                    log("Checking catalog")
+                    val bytes=withContext(Dispatchers.IO){attempt(d,null,p,false)}
+                    if(token!=generation || p.cancelled || !attached(d))throw IOException()
+                    val list=JSONArray(bytes.decodeToString())
                     catalog=List(list.length()){
                         val m=list.getJSONObject(it)
-                        KmEntry(m.getString("key"),m.getString("name"),m.getInt("count"),m.getLong("ms"))
+                        val key=m.getString("key")
+                        val energy=java.nio.ByteBuffer.wrap(ByteArray(4){j->key.substring(64+j*2,66+j*2).toInt(16).toByte()})
+                            .order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+                        KmEntry(key,m.getString("name"),m.getInt("count"),m.getLong("ms"),kotlin.math.abs(energy.toDouble())/1e6)
                     }
                     log(if(catalog.isEmpty())"No recordings on meter" else "${catalog.size} recordings on meter")
-                }else{
-                    log("Checking recording")
-                    val tmp=File(folder,"."+UUID.randomUUID())
+                    return@launch
+                }
+                for((i,e) in selection.withIndex()){
+                    if(p.cancelled || token!=generation)break
+                    if(saved(e)!=null)continue
+                    position=i;batch="${i+1} of $total"
+                    p.done=0;p.count=e.n
+                    val start=SystemClock.elapsedRealtime()
+                    log("Downloading · ${e.n} samples")
                     try{
-                        val dest=withContext(Dispatchers.IO){
-                            val data=JSONObject(String(bytes,Charsets.UTF_8))
-                            require(e.key==data.getString("key"))
-                            val signed=data.getString("signed").toByteArray()
-                            val id=MessageDigest.getInstance("SHA-256").digest(signed).joinToString(""){"%02x".format(it)}
-                            check(tmp.mkdirs())
-                            File(tmp,"KM003C.json").writeBytes(signed)
-                            File(tmp,"name").writeText(e.name)
-                            if(e.ms>0){
-                                File(tmp,"Processed.csv").writeText(data.getString("csv"))
-                                File(tmp,"Original.csv").writeText(data.getString("original"))
-                                for(k in listOf("events","uncertain"))File(tmp,k).writeText(data.getJSONArray(k).toString())
-                            }
-                            File(folder,id)
+                        val bytes=try{withContext(Dispatchers.IO){attempt(d,e,p,true)}}
+                        catch(ex:IOException){
+                            if(p.cancelled || listOf("KM_TIMEOUT|","KM_REFUSED|").none{ex.message.orEmpty().contains(it)})throw ex
+                            log("Retrying once from the beginning")
+                            delay(1000)
+                            withContext(Dispatchers.IO){attempt(d,e,p,false)}
                         }
-                        if(token!=generation || p.cancelled || !attached(d))throw IOException()
-                        if(!dest.exists())check(tmp.renameTo(dest))
-                        reload()
-                        log("Saved locally · ${e.n} samples · ${SystemClock.elapsedRealtime()-started} ms")
-                    }finally{tmp.deleteRecursively()}
+                        log("Checking recording")
+                        last=withContext(Dispatchers.IO){
+                            val data=JSONObject(bytes.decodeToString())
+                            require(data.getString("key")==e.key)
+                            KmStore.install(dir,prefs,data){!p.cancelled && token==generation && attached(d)}
+                        }
+                        version++;imported++
+                        val elapsed=maxOf(1,SystemClock.elapsedRealtime()-start)
+                        log("Verified ${e.n} samples · $elapsed ms · ${e.n*16/elapsed} KB/s")
+                    }catch(ex:CancellationException){throw ex}
+                    catch(ex:Exception){
+                        if(p.cancelled || token!=generation)break
+                        failed++
+                        val tag=listOf("KM_TIMEOUT","KM_REFUSED","KM_STALE").firstOrNull{ex.message.orEmpty().contains(it)} ?: ex.javaClass.simpleName
+                        log("Transfer failed · $tag")
+                        if(tag=="KM_STALE" || !attached(d)){catalog=emptyList();break}
+                    }
                 }
+                log((if(p.cancelled)"Cancelled · " else "")+"$imported imported · ${total-imported-failed} skipped · $failed failed"+if(failed>0)" · Refresh and reselect" else "")
             }catch(ex:CancellationException){throw ex}
-            catch(ex:LinkageError){log("Native USB support unavailable on this device")}
-            catch(ex:Exception){
-                if(token==generation){
-                    catalog=emptyList()
-                    val tag=listOf("KM_TIMEOUT","KM_REFUSED","KM_STALE").firstOrNull{ex.message.orEmpty().contains(it)} ?: ex.javaClass.simpleName
-                    log(if(p.cancelled)"Cancelled" else "$tag · Check USB access, close other meter apps and refresh.")
-                }
-            }finally{progress=null}
+            catch(ex:LinkageError){log("Native USB support unavailable")}
+            catch(ex:Exception){log(if(p.cancelled)"Cancelled" else "Catalog unavailable · Check cable and close other meter apps")}
+            finally{progress=null;batch=""}
         }
     }
 }
 
-@Composable internal fun KmScreen(h:Home,close:()->Unit){
-    val m=remember(h){ViewModelProvider(h)[KmModel::class.java]}
-    var graph by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
-    var deleting by remember{mutableStateOf<File?>(null)}
-    var diagnostics by remember{mutableStateOf(false)}
+@Composable internal fun KmExport(h:Home,f:File){
     val scope=rememberCoroutineScope()
-    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")){uri->
-        val src=m.export
-        m.export=null
-        if(uri!=null && src!=null)scope.launch{
+    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        if(uri!=null)scope.launch{
             try{
                 withContext(Dispatchers.IO){
                     val out=h.contentResolver.openOutputStream(uri,"wt") ?: throw IOException()
-                    out.use{src.inputStream().use{input->input.copyTo(it)}}
+                    out.use{File(f.kmFolder,"KM003C.json").inputStream().use{input->input.copyTo(it)}}
                 }
-                h.say("Export saved")
+                h.say("JSON saved")
             }catch(ex:Exception){
                 runCatching{android.provider.DocumentsContract.deleteDocument(h.contentResolver,uri)}
-                h.say("Unable to save export")
+                h.say("Unable to save JSON")
             }
         }
     }
-    LaunchedEffect(m){m.scan();m.reload()}
-    SettingsPage("KM003C · USB",{if(graph.isEmpty())close() else graph=""}){
-        if(graph.isNotEmpty()){
-            Viewer(h,File(graph)){graph=""}
-            return@SettingsPage
+    TextButton({launcher.launch("KM003C.json")}){Text("Export signed JSON")}
+}
+
+@Composable internal fun KmDiagnostics(h:Home,close:()->Unit){
+    val m=remember(h){ViewModelProvider(h)[KmModel::class.java]}
+    val report=m.reports.joinToString("\n")
+    val clipboard=LocalClipboardManager.current
+    SettingsPage("KM003C diagnostics",close){
+        Row{
+            TextButton({clipboard.setText(AnnotatedString(report))}){Text("Copy report")}
+            TextButton({h.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report),"Share diagnostics"))}){Text("Share")}
+            TextButton({m.reports=emptyList()}){Text("Clear log")}
         }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            item{
-                Text(m.status)
-                val p=m.progress
-                if(p!=null){
-                    var done by remember(p){mutableIntStateOf(0)}
-                    LaunchedEffect(p){while(true){done=p.done;delay(120)}}
-                    if(p.count>0)Text("$done / ${p.count} samples")
-                    TextButton({p.cancelled=true}){Text("Cancel transfer")}
-                }else if(m.devices.isEmpty())TextButton({m.scan()}){Text("Scan USB")}
-                else m.devices.forEach{d->
-                    FilledTonalButton({m.choose(d)}){Text("Check KM003C · USB ${d.deviceId}")}
-                }
+        Text(report.ifEmpty{"No transfers this session."},Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable internal fun KmScreen(h:Home,close:()->Unit){
+    val m=remember(h){ViewModelProvider(h)[KmModel::class.java]}
+    var sort by rememberSaveable{mutableIntStateOf(0)}
+    var selected by rememberSaveable{mutableStateOf(listOf<String>())}
+    val scroll=rememberLazyListState()
+    val entries=remember(m.catalog,sort){
+        val list=m.catalog.filter{it.n>0}
+        when(sort){
+            1->list.sortedByDescending{(it.n-1)*it.ms}
+            2->list.sortedByDescending{it.energy}
+            else->list.sortedBy{it.name}
+        }
+    }
+    val busy=m.progress!=null
+    LaunchedEffect(m){m.scan()}
+    LaunchedEffect(entries){selected=selected.filter{k->entries.any{it.key==k}}}
+    SettingsPage("Import meter recordings",close){
+        Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
+            Line{
+                Text("KM003C · "+if(m.devices.isEmpty())"Disconnected" else "USB connected",Modifier.weight(1f))
+                TextButton({h.routes.show("C2 slots")},enabled=!busy){Text("C2 Pro")}
             }
-            items(m.catalog){e->
-                Card(Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(12.dp)){
-                        Text(e.name)
-                        Text("${e.n} samples · "+if(e.ms>0)"${e.ms/1000}s interval · "+Engine.duration(maxOf(0,e.n-1)*e.ms) else "Unknown interval · JSON only")
-                        Button({m.read(e)},enabled=m.progress==null && e.n>0){Text("Import")}
+            if(!busy){
+                if(m.devices.isEmpty())TextButton({m.scan()}){Text("Scan USB")}
+                else m.devices.forEachIndexed{i,d->
+                    TextButton({selected=emptyList();m.choose(d)}){
+                        Text(if(m.devices.size>1)"Check meter ${i+1}" else if(entries.isEmpty())"Check recordings" else "Refresh")
                     }
                 }
             }
-            item{Text("Saved locally · Excluded from sync",style=MaterialTheme.typography.titleMedium)}
-            items(m.files,key={it.name}){dir->
-                Card(Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(12.dp)){
-                        Text(remember(dir){runCatching{File(dir,"name").readText()}.getOrDefault("KM003C")})
-                        Text("Imported "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(dir.lastModified())))
-                        Row(Modifier.horizontalScroll(rememberScrollState())){
-                            val csv=File(dir,"Processed.csv")
-                            if(csv.isFile){
-                                Button({graph=csv.path}){Text("Graph")}
-                                TextButton({m.export=csv;launcher.launch("KM003C.csv")}){Text("CSV")}
+            Text(m.status,style=MaterialTheme.typography.bodySmall)
+            val p=m.progress
+            if(p!=null){
+                var done by remember(p){mutableIntStateOf(0)}
+                LaunchedEffect(p){while(true){done=p.done;delay(120)}}
+                if(m.batch.isNotEmpty()){
+                    Text("${m.batch} · $done / ${p.count} samples")
+                    LinearProgressIndicator(progress={((m.position+done.toFloat()/maxOf(1,p.count))/maxOf(1,m.total)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+                }
+                TextButton({p.cancelled=true}){Text("Cancel transfer")}
+            }else{
+                Row(Modifier.horizontalScroll(rememberScrollState())){
+                    if(entries.isNotEmpty()){
+                        TextButton({sort=(sort+1)%3}){Text(listOf("Name","Duration","Meter Wh")[sort]+" ▾")}
+                        TextButton({selected=if(selected.size==entries.size)emptyList() else entries.map{it.key}}){Text(if(selected.size==entries.size)"Clear" else "Select all")}
+                        FilledTonalButton({m.read(if(selected.isEmpty())entries else entries.filter{it.key in selected});selected=emptyList()}){
+                            Text(if(selected.isEmpty())"Import all new" else "Import (${selected.size})")
+                        }
+                    }
+                }
+                m.last?.takeIf{it.exists()}?.let{last->TextButton({h.routes.graph(last)}){Text(if(last.jsonOnly)"Export JSON" else "Open graph")}}
+            }
+            LazyColumn(Modifier.weight(1f),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)){
+                items(entries){e->
+                    val saved=remember(e,m.version,Synology.last){m.saved(e)}
+                    val checked=e.key in selected
+                    fun toggle(){selected=if(checked)selected-e.key else selected+e.key}
+                    Card(Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onLongClick={toggle()},onClick={
+                        if(selected.isNotEmpty())toggle() else if(saved!=null)h.routes.graph(saved) else toggle()
+                    })){
+                        Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                            if(selected.isNotEmpty())Checkbox(checked,{toggle()},enabled=!busy)
+                            Column(Modifier.weight(1f)){
+                                Text(e.name+(if(saved!=null)" · ✓ Imported" else ""),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text("%,d samples · %ds · %s".format(e.n,e.ms/1000,if(e.ms>0)Engine.duration((e.n-1)*e.ms) else "JSON only"),style=MaterialTheme.typography.bodySmall)
+                                Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelSmall)
                             }
-                            TextButton({m.export=File(dir,"KM003C.json");launcher.launch("KM003C.json")}){Text("JSON")}
-                            TextButton({deleting=dir}){Text("Delete")}
+                            if(selected.isEmpty())FilledTonalButton({if(saved==null)m.read(listOf(e)) else h.routes.graph(saved)},enabled=!busy){Text(if(saved!=null)"Open" else "Import")}
                         }
                     }
                 }
             }
-            item{
-                TextButton({diagnostics=!diagnostics}){Text("USB diagnostics")}
-                if(diagnostics)androidx.compose.foundation.text.selection.SelectionContainer{Text(m.reports.joinToString("\n"))}
-            }
+            TextButton({close();h.history()}){Text("Open Recordings")}
         }
-    }
-    deleting?.let{dir->
-        AlertDialog({deleting=null},title={Text("Delete local recording?")},text={Text("The meter copy stays on the device.")},
-            confirmButton={TextButton({if(!dir.deleteRecursively())h.say("Could not delete recording");m.reload();deleting=null}){Text("Delete")}},
-            dismissButton={TextButton({deleting=null}){Text("Cancel")}})
     }
 }

@@ -1,4 +1,4 @@
-# Recording sync for C2 Link 2.15
+# Recording sync for C2 Link 2.18
 
 ## First connection
 
@@ -24,7 +24,15 @@ Open connection details for the last sync time and up to five recent results fro
 
 ## Interchange
 
-Each root object uses `c2link-v1-<uuid>-<sha256>.bin`. Its content is a UTF-8 header line `C2LINK1 capture <file-modification-time-ms>` or `C2LINK1 usb 0`, LF, then the original CSV. This preserves Wh, Ah, elapsed milliseconds and sample precision without reintegration. USB has no trusted wall clock, so the receiving device may show the import date. Separate meter display totals are local metadata.
+### POWER-Z KM003C
+
+Version 2.18 includes KM003C imports from 2.17 and later in the same optional sync as C2 Pro recordings. Update both clients. With automatic sync enabled these recordings are eligible on the next pass. A synced deletion removes the library entry on other devices. It leaves meter memory intact. Favorites and notes stay local.
+
+Each KM003C object uses `c2link-v1-<uuid>-<sha256>.km` at the root. The archive contains ASCII `C2KM1`, LF, the 48-byte catalog entry including the meter filename and totals, then the original 16-byte signed samples. The UUID is the first 16 bytes of SHA-256 of the entire archive. Two imports with identical metadata and samples have the same ID regardless of device or import time. Clients verify the checksum, ID and sample count and reconstruct both graph views and exports locally. The displayed import time can differ between devices.
+
+### C2 Pro
+
+Each C2 Pro root object uses `c2link-v1-<uuid>-<sha256>.bin`. Its content is a UTF-8 header line `C2LINK1 capture <file-modification-time-ms>` or `C2LINK1 usb 0`, LF, then the original CSV. This preserves Wh, Ah, elapsed milliseconds and sample precision without reintegration. USB has no trusted wall clock, so the receiving device may show the import date. Separate meter display totals are local metadata.
 
 Captured files have persistent random IDs. For onboard imports, SHA-256 covers `C2USB1` and each line of integer nanovolts, nanoamps and elapsed milliseconds separated by commas, with LF after each line. The first 16 digest bytes form the UUID. This ignores slot, file name and import time. Two different USB runs with exactly the same measured sequence and timing cannot be distinguished. Keep a separate CSV if that distinction matters. An ordinary live recording with the same readings has a different identity.
 

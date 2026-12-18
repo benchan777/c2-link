@@ -31,7 +31,7 @@ private val indexName = Regex("c2link-deletions-v1-[0-9a-f]{64}[.]idx")
 private const val PREFIX = "c2link-v1-"
 private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 private val managed =
-    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
+    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|km|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
 
 private fun String.hashPart() = substringAfterLast('-').substringBefore('.')
 
@@ -166,7 +166,7 @@ internal class RecordingSync(
 
     // Keep recordings in the root and route only recognized helpers into metadata.
     private class LibraryFolder(val store: SyncFolder) : SyncFolder {
-        fun helper(n: String) = indexName.matches(n) || (managed.matches(n) && !n.endsWith(".bin"))
+        fun helper(n: String) = indexName.matches(n) || (managed.matches(n) && !n.endsWith(".bin") && !n.endsWith(".km"))
 
         fun path(n: String) = if (helper(n)) "$METADATA_DIR/$n" else n
 
@@ -212,7 +212,7 @@ internal class RecordingSync(
         val stale = mutableListOf<String>()
         var titleBytes = 0L
         for ((id, files) in groups) {
-            if (id in archived || id in markers || files.count { it.endsWith(".bin") } != 1) continue
+            if (id in archived || id in markers || files.count { it.endsWith(".bin") || it.endsWith(".km") } != 1) continue
             val titles = files.filter { it.endsWith(".name") }
             if (titles.size < 2) continue
             val winner = titles.max()
@@ -310,6 +310,7 @@ internal class RecordingSync(
                     if (!locked(id)) {
                         if (file(id).exists() && !file(id).delete())
                             throw NasError("Could not remove a deleted recording from the phone.")
+                        if(file(id).isKm)file(id).kmFolder.deleteRecursively()
                         app.setTitle(id,"")
                         ledger
                             .edit()
@@ -329,7 +330,7 @@ internal class RecordingSync(
                 ledger.edit().putBoolean("delete.$id", true).apply()
                 continue
             }
-            val recordings = names.filter { it.endsWith(".bin") }
+            val recordings = names.filter { it.endsWith(".bin") || it.endsWith(".km") }
             if (recordings.size > 1)
                 throw NasError("Conflicting copies of one recording. Both preserved.")
             val remoteData = recordings.singleOrNull()
@@ -341,8 +342,9 @@ internal class RecordingSync(
                     val stamp=app.stamp(f)
                     val bytes = app.encode(id,f)
                     if(app.stamp(f)!=stamp || main{locked(id)}) continue
-                    val key = "$PREFIX$id-${bytes.digest()}.bin"
+                    val key = "$PREFIX$id-${bytes.digest()}" + if(f.isKm)".km" else ".bin"
                     if (remoteData != null) {
+                        verify(f.isKm==remoteData.endsWith(".km"))
                         verify(CsvWire.equivalent(id,bytes,remote.checked(remoteData)))
                     } else if (!deleted(id)) { remote.publish(key, bytes); uploads++ }
                     if (!deleted(id)) ledger.edit().putString("data.$id", remoteData ?: key).putString("stamp.$id",stamp).apply()
@@ -350,6 +352,11 @@ internal class RecordingSync(
             } else if (remoteData != null) {
                 val bytes = remote.checked(remoteData)
                 checkActive()
+                if(remoteData.endsWith(".km")){
+                    app.installKm(id,bytes){checkActive();main{!locked(id) && !deleted(id)}}
+                    downloads++
+                    ledger.edit().putString("data.$id",remoteData).putString("stamp.$id",app.stamp(f)).apply()
+                }else{
                 val decoded=CsvWire.decode(id,bytes)
                 val tmp=File.createTempFile("sync-",".part",f.parentFile)
                 try {
@@ -362,13 +369,14 @@ internal class RecordingSync(
                         }
                     }
                 } finally { tmp.delete() }
+                }
             } else continue
             if (deleted(id) || uploadOnly) continue
             checkActive()
             // Only an original may backfill a legacy recording. Never promote a download date.
             val origin=names.filter{it.endsWith(".origin")}.minOrNull()
             val prefs=app.prefs
-            if(f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
+            if(!f.isKm && f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
                 val kind=prefs.localKind(f)
                 val info=if(origin!=null){
                     val cached=prefs.capture(f)

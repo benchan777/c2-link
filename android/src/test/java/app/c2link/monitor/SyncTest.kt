@@ -37,6 +37,27 @@ class SyncTest {
             prefs.edit().putString("meter:"+f.name,"usb").commit()
         }
     }
+    @Test fun kmArchiveSync(){
+        val wire="C2KM1\n".toByteArray()+ByteArray(64).apply{this[18]=1}
+        val uuid="0c3ac6ce-6d57-ba10-7c97-ac3453d67b49"
+        assertEquals(uuid,KmStore.id(wire))
+        assertTrue(runCatching{KmStore.id(wire.copyOf(69))}.isFailure)
+        val data=org.json.JSONObject().put("wire",wire.joinToString(""){"%02x".format(it)})
+            .put("key","fixture").put("signed","{}").put("original",csv.decodeToString())
+            .put("csv",csv.decodeToString()).put("events",org.json.JSONArray()).put("uncertain",org.json.JSONArray())
+        val a=Client("km1");val b=Client("km2");val folder=Folder()
+        for(client in listOf(a,b)){
+            KmStore.install(client.store.dir,client.prefs,data)
+            client.sync.run(folder)
+        }
+        assertArrayEquals(wire,folder.blobs.values.single())
+        assertTrue(folder.blobs.keys.single().endsWith(".km"))
+        a.store.setTitle(uuid,"Meter");a.sync.rename(uuid);a.sync.run(folder);b.sync.run(folder)
+        assertEquals("Meter",b.store.recordingName(uuid))
+        val local=b.store.file(uuid)
+        assertTrue(a.sync.deleteLocal(uuid));a.sync.run(folder);b.sync.run(folder)
+        assertFalse(local.exists() || local.kmFolder.exists())
+    }
     @Test fun golden(){
         assertEquals(id,CsvWire.validate(csv,true))
         val bytes=CsvWire.encode(id,Packet(true,0,csv))

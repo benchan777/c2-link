@@ -1,16 +1,18 @@
-# C2 Link · macOS and Android 2.17
+# C2 Link · macOS and Android 2.18
 
 C2 Link reads the Alientek C2 Pro over Bluetooth and imports its two offline recording slots over USB. It also imports completed POWER-Z KM003C recordings over USB. Each platform writes the same seven-column ATK-C CSV format. Install the ZIP for Apple Silicon or the APK for Android from Releases.
 
 ## POWER-Z KM003C recordings
 
 1. Finish recording on the KM003C. Connect its **HID/PC** port using a USB data cable and close any other meter app.
-2. Open **Recordings → KM003C**. Choose the meter if more than one is attached. On Android tap **Check KM003C** to request access when needed.
-3. Select **Import**. After validation the local copy appears under **Saved locally**. The original stays on the meter. You can disconnect it and reopen the graph, export a file or delete the local copy.
+2. In **Recordings**, open the USB importer. Choose the KM003C if multiple meters are connected. On Android, use **Check recordings** to grant USB access when requested. The C2 Pro slot importer remains available.
+3. Sort by filename, duration or meter Wh. Import one entry, select a batch or use **Import all new**. Entries already in the library are skipped. Cancellation keeps verified imports. Originals stay on the meter. Open saved sessions in **Recordings** even after unplugging the meter.
 4. Compare **Processed** with **Original magnitudes** in the graph. Android places the switch under Viewer options. Raw/Smooth controls line rendering separately. Processing estimates total throughput across resets and temporary counter drops. An uncertain event means the true increment is unknown. These estimates cannot recover missing measurements.
 5. **CSV** always uses the processed values. **JSON** preserves signed samples, direction and the independent meter totals. Those totals can differ from the last sample. The graph uses elapsed time because the meter does not supply a capture date. Unknown intervals allow JSON export only.
 
-KM003C imports are local and separate from C2 Pro sync, library merges and live Bluetooth monitoring. The KM003C USB diagnostics show transfer status and counts. If a transfer fails, reconnect, refresh the catalog and select the entry again.
+C2 Link 2.18 adds existing 2.17 KM003C imports to Recordings on startup and retains the original files. If you use [Synology sync](docs/synology.md), the next sync includes these imports and new ones, including original signed readings. Turn off automatic sync before upgrading if you want to keep them local. Update both devices for KM003C support. Bluetooth monitoring and the two onboard slots remain specific to the C2 Pro.
+
+Find KM003C USB diagnostics in Settings. If a transfer fails, reconnect, refresh the catalog and select the entry again. The session log includes timing, sample counts and retry or failure details and omits measurements.
 
 ## Monitor and recording viewer
 

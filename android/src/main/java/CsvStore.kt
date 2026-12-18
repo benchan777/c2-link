@@ -77,7 +77,7 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
             if(id==null || prefs.getString("stamp:$key",null)!=stamp){
                 val usb=prefs.contains("meter:"+f.name) || prefs.getBoolean("usb:$key",false)
                 if(usb && f.length()>MAX_SYNC_BYTES)throw NasError("USB recording exceeds 16 MiB.")
-                id=if(usb)CsvWire.validate(f.readBytes(),true)!! else UUID.randomUUID().toString()
+                id=if(f.isKm)KmStore.id(KmStore.packet(f)) else if(usb)CsvWire.validate(f.readBytes(),true)!! else UUID.randomUUID().toString()
                 check(prefs.edit().putString(key,id).putString("stamp:$key",stamp).putBoolean("usb:$key",usb)
                     .putLong("time:$key",f.lastModified()).commit())
             }
@@ -89,6 +89,7 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
     }
     fun encode(id:String,f:File):ByteArray {
         val key="sync:"+f.name
+        if(f.isKm)return KmStore.packet(f).also{require(KmStore.id(it)==id)}
         return CsvWire.encode(id,Packet(prefs.getBoolean("usb:$key",false),prefs.getLong("time:$key",0),f.readBytes()))
     }
     fun install(id:String,tmp:File,p:Packet){
@@ -100,6 +101,11 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
         check(!f.exists() && tmp.renameTo(f))
         if(p.usb)prefs.edit().putString("usbMatch:$id",f.name).apply()
         files[id]=f
+    }
+    fun installKm(id:String,bytes:ByteArray,allowed:()->Boolean){
+        require(KmStore.id(bytes)==id)
+        val data=KmStore.restore(bytes)
+        files[id]=KmStore.install(dir,prefs,data,id,allowed=allowed)
     }
     fun recordingName(id:String)=prefs.getString("label:"+file(id).name,"").orEmpty()
     fun setTitle(id:String,name:String){prefs.edit().putString("label:"+file(id).name,name.ifEmpty{null}).apply()}
@@ -129,6 +135,7 @@ internal fun SharedPreferences.capture(f:File):CaptureOrigin?{
 }
 
 internal fun SharedPreferences.localKind(f:File):String=when{
+    f.isKm->"KM003C"
     contains("meter:"+f.name)||getBoolean("usb:sync:"+f.name,false)->"USB"
     f.name.startsWith("C2-Import-")->"CSV"
     f.name.startsWith("C2-Merged-")->"Merged"
@@ -136,4 +143,4 @@ internal fun SharedPreferences.localKind(f:File):String=when{
     else->"BLE"
 }
 
-internal fun SharedPreferences.recorded(f:File)=capture(f)?.start?:Review.start(f).time
+internal fun SharedPreferences.recorded(f:File)=if(f.isKm)f.lastModified() else capture(f)?.start?:Review.start(f).time

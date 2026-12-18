@@ -319,7 +319,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 }
 
 @Composable internal fun Viewer(h:Home,file:File,back:()->Unit){
-    val km=file.parentFile?.parentFile==File(h.filesDir,"km003c")
+    val km=file.isKm || file.parentFile?.parentFile==File(h.filesDir,"km003c")
     var alternate by remember(file){mutableStateOf<Series?>(null)}
     var events by remember(file){mutableStateOf(emptySet<Int>())}
     var uncertain by remember(file){mutableStateOf(emptySet<Int>())}
@@ -329,7 +329,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     LaunchedEffect(file){
         try{
             if(km){
-                val dir=file.parentFile
+                val dir=if(file.isKm)file.kmFolder else file.parentFile
                 alternate=withContext(Dispatchers.IO){
                     val raw=File(dir,"Original.csv")
                     Series.load(raw,h.cacheDir,raw.length()).apply{knownCadence=true}

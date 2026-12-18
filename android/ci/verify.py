@@ -34,7 +34,7 @@ required = {b"Lapp/c2link/monitor/KmBridge;", b"Lapp/c2link/monitor/KmProgress;"
 with zipfile.ZipFile(apk) as archive:
     for abi in ("arm64-v8a", "x86_64", "armeabi-v7a", "x86"):
         lib = archive.read(f"lib/{abi}/libkmphone.so")
-        if lib[:4] != b"\x7fELF" or b"Java_app_c2link_monitor_KmBridge_read" not in lib:
+        if lib[:4] != b"\x7fELF" or b"Java_app_c2link_monitor_KmBridge_read" not in lib or b"Java_app_c2link_monitor_KmBridge_restore" not in lib:
             sys.exit(f"Missing KM003C bridge for {abi}")
         wide = lib[4] == 2
         offset = struct.unpack_from("<Q" if wide else "<I", lib, 32 if wide else 28)[0]

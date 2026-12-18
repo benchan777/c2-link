@@ -356,15 +356,17 @@ class HomeTest {
         capture("six")
     }
     @Test fun kmLocalViewer(){
-        val dir=File(ui.activity.filesDir,"km003c/"+"a".repeat(64))
+        val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
+        val dir=f.kmFolder
         check(dir.mkdirs())
         try {
-            File(dir,"name").writeText("Fixture")
+            File(dir,"wire").writeBytes(ByteArray(70).apply{this[23]=10})
+            ui.activity.prefs.edit().putString("km.name:"+f.name,"Fixture").commit()
             File(dir,"events").writeText("[1]")
             File(dir,"uncertain").writeText("[]")
             for(name in listOf("Original","Processed")){
                 val energy=if(name=="Original")"0.001400" else "0.004200"
-                val csv=File(dir,"$name.csv")
+                val csv=if(name=="Processed")f else File(dir,"$name.csv")
                 csv.writeText("Voltage(V),Current(A),Power(W),Resistance(R),Energy(Wh),Capacity(Ah),Time(ms)\r\n5,1,5,5,0,0,0\r\n5,1,5,5,$energy,0.000840,10000\r\n")
                 val series=Series.load(csv,ui.activity.cacheDir,csv.length())
                 series.knownCadence=true
@@ -373,9 +375,8 @@ class HomeTest {
                 assertEquals("$energy Wh",series.wh(1))
             }
             tap("Recordings")
-            tap("KM003C · Local USB recordings")
             await("Fixture")
-            tap("Graph")
+            ui.onNodeWithContentDescription("Inspect graph").performClick()
             await("Processed counters")
             ui.onNodeWithContentDescription("Viewer options").performClick()
             tap("Show original magnitudes")
@@ -383,6 +384,6 @@ class HomeTest {
             ui.onNodeWithContentDescription("Viewer options").performClick()
             tap("Use processed counters")
             await("Processed counters")
-        } finally {dir.deleteRecursively()}
+        } finally {dir.deleteRecursively();f.delete()}
     }
 }

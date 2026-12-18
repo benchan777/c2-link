@@ -127,6 +127,7 @@ internal object Synology {
     }
     fun delete(f:File):Boolean{
         if(!deleteRecording(f))return false
+        if(f.isKm)f.kmFolder.deleteRecursively()
         File(f.path+".joins").delete()
         return true
     }

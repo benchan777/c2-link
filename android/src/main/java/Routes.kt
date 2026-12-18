@@ -49,7 +49,7 @@ class Routes {
     var scan by mutableStateOf("")
     fun notice(s:String){message=s}
     fun show(s:String){title=s}
-    fun graph(f:File){title="";graphPath=f.name}
+    fun graph(f:File){if(f.jsonOnly){file(f);return};title="";graphPath=f.name}
     fun file(f:File){current=f;show("Recording")}
     fun scanStatus(s:String){scan=s}
     fun beginScan(){devices.clear();ranks.clear();scan="Scanning for C2 Pro…";show("Bluetooth")}
@@ -68,6 +68,12 @@ class Routes {
     if(title.isEmpty())return
     fun close(){if(title=="Bluetooth")h.stopScan();r.show("")}
     if(title=="Recording sync"){SyncSheet(h,::close);return}
+    if(title=="KM diagnostics"){KmDiagnostics(h,::close);return}
+    if(title=="C2 slots"){Transfer(h,true,::close);return}
+    if(title=="USB recordings" && !r.transferring && androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java].devices.isNotEmpty()){
+        LaunchedEffect(h){r.show("KM003C")}
+        return
+    }
     if(title=="KM003C"){KmScreen(h,::close);return}
     if(title=="USB recordings"||title=="Bluetooth experiment"){
         Transfer(h,title=="USB recordings",::close);return
@@ -89,9 +95,11 @@ class Routes {
                 }
                 "Recording"->file?.let{f->
                     Text(h.title(f))
+                    if(f.jsonOnly)KmExport(h,f) else {
                     TextButton({r.graph(f)}){Text("Open graph")}
                     TextButton({close();h.saveCSV(f)}){Text("Save CSV copy")}
                     TextButton({close();h.shareCSV(f)}){Text("Share CSV")}
+                    }
                     TextButton({r.show("Edit label")}){Text("Edit label")}
                     if(!h.isOpen(f) && !Synology.busy)TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
                 }
@@ -331,8 +339,8 @@ private fun parseSetting(i:Int,raw:String):Double?{
         Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
-            Text(h.routes.title,style=MaterialTheme.typography.headlineSmall)
-            if(usb)FilledTonalButton({h.routes.show("KM003C")},enabled=!busy){Text("POWER-Z KM003C · Import and saved recordings")}
+            Text(if(h.routes.title=="C2 slots")"C2 Pro · USB recordings" else h.routes.title,style=MaterialTheme.typography.headlineSmall)
+            if(usb)FilledTonalButton({h.routes.show("KM003C")},enabled=!busy){Text("POWER-Z KM003C · USB")}
             Text(if(usb)"Retrieve recordings saved locally on the C2 Pro. Connect its PC port via USB. Both originals stay on the meter. Existing imports open without a second copy." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
             Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
             Text(status)

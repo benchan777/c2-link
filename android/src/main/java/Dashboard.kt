@@ -80,6 +80,7 @@ fun mount(h:Home){
     MeterTheme(dark,wallpaper){
       val c=MaterialTheme.colorScheme
       BackHandler { if(drawer.isOpen)scope.launch{drawer.close()} else if(page!=0)page=0 else h.quit() }
+      remember(h){androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
       RoutesContent(h)
       if(h.routes.graphPath.isNotEmpty()) return@MeterTheme
       ModalNavigationDrawer(drawerState=drawer,drawerContent={
@@ -159,11 +160,12 @@ fun mount(h:Home){
             DrawerCard(expandedCard,"USB recordings",Icons.Default.Build,"Retrieve locally recorded data from meter storage",{h.routes.show("USB recordings")})
             DrawerHeading("Help")
             DrawerCard(expandedCard,"Diagnostics",Icons.Default.Info,"Bluetooth and USB reports"){
-              DrawerAction("USB diagnostics",Icons.Default.Build){h.routes.show("USB recordings")}
+              DrawerAction("C2 Pro USB diagnostics",Icons.Default.Build){h.routes.show("C2 slots")}
+              DrawerAction("KM003C diagnostics",Icons.Default.Build){h.routes.show("KM diagnostics")}
               DrawerAction("Bluetooth experiment",Icons.Default.Info){h.s?.let{h.routes.show("Bluetooth experiment")}}
             }
             DrawerCard(expandedCard,"About",Icons.Default.Info,"C2 Link · "+h.packageManager.getPackageInfo(h.packageName,0).versionName){
-              Small("Alientek C2 Pro · Bluetooth monitoring and USB recordings")
+              Small("Alientek C2 Pro · Bluetooth and USB · POWER-Z KM003C · USB")
             }
             TextButton({action{h.quit()}}){Text("Quit")}
            }
@@ -282,7 +284,7 @@ fun mount(h:Home){
      }
      Line{
        Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
-       TextButton({h.routes.show("USB recordings")},Modifier.semantics{contentDescription="Retrieve recordings from C2 Pro storage via USB"},contentPadding=PaddingValues(4.dp)){
+       TextButton({h.routes.show("USB recordings")},Modifier.semantics{contentDescription="Import meter recordings via USB"},contentPadding=PaddingValues(4.dp)){
          OriginIcon("USB · meter storage")
          Text(" Import meter recordings",style=MaterialTheme.typography.labelMedium)
        }
@@ -361,6 +363,7 @@ private fun clearPreviews()=synchronized(cards){
 private fun displayName(h:Home,e:Entry):String{
  val f=e.file
  if(h.prefs.contains("label:"+f.name))return e.name
+ if(f.isKm)return h.prefs.getString("km.name:"+f.name,null) ?: "KM003C recording"
  return when{
    f.name.startsWith("C2-Sync-")->{
      val peak=e.trace.maxOfOrNull{kotlin.math.abs(it.watts)}?:return source(h,f)+" recording"
@@ -516,7 +519,6 @@ private fun entry(h:Home,f:File):Entry {
    }
    marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
-      if(!selecting)item{TextButton({h.routes.show("KM003C")}){Text("KM003C · Local USB recordings")}}
      if(rows.isEmpty())item{Small("No matching recordings. Record a session or import from USB.")}
      items(rows,key={it.file.name}){e->
        val f=e.file
@@ -551,7 +553,7 @@ private fun entry(h:Home,f:File):Entry {
                 Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
-              Small((if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))))
+              Small((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))))
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
@@ -582,11 +584,14 @@ private fun entry(h:Home,f:File):Entry {
                 }){Text("Save")}
             }
             Line{
+              if(!f.jsonOnly){
               Button({h.routes.graph(f)},contentPadding=PaddingValues(8.dp)){Text("Open graph")}
               FilledTonalButton({h.saveCSV(f)},contentPadding=PaddingValues(4.dp)){Text("Export CSV")}
+              }
               TextButton({rename(f)},contentPadding=PaddingValues(4.dp)){Text("Rename")}
             }
-            RecordingPreview(h,f,e.bytes)
+            if(f.isKm)KmExport(h,f)
+            if(!f.jsonOnly)RecordingPreview(h,f,e.bytes)
             if(a!=null&&a!=e)Spark(e,a,power,blue,full.height(110.dp))
             Small(h.stamp(f))
             if(a!=null&&a!=e)Small(Engine.fmt("Δ %+.6f Wh · blue reference · relative time",e.wh-a.wh))
@@ -725,7 +730,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
  else if(s==null)LinearProgressIndicator(full)
  else{
   val points=remember(s){s.preview.snapshot(true)}
-  Overview(h,points,if(h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
+  Overview(h,points,if(f.isKm||h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
   Summary(points,s.count.toLong(),s.active,s.peak,false){
    s.stats.forEach{Small(it)}
    Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
@@ -735,6 +740,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
 
 private val previews=android.util.LruCache<String,Snapshot>(4)
 private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKind(f)){
+ "KM003C"->"KM003C · USB"
  "USB"->"USB · meter storage"
  "BLE"->"Bluetooth"
  "Merged"->"Merged"
@@ -842,6 +848,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
 @Composable private fun OriginIcon(origin:String){
  val ink=when(origin){
     "Bluetooth"->inputInk()
+    "KM003C · USB"->energyInk()
     "USB · meter storage"->outputInk()
     "Merged"->energyInk()
     else->MaterialTheme.colorScheme.onSurfaceVariant
@@ -852,7 +859,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
   when(origin){
    "Bluetooth"->{line(6,6,17,17);line(17,17,12,22);line(12,22,12,2);line(12,2,17,7);line(17,7,6,18)}
    "Merged"->{line(5,20,12,13);line(19,20,12,13);line(12,13,12,3);line(7,8,12,3);line(12,3,17,8)}
-   "USB · meter storage"->{line(12,21,12,3);line(9,6,12,3);line(15,6,12,3);line(6,10,6,14);line(6,14,12,18);line(18,8,18,12);line(18,12,12,16)}
+   "KM003C · USB","USB · meter storage"->{line(12,21,12,3);line(9,6,12,3);line(15,6,12,3);line(6,10,6,14);line(6,14,12,18);line(18,8,18,12);line(18,12,12,16)}
    "CSV"->{line(5,2,14,2);line(14,2,19,7);line(19,7,19,22);line(19,22,5,22);line(5,22,5,2);line(8,11,16,11);line(8,16,16,16)}
    else->{line(7,7,9,4);line(9,4,15,4);line(15,4,17,7);line(17,7,17,10);line(17,10,12,14);line(12,14,12,15);line(12,19,12,20)}
   }
