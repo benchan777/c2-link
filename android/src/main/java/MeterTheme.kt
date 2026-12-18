@@ -67,12 +67,13 @@ fun Title(s: String, modifier: Modifier = Modifier) =
 @Composable
 fun Panel(
     color: Color = MaterialTheme.colorScheme.surfaceContainer,
+    compact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(color = color, shape = RoundedCornerShape(24.dp), modifier = full) {
         Column(
-            Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.padding(horizontal=16.dp,vertical=if(compact)8.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if(compact)2.dp else 10.dp),
             content = content,
         )
     }

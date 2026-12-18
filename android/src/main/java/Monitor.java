@@ -17,7 +17,7 @@ public class Monitor extends Service {
  String blocked(){
   if(testing)return "Request in progress";
   if(saving)return "Saving CSV…";
-  if(e.recording)return "Stop CSV before testing.";
+  if(e.recording)return "Stop manual recording before testing.";
   if(!running||phase!=6||!verifiedLive||now()-last>2500)return "Wait for live readings from the C2 Pro.";
   return "";
  }
@@ -246,7 +246,7 @@ public class Monitor extends Service {
   if(phase!=6||!fresh())return "Automatic · "+status();
   String label=gate.active?(gate.remaining>0?fmt("Idle · %02d:%02d",gate.remaining/60,gate.remaining%60):"Recording · "+duration(e.all.elapsed)):
     gate.candidate>0?"Confirming activity":"Waiting for activity";
-  return archive.file==null?label:label+fmt(" · Saved %.6f Wh · %.3f mAh",archive.totals.wh,archive.totals.mah);
+  return archive.file==null?label:label+fmt(" · Saved %.6f Wh",archive.totals.wh);
  }
  File exportSession()throws IOException{
   if(!session.temporary)return session.file;

@@ -25,6 +25,7 @@ class SyncScreenTest {
         }
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Recording sync").performClick()
+        ui.onNodeWithText("Manage Synology").performClick()
         ui.waitUntil(10000){ui.onAllNodesWithText("Connection details").fetchSemanticsNodes().isNotEmpty()}
         listOf("Up to date","2 uploaded · 8 downloaded","Last synced · Just now").forEach{
             ui.onNodeWithText(it).assertIsDisplayed()

@@ -32,7 +32,6 @@ public class Home extends androidx.activity.ComponentActivity {
 
  void say(String m){routes.notice(m);}
  void quit(){routes.show("Quit");}
- void settings(){routes.show("Settings");}
  void fileMenu(File f){routes.file(f);}
  void disconnect(){if(s.e.recording||s.gate.active)routes.show("Disconnect");else s.stop("Disconnected");}
  ServiceConnection binding=new ServiceConnection(){

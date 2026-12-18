@@ -171,7 +171,7 @@ internal object Synology {
                                 sync.run(folder,deferCompaction=cleanup,progress={ id->
                                     if(id!=null)status="Checking recording "+(++checked)+"…"
                                 })
-                                report+=" · "+sync.uploads+" uploaded · "+sync.downloads+" downloaded"
+                                if(sync.uploads!=0||sync.downloads!=0)report+=" · "+sync.uploads+" uploaded · "+sync.downloads+" downloaded"
                                 if(cleanup)report=sync.cleanup(folder).summary()
                                 if(local.skipped>0)report+=" · ${local.skipped} over 16 MiB kept local"
                             }
@@ -194,7 +194,7 @@ internal object Synology {
     }
 }
 
-@Composable private fun LastSync(last:Long){
+@Composable internal fun LastSync(last:Long,label:String="Last synced"){
     var now by remember(last){mutableLongStateOf(System.currentTimeMillis())}
     LaunchedEffect(last){
         while(isActive){
@@ -204,7 +204,7 @@ internal object Synology {
     }
     val age=if(now-last<DateUtils.MINUTE_IN_MILLIS)"Just now"
         else DateUtils.getRelativeTimeSpanString(last,now,DateUtils.MINUTE_IN_MILLIS)
-    Small("Last synced · $age")
+    Small("$label · $age")
 }
 
 @Composable private fun SyncStatus(status:String,failed:Boolean){

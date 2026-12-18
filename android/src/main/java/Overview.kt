@@ -63,25 +63,9 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    }
   }
   Spacer(Modifier.weight(1f))
-  if(live)IconButton({expanded=!expanded;h.prefs.edit().putBoolean("liveChart",expanded).apply()}){Icon(if(expanded)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle graph")}
- }
-  if(!multi&&expanded){
-   val windows=if(live)listOf(-15,-30,1,5,15,0) else listOf(1,5,15,0).filter{ it==0 || it*60000L < (points.lastOrNull()?.t?:0L)}
-   Row(full.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.Center){
-    Row(Modifier.width((windows.size*50).dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape)){
-    for(n in windows){
-     Surface(selected=n==range,onClick={range=n;if(live)h.prefs.edit().putInt("previewRange",n).apply()},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
-      Box(Modifier.heightIn(min=36.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else if(n<0)"${-n}s" else "${n}m",style=MaterialTheme.typography.labelMedium)}
-     }
-    }
-   }
-   }
-  }
- if(live)Line{
-  Text("●  "+status,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=if(green)voltageInk() else c.onSurfaceVariant)
-  if(!multi&&expanded){
+  if(live&&!multi){
    Box{
-    TextButton({options=true}){Text(listOf("Auto","Zero","Detail")[scale]);Icon(Icons.Default.ArrowDropDown,null)}
+    TextButton({options=true},contentPadding=PaddingValues(2.dp)){Text(listOf("Auto","Zero","Detail")[scale]);Icon(Icons.Default.ArrowDropDown,null)}
     DropdownMenu(options,{options=false}){
      listOf("Auto","Zero-based","Detail").forEachIndexed{i,label->
       DropdownMenuItem(text={Text(label)},onClick={scale=i;options=false},trailingIcon={if(scale==i)Icon(Icons.Default.Check,"Selected")})
@@ -92,7 +76,43 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
     Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph")
    }
   }
-  IconButton({h.routes.show("Reset session")}){Icon(Icons.Default.Refresh,"Reset session")}
+  if(live){
+   IconButton({h.routes.show("Reset session")}){Icon(Icons.Default.Refresh,"Reset session")}
+   IconButton({expanded=false;h.prefs.edit().putBoolean("liveChart",false).apply()}){Icon(Icons.Default.KeyboardArrowUp,"Toggle graph")}
+  }
+ }
+ var shortMenu by remember{mutableStateOf(false)}
+ fun chooseWindow(n:Int){
+   range=n
+   if(live)h.prefs.edit().putInt("previewRange",n).apply()
+   shortMenu=false
+ }
+ val windows=listOf(1,5,15,0).filter{live||it==0||it*60000L<(points.lastOrNull()?.t?:0L)}
+ @Composable fun ranges(){
+   Row(Modifier.background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
+    for(n in windows){
+     Surface(selected=n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
+      Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
+     }
+    }
+    if(live)Box{
+      IconButton({shortMenu=true},Modifier.size(44.dp)){
+        if(range<0)Text("${-range}s",color=c.primary,style=MaterialTheme.typography.labelMedium)
+        else Icon(Icons.Default.ArrowDropDown,"Short time ranges")
+      }
+      DropdownMenu(shortMenu,{shortMenu=false}){
+        for(n in listOf(15,30))DropdownMenuItem({Text("${n}s")},{chooseWindow(-n)},trailingIcon={if(range == -n)Icon(Icons.Default.Check,"Selected")})
+      }
+    }
+   }
+ }
+ BoxWithConstraints(full){
+   val narrow=maxWidth<scaled(328)
+   @Composable fun statusLabel(mod:Modifier){
+     Text("●  "+status,mod,style=MaterialTheme.typography.labelMedium,color=if(green)voltageInk() else c.onSurfaceVariant)
+   }
+   if(narrow)Column{if(live)statusLabel(full);if(!multi)ranges()}
+   else Line{if(live)statusLabel(Modifier.weight(1f)) else Spacer(Modifier.weight(1f));if(!multi)ranges()}
  }
  if(!expanded)return
  if(multi){LiveGraph(h);return}
@@ -125,12 +145,12 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    val base=floor(low/tick)*tick
    val divisions=ceil((high-base)/tick).toInt().coerceIn(1,6)
   val density=LocalDensity.current
-  val labelStyle=TextStyle(color=c.onSurfaceVariant,fontSize=10.sp)
+  val labelStyle=TextStyle(color=c.onSurface,fontSize=11.sp)
   val ticks=remember(base,tick,divisions){List(divisions+1){Engine.num(base+it*tick)}}
   val margin by rememberUpdatedState(remember(labels,ticks,labelStyle,density){
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
-  Canvas(full.height(if(large)320.dp else 184.dp).pointerInput(metric,range){
+  Canvas(full.height(if(large)320.dp else if(LocalConfiguration.current.screenHeightDp<820)164.dp else 200.dp).pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
     val down=awaitFirstDown()
@@ -172,7 +192,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
    }
    for(i in 0..divisions){
     val v=base+i*tick
-    drawLine(c.outlineVariant,Offset(margin,y(v)),Offset(margin+w,y(v)),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,7f)))
+    drawLine(c.outline.copy(alpha=.54f),Offset(margin,y(v)),Offset(margin+w,y(v)),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,7f)))
     label(ticks[i],margin-6.dp.toPx(),y(v),1f)
    }
    for(i in 0..2){
@@ -217,7 +237,7 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
 }
 
-@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,extra:@Composable ()->Unit={}){
+@Composable internal fun Summary(points:List<Engine.Point>,count:Long,active:Long,peak:Double,live:Boolean,interruptions:Long=0,linkGap:Long=0,extra:@Composable ()->Unit={}){
  var open by rememberSaveable{mutableStateOf(true)}
  var sampling by rememberSaveable{mutableStateOf(false)}
  val last=points.lastOrNull()
@@ -242,19 +262,22 @@ private fun formatValue(x:Double,k:Int)=if(x.isFinite())Engine.fmt(listOf("%.4f"
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
   Text("Session totals",style=MaterialTheme.typography.labelLarge)
-  Line{cell("Energy",formatValue(wh,3),energyInk());cell("Charge",formatValue(mah,4),chargeInk())}
   Line{
+   cell("Energy",formatValue(wh,3),energyInk())
    cell("Average power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
    cell("Peak power",if(count>0)formatValue(peak,2) else "—",outputInk())
-   cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—")
   }
   HorizontalDivider()
-  Line{cell("Active",Engine.duration(active));cell("Elapsed",Engine.duration(elapsed))}
-  Small("Excluded time · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0))
+  Line{
+   cell("Active",Engine.duration(active));cell("Elapsed",Engine.duration(elapsed))
+   cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—")
+  }
+  if(interruptions>0)Text("Bluetooth interruptions · $interruptions · "+Engine.duration(linkGap),color=currentInk(),style=MaterialTheme.typography.labelLarge)
+  if(elapsed>active)Small("Excluded time · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0))
  }
  TextButton({sampling=!sampling}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
  if(sampling){
-  Small("$count samples")
+  Line{cell("Charge",formatValue(mah,4),chargeInk());cell("Samples",count.toString())}
   if(elapsed>0)Small(Engine.fmt("%.2f SPS overall",(count-1)*1000.0/elapsed))
   extra()
  }

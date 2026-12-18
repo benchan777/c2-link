@@ -23,6 +23,7 @@ class HomeTest {
     @get:Rule val ui = createAndroidComposeRule<Home>()
 
     private fun tap(label: String) = ui.onNodeWithText(label).performClick()
+    private fun scrollTap(label:String)=ui.onNodeWithText(label).performScrollTo().performClick()
     private fun await(label: String) {
         ui.waitUntil(10000) {
             ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
@@ -79,10 +80,16 @@ class HomeTest {
         ui.onNodeWithText("Scan").assertExists()
         ui.onNodeWithText("Session energy").assertExists()
         ui.onNodeWithText("Accumulated charge").assertDoesNotExist()
+        ui.onNodeWithText("Charge").assertDoesNotExist()
+        scrollTap("Sampling")
         ui.onNodeWithText("Charge").assertExists()
+        scrollTap("Sampling")
+        ui.onAllNodesWithText("Power").onFirst().performScrollTo()
         capture("monitor")
+        ui.onNodeWithContentDescription("Short time ranges").performClick()
         tap("15s")
-        ui.onNodeWithText("15s").assertIsSelected()
+        ui.onNodeWithText("15s").assertIsDisplayed()
+        ui.runOnIdle{assertEquals(-15,ui.activity.prefs.getInt("previewRange",0))}
         ui.onNodeWithContentDescription("Expand graph").performClick()
         ui.onNodeWithContentDescription("Compact graph").performClick()
         tap("5m")
@@ -92,23 +99,77 @@ class HomeTest {
         tap("Cancel")
         ui.onNodeWithContentDescription("Settings").performClick()
         capture("drawer")
-        tap("Appearance")
-        tap("Wallpaper colors")
-        tap("Dark")
+        scrollTap("Appearance")
+        scrollTap("Wallpaper colors")
+        scrollTap("Dark")
         ui.runOnIdle {
             assertFalse(ui.activity.prefs.getBoolean("wallpaper",true))
             assertEquals(2,ui.activity.prefs.getInt("theme",0))
         }
-        tap("Light")
+        scrollTap("Light")
         ui.runOnIdle { assertEquals(1,ui.activity.prefs.getInt("theme",0)) }
-        tap("Recording activity")
+        scrollTap("Recording activity")
         await("Automatic recording")
         ui.onNodeWithText("Automatic recording").assertIsOff()
+    }
+
+    @Test @Config(qualifiers="w412dp-h915dp-night-xhdpi")
+    fun preferencesApplyInsideDrawer(){
+        ui.onNodeWithContentDescription("Settings").performClick()
+        scrollTap("Recording activity")
+        ui.onNodeWithText("Save settings").assertDoesNotExist()
+        scrollTap("Automatic recording")
+        scrollTap("3 s")
+        tap("2 s")
+        scrollTap("120 s")
+        tap("15 s")
+        ui.runOnIdle{
+            val prefs=ui.activity.prefs
+            assertTrue(prefs.getBoolean("ActivityEnabled",false))
+            assertEquals(2,prefs.getInt("Confirm",0))
+            assertEquals(15,prefs.getInt("Timeout",0))
+            assertEquals("",ui.activity.routes.title)
+        }
+        ui.onNodeWithText("0.1 W · 15 s idle").assertExists()
+        ui.onNodeWithText("Recording activity").performScrollTo()
+        capture("activity")
+        scrollTap("Connection")
+        ui.onNodeWithText("Automatic recording").assertDoesNotExist()
+        scrollTap("Keep screen on")
+        scrollTap("Notify on unexpected disconnect")
+        ui.runOnIdle{
+            assertEquals("",ui.activity.routes.title)
+            assertFalse(ui.activity.prefs.getBoolean("awake",true))
+            assertTrue(ui.activity.prefs.getBoolean("disconnectAlert",false))
+        }
+        ui.onNodeWithText("Connection").performScrollTo()
+        capture("connection")
+        scrollTap("Restore defaults")
+        ui.onNodeWithText("Keep screen on").assertIsOn()
+        scrollTap("Undo")
+        ui.onNodeWithText("Keep screen on").assertIsOff()
+        scrollTap("Recording activity")
+        ui.onNodeWithText("Keep screen on").assertDoesNotExist()
+        ui.onNodeWithText("Automatic recording").assertIsOn()
+        ui.onNodeWithText("2 s").assertExists()
+        ui.onNodeWithText("15 s").assertExists()
+        scrollTap("Restore defaults")
+        ui.onNodeWithText("Automatic recording").assertIsOn()
+        ui.onNodeWithText("120 s").assertExists()
+        scrollTap("Undo")
+        ui.onNodeWithText("15 s").assertExists()
+        ui.onNodeWithContentDescription("Close settings").performClick()
+        ui.activityRule.scenario.recreate()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        if(ui.onAllNodesWithText("Automatic recording").fetchSemanticsNodes().isEmpty())scrollTap("Recording activity")
+        ui.onNodeWithText("2 s").assertExists()
+        ui.onNodeWithText("15 s").assertExists()
     }
 
     @Test fun syncSetupIsOptIn(){
         ui.onNodeWithContentDescription("Settings").performClick()
         tap("Recording sync")
+        scrollTap("Set up Synology")
         await("Synology File Station")
         ui.onNodeWithText("Test and save account").assertExists()
         assertNull(Synology.target)
@@ -164,7 +225,7 @@ class HomeTest {
 
     @Test fun backgroundOptOutPersistsIndependently() {
         ui.onNodeWithContentDescription("Settings").performClick()
-        ui.onNodeWithText("Background recording").assertIsOn().performClick()
+        ui.onNodeWithText("Continue recording in background").assertIsOn().performClick()
         ui.runOnIdle {
             assertFalse(ui.activity.prefs.getBoolean("background",true))
             assertTrue(ui.activity.disconnectOnLeave())
@@ -173,9 +234,9 @@ class HomeTest {
             assertFalse(ui.activity.prefs.getBoolean("ActivityEnabled",false))
         }
         ui.activityRule.scenario.recreate()
-        if(ui.onAllNodesWithText("Background recording").fetchSemanticsNodes().isEmpty())
+        if(ui.onAllNodesWithText("Continue recording in background").fetchSemanticsNodes().isEmpty())
             ui.onNodeWithContentDescription("Settings").performClick()
-        ui.onNodeWithText("Background recording").assertIsOff()
+        ui.onNodeWithText("Continue recording in background").assertIsOff()
     }
 
     @Test fun historySelectionRenameAndViewer() {
