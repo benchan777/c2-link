@@ -213,6 +213,10 @@ private struct MonitorIconStyle:ButtonStyle {
     }
 }
 
+func receivedRateText(compact:Bool=false)->String{
+    rateDescription(c2metric(7,3),paused:flag(0),live:flag(13),status:info(20),compact:compact)
+}
+
 struct RatePicker:View{
     var compact = false
     private let choices=["1","2","3.33","5","10"]
@@ -482,23 +486,34 @@ struct MonitorPage:View{
                 HStack(spacing:8){graphTitle;Spacer(minLength:4);recordingControl;actions}
                 VStack{HStack{measurement;Spacer();actions};recordingControl}
             }
+                let empty=c2plotCount()==0 && !flag(13)
                 Group{
-                    if c2plotCount()==0 && !flag(13){
+                    if empty{
                         VStack(spacing:8){
                             if !km.routes.isEmpty{
                                 Text("KM003C connected via USB").bold()
                                 Text("Live monitoring requires a C2 Pro.").foregroundStyle(.secondary)
                                 MeterImportButton()
-                            }else{Text("Waiting for live readings").foregroundStyle(.secondary)}
+                            }else if flag(12) || flag(2) || flag(19){
+                                Text(info(20)).font(.headline)
+                                Text("Live readings will appear here once the meter connects.").foregroundStyle(TileInk.secondary)
+                            }else{
+                                Label("Connect a C2 Pro over Bluetooth",systemImage:"antenna.radiowaves.left.and.right").font(.headline)
+                                Text(!flag(3) ? "Enable Bluetooth to start monitoring." : desk.usb ? "USB imports saved recordings. Bluetooth provides live readings." : "Keep the meter nearby with Bluetooth enabled.").foregroundStyle(TileInk.secondary)
+                                if flag(3){
+                                    let saved=UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil
+                                    Button(saved ? "Connect":"Scan for meters"){desk.go(saved ? 119:103)}.buttonStyle(.borderedProminent)
+                                }
+                            }
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{interactiveGraph(date)}
                 }
-                    .frame(height:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
+                    .frame(height:empty ? 120:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
             }
         }.card()
     }
     func value(_ x:Double,_ places:Int,_ unit:String)->String{
-        x.isFinite ? (x==0 ? "0":num(x,places))+" "+unit:"—"
+        x.isFinite ? number(x,places)+" "+unit:"—"
     }
     var liveAverage:some View{
         VStack(alignment:.leading,spacing:9){
@@ -547,7 +562,7 @@ struct MonitorPage:View{
     var sampling:some View{
         HStack{
             summary("Requested",value(c2metric(7,9),2,"SPS"),.primary)
-            summary("Received · 5 s",value(c2metric(7,3),2,"SPS"),aqua)
+            summary("Received · 5 s",receivedRateText(compact:true),aqua)
             summary("Samples",num(c2metric(4,4),0),.primary)
             summary("Excluded intervals",num(c2metric(7,6),0),Ink.loss)
             summary("Link losses",num(c2metric(7,7),0),Ink.input)
@@ -589,6 +604,7 @@ struct MonitorPage:View{
                         if !expanded {
                             if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
+                            if flag(6) || recording || flag(16) || c2metric(5,4)>0 {
                             VStack(alignment:.leading,spacing:12){
                                 Button{
                                     showSummary.toggle()
@@ -632,6 +648,7 @@ struct MonitorPage:View{
                                 }
                                 }
                             }.card()
+                            }
                         }
                     }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
                 }

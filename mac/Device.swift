@@ -24,7 +24,7 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
 struct MeterImportButton:View {
     var compact=false
     var body:some View{
-        Button("Import meter recordings…",systemImage:"square.and.arrow.down"){c2action(1)}
+        Button("USB Import…",systemImage:"square.and.arrow.down"){c2action(1)}
             .fixedSize()
             .help("Read saved recordings from a C2 Pro or POWER-Z KM003C over USB.")
     }
@@ -186,11 +186,11 @@ struct Preferences:View {
             Divider()
             HStack{
                 TimelineView(.periodic(from:.now,by:1)){_ in
-                    SettingTitle("Sample rate",num(c2metric(7,9),2)+" SPS requested · "+num(c2metric(7,3),2)+" SPS received")
+                    SettingTitle("Sample rate",number(c2metric(7,9),2)+" SPS requested · "+receivedRateText())
                 }
                 Spacer()
                 RatePicker()
-            }.help("Requested Bluetooth readings per second.")
+            }.help("Received rate uses up to five seconds of consecutive Bluetooth readings.")
         }
     }
     var body:some View {

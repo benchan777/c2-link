@@ -1,0 +1,14 @@
+import Foundation
+
+func number(_ x: Double?, _ places: Int = 1) -> String {
+  guard let x,x.isFinite else { return "—" }
+  return x.formatted(.number.precision(.fractionLength(places)))
+}
+
+func rateDescription(_ sps:Double,paused:Bool,live:Bool,status:String,compact:Bool)->String{
+    if paused{return "Paused"}
+    guard live else{return status}
+    if sps.isFinite && sps>0{return number(sps,2)+(compact ? " SPS":" SPS received")}
+    if status=="Delayed"{return "Readings delayed"}
+    return compact ? "Measuring…":"Waiting for consecutive readings"
+}

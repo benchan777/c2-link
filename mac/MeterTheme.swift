@@ -27,7 +27,7 @@ enum Midnight {
   static let second = rgb(0x252321)
   static let border = rgb(0x2A3541)
   static let label = rgb(0xE6EBF0)
-  static let detail = rgb(0xA5B6C8)
+  static let detail = rgb(0xB7C6D6)
 }
 
 enum TileInk: ShapeStyle {
@@ -98,10 +98,6 @@ extension View {
     modifier(CardSurface(tint:tint,verticalPadding:verticalPadding))
   }
   func glassCapsule() -> some View { modifier(CapsuleSurface()) }
-}
-func number(_ x: Double?, _ places: Int = 1) -> String {
-  guard let x,x.isFinite else { return "—" }
-  return x.formatted(.number.precision(.fractionLength(places)))
 }
 extension View {
   func readingColumn(_ width: CGFloat, alignment: Alignment = .trailing) -> some View {
@@ -240,10 +236,13 @@ struct SettingsSection<Content:View>:View {
                     if !expanded{
                         Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":"Theme","Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
                     }
+                    if options != nil{Color.clear.frame(width:38,height:24)}
                     Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded":"Collapsed")
-            if let options{options}
+            .overlay(alignment:.trailing){
+                if let options{options.padding(.trailing,24)}
+            }
             }
             if expanded{
                 Divider()
@@ -269,6 +268,7 @@ struct SettingTitle:View {
 }
 
 struct SettingMenuStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var width:CGFloat = 116
     func makeBody(configuration:Configuration)->some View{
         HStack(spacing:5){
@@ -277,7 +277,7 @@ struct SettingMenuStyle:ButtonStyle {
             Image(systemName:"chevron.down").font(.caption2.bold()).accessibilityHidden(true)
         }
         .padding(.horizontal,10).frame(width:width,height:24)
-        .foregroundStyle(aqua)
+        .foregroundStyle(enabled ? aqua:adaptive(Midnight.detail,0.33,0.36,0.40))
         .background(aqua.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
         .contentShape(Rectangle())
     }

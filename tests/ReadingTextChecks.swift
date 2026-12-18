@@ -1,0 +1,22 @@
+import Foundation
+
+@main struct ReadingTextChecks {
+    static func main() {
+        for places in [2,3,4,6] {
+            let decimal=Locale.current.decimalSeparator ?? "."
+            precondition(number(0,places)=="0"+decimal+String(repeating:"0",count:places))
+        }
+        precondition(number(nil,3)=="—" && number(.nan,4)=="—")
+        func rate(_ sps:Double = .nan,_ status:String="Connected",paused:Bool=false,compact:Bool=false)->String{
+            rateDescription(sps,paused:paused,live:status != "Disconnected",status:status,compact:compact)
+        }
+        precondition(rate(1)==number(1,2)+" SPS received")
+        precondition(rate(1.24,compact:true)==number(1.24,2)+" SPS")
+        precondition(rate()=="Waiting for consecutive readings")
+        precondition(rate(.nan,compact:true)=="Measuring…")
+        precondition(rate(.nan,"Delayed")=="Readings delayed")
+        precondition(rate(1,paused:true)=="Paused")
+        precondition(rate(1,"Disconnected")=="Disconnected")
+        print("Reading precision and connected, waiting, delayed, paused and disconnected rate labels passed")
+    }
+}

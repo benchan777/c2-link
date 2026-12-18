@@ -119,7 +119,7 @@ private struct MenuReading:View {
                 Button("Monitor"){desk.go(0)}.keyboardShortcut("1")
                 Button("Recordings"){desk.go(2)}.keyboardShortcut("2")
                 Button("Settings"){desk.go(3)}.keyboardShortcut("3")
-                Button("Import meter recordings…"){desk.go(1)}
+                Button("USB Import…"){desk.go(1)}
                 Button("Diagnostics"){desk.go(4)}
             }
         }
@@ -177,13 +177,19 @@ struct Workspace:View{
             let hasUSB = !km.routes.isEmpty || desk.usb
             HStack(spacing:10){
                 if hasUSB{
-                    Label(km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB",systemImage:"cable.connector").labelStyle(.titleAndIcon).foregroundStyle(Ink.efficiency)
+                    let usbName=km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB"
+                    HStack(spacing:4){
+                        Image(systemName:"cable.connector")
+                        if !compact{Text(usbName)}
+                    }.lineLimit(1).fixedSize().foregroundStyle(Ink.efficiency)
+                        .accessibilityElement(children:.ignore).accessibilityLabel(usbName).help(usbName)
                     Divider().frame(height:14)
                 }
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(hasUSB && !linked && !scanning ? Color.secondary : info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(hasUSB && !linked && !scanning ? "BT offline" : (hasUSB ? "BT ":"")+info(20)).fixedSize()
+                        Circle().fill(info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        if hasUSB{Image(systemName:"antenna.radiowaves.left.and.right").accessibilityLabel("Bluetooth")}
+                        Text(info(20)).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
@@ -198,6 +204,7 @@ struct Workspace:View{
                             }
                             if flag(13){
                                 Divider()
+                                if compact{SignalMeter(db:Int(c2rssi()))}
                                 Text(info(5))
                                 if c2rssi() < -80{Text("Weak signal · Move closer to the meter").foregroundStyle(.orange)}
                                 Text(info(22)).monospacedDigit()
@@ -206,14 +213,14 @@ struct Workspace:View{
                         }.padding(16).frame(width:267)
                     }
                 }
-                if live{SignalMeter(db:Int(c2rssi()))}
+                if live && !compact{SignalMeter(db:Int(c2rssi()))}
                 Button(live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (hasUSB ? "Connect" : flag(20) ? "Retry":"Reconnect"):"Scan"){
                     showConnection=false
                     if linked{c2action(104)}
                     else if scanning{c2action(108)}
                     else if saved{c2action(119)}
                     else{desk.go(0);c2action(103)}
-                }.buttonStyle(.plain).disabled(!linked && !flag(3))
+                }.buttonStyle(.plain).lineLimit(1).fixedSize().disabled(!linked && !flag(3))
             }.font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(minHeight:30).glassCapsule().fixedSize()
         }
     }

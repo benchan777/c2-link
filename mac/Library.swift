@@ -15,7 +15,7 @@ private struct Sparkline:View{
                 let point=CGPoint(x:x,y:y)
                 if i==0 || r.segments[i] != r.segments[i-1]{
                     if i+1==r.ticks.count || r.segments[i+1] != r.segments[i]{
-                        context.fill(Path(ellipseIn:CGRect(x:x-1,y:y-1,width:2,height:2)),with:.color(aqua))
+                        context.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y-1.5,width:3,height:3)),with:.color(aqua))
                     }
                     path.move(to:point);area.move(to:CGPoint(x:x,y:zero))
                 }else{path.addLine(to:point)}
@@ -24,8 +24,8 @@ private struct Sparkline:View{
                     area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
                 }
             }
-            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.10),aqua.opacity(0.005)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
-            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.2)
+            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.24),aqua.opacity(0.025)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.65)
         }.accessibilityLabel("Power preview")
     }
 }
@@ -318,7 +318,11 @@ struct Library:View {
         let eligible=Set(ordered().map(\.id).filter{!locked($0)})
         return Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
     }
-    @ViewBuilder private var filters:some View{
+    private var filters:some View{
+        HStack(spacing:5){filterControls}
+            .padding(4).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:9))
+    }
+    @ViewBuilder private var filterControls:some View{
         Button(searching ? "Close search":"Search",systemImage:searching ? "xmark":"magnifyingglass"){
             searching.toggle()
             if !searching{query=""}
@@ -336,10 +340,12 @@ struct Library:View {
                 ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
             }.pickerStyle(.inline)
         }label:{
-            if sourceFilter=="All"{Image(systemName:"line.3.horizontal.decrease.circle")}else{Text(sourceFilter)}
+            if sourceFilter=="All"{Image(systemName:syncFilter==0 ? "line.3.horizontal.decrease.circle":"line.3.horizontal.decrease.circle.fill")}else{Text(sourceFilter)}
         }.help("Filter by meter or connection").accessibilityLabel("Recording source")
         .onChange(of:sourceFilter){_,_ in selection=[];anchor=nil}
-        Toggle("★",isOn:$favorites).toggleStyle(.button).help("Favorites")
+        Toggle("Favorites",systemImage:favorites ? "star.fill":"star",isOn:$favorites)
+            .labelStyle(.iconOnly).toggleStyle(.button).help("Favorites only")
+        Divider().frame(height:16)
         Menu{
             Picker("Sort",selection:$sort){
                 Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3);Text("Oldest").tag(4)
@@ -419,9 +425,9 @@ struct Library:View {
         let source=locked(r.id) ? "BLE":r.origin
         let icon:String, label:String, hint:String, color:Color
         switch source{
-        case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","Bluetooth","Recorded via Bluetooth",Ink.input)
-        case "KM003C":(icon,label,hint,color)=("cable.connector","KM003C · USB","POWER-Z offline recording",Ink.energy)
-        case "USB":(icon,label,hint,color)=("cable.connector","USB","Imported from C2 Pro storage over USB",aqua)
+        case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","Bluetooth","Recorded with C2 Pro over Bluetooth",Ink.input)
+        case "KM003C":(icon,label,hint,color)=("externaldrive","KM003C · USB","POWER-Z offline recording",Ink.energy)
+        case "USB":(icon,label,hint,color)=("cable.connector","C2 Pro · USB","Imported from C2 Pro storage over USB",aqua)
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
         case "CSV":(icon,label,hint,color)=("doc","CSV","Imported CSV",Color.secondary)
         default:(icon,label,hint,color)=("questionmark.circle","Unknown","Original capture method unknown",Color.secondary)

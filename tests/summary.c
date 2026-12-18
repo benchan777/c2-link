@@ -17,6 +17,7 @@ int main(void){
  linkInterrupted(&s);linkInterrupted(&s);s.active=0;
  addReading(&s,s.current,p,7);
  assert(s.losses==1 && s.linkSeconds==0.5 && isnan(recentMetric(&s,2)));
+ assert(isnan(recentMetric(&s,3)));
  addReading(&s,s.current,p,9);
  assert(s.gaps==2 && s.excluded==2.5 && s.wh==wh && s.mah==mah);
  setPaused(&s,1,9);setPaused(&s,0,109);
@@ -24,6 +25,7 @@ int main(void){
  assert(s.gaps==2 && s.excluded==2.5 && s.wh==wh);
  acceptSample(&s,s.current,p,111.5);
  assert(s.seconds==8 && recentMetric(&s,2)==13);
+ assert(fabs(recentMetric(&s,3)-1.0/1.5)<1e-8);
  resetSession(&s,1,112);
  assert(s.paused&&!s.gaps&&!s.losses&&!s.excluded);
 }

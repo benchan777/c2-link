@@ -129,9 +129,16 @@ struct ActivitySettings:View {
             }
             Divider()
             DisclosureGroup("Advanced recording"){
-                Toggle("Show manual controls and graph export",isOn:$advanced).disabled(flag(1) || flag(0) || flag(22))
+                if flag(1) || flag(0) || flag(22){
+                    HStack{
+                        Toggle("Show manual controls and graph export",isOn:$advanced).labelsHidden().disabled(true)
+                        Text("Show manual controls and graph export").foregroundStyle(TileInk.secondary)
+                    }.help("Finish manual recording or resume the session to change this setting.")
+                }else{
+                    Toggle("Show manual controls and graph export",isOn:$advanced)
+                }
                 if advanced || flag(1) || flag(0) || flag(22){
-                    Text("Manual recording ends the current session. Resume session recording after stopping. Pause suspends capture.").foregroundStyle(.secondary)
+                    Text("Manual recording ends the current session. Resume session recording after stopping. Pause suspends capture.").foregroundStyle(TileInk.secondary)
                     TimelineView(.periodic(from:.now,by:1)){_ in
                         HStack{
                             Button(flag(1) ? "Stop manual recording":"Save and start manual…"){c2action(101)}.disabled((flag(0) && !flag(1)) || flag(16))
