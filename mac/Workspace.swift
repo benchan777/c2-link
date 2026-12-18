@@ -49,7 +49,7 @@ func clockText(_ milliseconds:Double)->String{
     @Published var graph:Snapshot?
     var showGraph:(()->Void)?
     var serial:Int32=0
-    var alarm=false
+    var alarm=false,lowAlarm=false
     func go(_ n:Int32){c2action(n);sync()}
     func sync(){
         Synology.shared.tick()
@@ -68,9 +68,11 @@ func clockText(_ milliseconds:Double)->String{
         let label=watts.isFinite ? num(watts,2)+" W":""
         if power != label{power=label}
         let limit=UserDefaults.standard.double(forKey:"limitW")
-        let high=limit>0 && watts>=limit
-        if high && !alarm{NSSound.beep();NSApp.requestUserAttention(.informationalRequest)}
-        alarm=high
+        let minimum=UserDefaults.standard.double(forKey:"lowCurrentA")
+        let low=minimum>0 && c2live() != 0 && abs(c2metric(0,1))<minimum
+        let high=limit>0 && watts.isFinite && watts>=limit
+        if (high && !alarm) || (low && !lowAlarm){NSSound.beep();NSApp.requestUserAttention(.informationalRequest)}
+        alarm=high;lowAlarm=low
     }
 }
 @main struct C2App:App{

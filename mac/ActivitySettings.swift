@@ -92,6 +92,10 @@ struct ActivitySettings:View {
                         previous=nil
                     }
                 }
+                Button("Short sessions"){
+                    previous=(threshold,confirm,timeout,before,after,keep)
+                    confirm=2;timeout=15
+                }.help("Confirm after 2 seconds and finish after 15 idle seconds. Keep threshold and buffers.")
                 Button("Restore defaults"){
                     previous=(threshold,confirm,timeout,before,after,keep)
                     threshold=0.1;confirm=3;timeout=120;before=5;after=5;keep=false

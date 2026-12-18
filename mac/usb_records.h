@@ -33,6 +33,12 @@ static void usbLog(USBJob *j,const char *pattern,...){
  if(written>0)j->reportLen+=(size_t)written>=sizeof(j->report)-len?sizeof(j->report)-len-1:(unsigned)written;
 }
 static int usbFail(USBJob *j,const char *s){j->error=s;return 0;}
+// Preserve the requested identity and diagnostics, never concatenate two reads.
+static void usbRestartRead(USBJob *j){
+ memset(j->slots,0,sizeof(j->slots));
+ j->expected=-1;j->found=j->verified=0;
+ j->received=j->used=0;j->error=NULL;
+}
 static unsigned u16le(const uint8_t *b){return b[0]+256u*b[1];}
 static unsigned u32le(const uint8_t *b){return u16le(b)+65536u*u16le(b+2);}
 static int usbRequest(uint8_t p[63],int cmd,const MeterSlot *slot){

@@ -83,6 +83,13 @@ struct DevicePage:View {
     }
 }
 struct Preferences:View {
+    @AppStorage("lowCurrentA") var lowCurrent=0.0
+    @State private var previousAlerts:(Double,Double)?
+    @State private var previousConnection:(Bool,Bool)?
+    private func connectionPolicy(_ launchDisabled:Bool,_ retryDisabled:Bool){
+        if manual != launchDisabled{c2action(102)}
+        if noRetry != retryDisabled{c2action(31)}
+    }
     @AppStorage("limitW") var limit=0.0
     @AppStorage("DisableReconnect") var manual=false
     @AppStorage("SkipArchive") var temporary=false
@@ -148,6 +155,16 @@ struct Preferences:View {
             Divider()
             preference("Automatically reconnect","Keep the recording open while retrying the same meter after signal loss.",isOn:Binding(get:{!noRetry},set:{_ in c2action(31)}))
             Divider()
+            HStack{
+                Button("Restore connection defaults"){
+                    previousConnection=(manual,noRetry)
+                    connectionPolicy(false,false)
+                }.help("Enable automatic connection and reconnection. Leave notifications and sample rate unchanged.")
+                if let old=previousConnection{
+                    Button("Undo"){connectionPolicy(old.0,old.1);previousConnection=nil}
+                }
+            }
+            Divider()
             DisconnectPreference()
             Divider()
             HStack{
@@ -188,6 +205,18 @@ struct Preferences:View {
                     SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
                     Spacer()
                     TextField("Watts",value:$limit,format:.number).frame(width:116)
+                        .onChange(of:limit){_,v in if !v.isFinite || v<0{limit=0}}
+                }
+                Divider()
+                HStack{
+                    SettingTitle("Low current (A)","Play a sound when current magnitude falls below this limit. Zero turns it off.")
+                    Spacer()
+                    TextField("Amps",value:$lowCurrent,format:.number).frame(width:116)
+                        .onChange(of:lowCurrent){_,v in if !v.isFinite || v<0{lowCurrent=0}}
+                }
+                HStack{
+                    Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
+                    if let old=previousAlerts{Button("Undo"){(limit,lowCurrent)=old;previousAlerts=nil}}
                 }
             }
             SettingsSection(title:"About",icon:"info.circle"){

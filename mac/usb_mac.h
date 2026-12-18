@@ -160,12 +160,20 @@ static void *usbWorker(void *arg){
   time_t ts=time(NULL);struct tm utc;
   if(gmtime_r(&ts,&utc))strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S UTC",&utc);
   double started=monotime();
-  usbLog(j,"C2 Link 2.3.1 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
+  usbLog(j,"C2 Link 2.14 · Mac USB diagnostics\n%s · macOS %s · arm64\n",stamp,os);
   usbLog(j,"Action: %s\n",j->selected==USB_SCAN_ONLY?"scan only":j->selected==USB_LIST?"check slots":j->selected?"download slot 2":"download slot 1");
   if(usbOpen(j,&port)&&usbExchange(j,&port,1)&&usbExchange(j,&port,8)&&j->selected>=0){
-   if(memcmp(j->wanted,j->slots[j->selected].meta,21))usbFail(j,"Recording changed. Check slots again.");
-   else if(usbExchange(j,&port,9)){
-    atomic_store(&usbStage,10);usbCSV(j,&usbStop);
+   for(int attempt=0;attempt<2;attempt++){
+    if(memcmp(j->wanted,j->slots[j->selected].meta,21)){
+     usbFail(j,"Recording changed. Check slots again.");break;
+    }
+    if(usbExchange(j,&port,9)){
+     atomic_store(&usbStage,10);usbCSV(j,&usbStop);break;
+    }
+    if(attempt || atomic_load(&usbStop) || !j->error || strcmp(j->error,"Incomplete download. No file saved."))break;
+    usbLog(j,"Incomplete read at %u bytes. Rechecking model and slots before one retry.\n",j->received);
+    usbRestartRead(j);atomic_store(&usbRows,0);
+    if(!usbExchange(j,&port,1)||!usbExchange(j,&port,8))break;
    }
   }
   if(port.handle){

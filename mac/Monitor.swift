@@ -215,6 +215,7 @@ struct MonitorPage:View{
     @AppStorage("showSampling") var statistics=false
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
+    @State private var held=false
     @State private var pointer:Double?
     @State private var inspecting:Double?
     @State private var pinned:Double?
@@ -227,10 +228,11 @@ struct MonitorPage:View{
     private var endpoint:Double?{pinned ?? inspecting}
     private var span:Double{zoomSpan ?? (seconds>0 ? seconds:max(1,(endpoint ?? latest)-earliest))}
     private func follow(){
-        pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
+        held=false;pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
     }
     private func pan(to proposed:Double, width:Double){
         guard c2plotCount()>0 else{return}
+        held=false;pointer=nil
         pinned=min(latest,max(earliest+width,proposed))
         zoomSpan=width
     }
@@ -255,7 +257,14 @@ struct MonitorPage:View{
             graph
                 .contentShape(Rectangle())
                 .onTapGesture(count:2){follow()}
+                .onTapGesture{p in
+                    guard p.x>=inset,p.x<=inset+width,c2plotCount()>0 else{return}
+                    held.toggle()
+                    pointer=p.x
+                    if held{inspecting=endpoint ?? latest}
+                }
                 .onContinuousHover{phase in
+                    guard !held else{return}
                     switch phase{
                     case .active(let p):
                         if p.x>=inset && p.x<=inset+width && c2plotCount()>0 {
@@ -273,7 +282,7 @@ struct MonitorPage:View{
                 .overlay {
                     PlotWheel(scroll:navigate).padding(.leading,inset).padding(.trailing,14).padding(.bottom,22)
                 }
-                .help("Hover to inspect. Scroll to zoom. Drag or scroll sideways to pan. Double-click to return to live.")
+                .help("Hover to inspect. Click to hold or release. Scroll to zoom. Drag or scroll sideways to pan. Double-click to return to live.")
         }
     }
     func summary(_ title:String,_ value:String,_ ink:Color)->some View{
@@ -396,7 +405,7 @@ struct MonitorPage:View{
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
                 .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
-            if pinned != nil {
+            if pinned != nil || held {
                 Button("Return to Live"){follow()}.buttonStyle(.borderedProminent).help("Restore the selected live range")
             }else{
                 Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
@@ -429,6 +438,13 @@ struct MonitorPage:View{
     }
     func curvePanel(_ date:Date,_ height:Double)->some View{
         VStack(alignment:.leading,spacing:10){
+            if !curve{
+                HStack{
+                    Button("Live graph",systemImage:"chevron.right"){curve=true}.buttonStyle(.plain).bold()
+                    Spacer()
+                    activityBadge
+                }
+            }else{
             ViewThatFits(in:.horizontal){
                 HStack(spacing:12){graphTitle;Spacer();activityBadge;actions;timeRanges}
                 VStack(spacing:10){
@@ -436,7 +452,6 @@ struct MonitorPage:View{
                     ViewThatFits(in:.horizontal){HStack{activityBadge;Spacer();actions};VStack(alignment:.leading){activityBadge;actions}}
                 }
             }
-            if curve{
                 interactiveGraph(date)
                     .frame(height:expanded ? max(320,height-155):max(bits.nonzeroBitCount>1 ? 255:158,min(480,height-(details ? 870:760))))
             }
@@ -526,12 +541,12 @@ struct MonitorPage:View{
                         if !expanded {
                             MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                         }
+                        if !expanded{instrument}
                         curvePanel(ctx.date,geo.size.height)
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
                         if !expanded {
                             if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
-                            instrument
                             VStack(alignment:.leading,spacing:12){
                                 Text("Session summary").font(.system(size:15,weight:.bold))
                                 liveAverage

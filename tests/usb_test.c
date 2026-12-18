@@ -31,6 +31,15 @@ int main(void){
   assert(!memcmp(request,(uint8_t[]){238,9,4,0,id,3,0,2-id,255},9));
   for(int x=9;x<63;x++)assert(request[x]==0);
   n=0;for(int x=0;x<3;x++)n+=mk(packet+n,9,id?four:six,id?4:6);
+  memcpy(job.wanted,job.slots[id].meta,21);
+  feed(9,packet,n-2,chunk);
+  assert(job.received>0 && !usbComplete(&job,9));
+  usbRestartRead(&job);
+  assert(!job.received && !job.used && !job.verified && !usbComplete(&job,8));
+  assert(usbAccept(&job,1,version,29+id));
+  info[1]=info[20]=1;assert(usbAccept(&job,8,info,21));
+  info[1]=info[20]=0;assert(usbAccept(&job,8,info,21));
+  assert(usbComplete(&job,8) && !memcmp(job.wanted,job.slots[id].meta,21));
   feed(9,packet,n,chunk);
   assert(usbComplete(&job,9)&&usbCSV(&job,&cancelled));
   assert(strstr(job.csv,"5,2,10,2.5,0.011111,0.002222,4000\r\n"));

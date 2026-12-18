@@ -28,15 +28,27 @@ private struct Sparkline:View{
 }
 struct Comparison:View {
     let rows:[Recording]
+    @State private var elapsed=true
+    @State private var position:Double?
     var body:some View {
+        Picker("Align recordings",selection:$elapsed){
+            Text("Elapsed time").tag(true)
+            Text("Progress").tag(false)
+        }.pickerStyle(.segmented).fixedSize().onChange(of:elapsed){_,_ in position=nil}
         Chart {
+            if let position{
+                RuleMark(x:.value("Cursor",position)).foregroundStyle(.secondary)
+                    .annotation(position:.top){Text(elapsed ? num(position,2)+" s":num(position,1)+"%").monospacedDigit()}
+            }
             ForEach(rows){r in
                 ForEach(r.watts.indices,id:\.self){i in
-                    LineMark(x:.value("Progress (%)",r.ticks[i]*100/max(0.001,r.seconds)),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
-                        .foregroundStyle(by:.value("Recording",rows.count==1 ? r.name : r.name+" · "+r.date.formatted(date:.numeric,time:.standard)))
+                    LineMark(x:.value(elapsed ? "Elapsed (s)":"Progress (%)",elapsed ? r.ticks[i]:r.ticks[i]*100/max(0.001,r.seconds)),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
+                        .foregroundStyle(by:.value("Recording",rows.count==1 ? r.name : String((rows.firstIndex(where:{$0.id==r.id}) ?? 0)+1)+" · "+r.name+" · "+r.date.formatted(date:.numeric,time:.standard)))
                 }
             }
         }.chartYScale(domain:.automatic(includesZero:true))
+            .chartXSelection(value:$position)
+            .chartXAxisLabel(elapsed ? "Elapsed (s)":"Progress (%)")
     }
 }
 struct SessionPreview:View {
@@ -146,7 +158,7 @@ struct Library:View {
     func ordered()->[Recording]{
         let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
         let active=Set([info(16),info(17),info(18)])
-        return rows.filter{r in (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,names[r.id] ?? "",memo[r.id] ?? ""].joined().localizedCaseInsensitiveContains(query))}
+        return rows.filter{r in (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
         .sorted{a,b in
             if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
             switch sort{
@@ -332,9 +344,10 @@ struct Library:View {
             if nas.target != nil{
                 HStack{
                     if nas.busy{ProgressView().controlSize(.small)}
-                    Text(nas.busy || nas.completion.isEmpty ? nas.status:nas.completion+" · "+nas.status)
-                    Spacer()
                     let pending=rows.filter{!locked($0.id) && $0.samples>0 && !nas.synced($0.id,revision:$0.revision)}.count
+                    let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
+                    Text(nas.busy || nas.completion.isEmpty ? status:nas.completion+" · "+status)
+                    Spacer()
                     if pending>0{Text("\(pending) unverified").foregroundStyle(.orange)}
                     if let last=nas.last{Text("Last sync \(last,style:.relative) ago").help(last.formatted(date:.abbreviated,time:.standard))}
                 }.font(.callout).foregroundStyle(TileInk.secondary)

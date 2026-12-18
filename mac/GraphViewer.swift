@@ -772,6 +772,11 @@ struct GraphViewer:View {
                 if let chart{
                     let w=1260-chart.margin(stacked,false)-chart.margin(stacked,true)
                     let image=VStack{
+                        HStack{
+                            Text("C2 Link · "+(smooth ? "Smooth":"Raw")).bold()
+                            Spacer()
+                            Text(clockText(range.left)+" – "+clockText(range.left+range.span)).monospacedDigit()
+                        }
                         tiles
                         HStack(spacing:0){
                             AxisLabels(traces:chart,stacked:stacked,right:false)
@@ -780,7 +785,7 @@ struct GraphViewer:View {
                         }.frame(height:630).padding(.top,30)
                         TimeLabels(times:times).frame(width:w).offset(x:(chart.margin(stacked,false)-chart.margin(stacked,true))/2)
                     }.padding()
-                    exportPNG(image,size:CGSize(width:1300,height:820))
+                    exportPNG(image,size:CGSize(width:1300,height:860))
                 }
             }.disabled(chart==nil)
             Button("Inspector",systemImage:"sidebar.right"){detail.toggle()}

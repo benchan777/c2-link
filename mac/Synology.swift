@@ -148,7 +148,7 @@ private struct Login:Codable {
                     }
                     verified=confirmed
                     if let key=verificationKey{prefs.set(try JSONEncoder().encode(confirmed),forKey:key)}
-                    completion=uploads+downloads==0 ? "":"\(uploads) uploaded · \(downloads) downloaded"
+                    completion=[uploads>0 ? "\(uploads) uploaded":nil,downloads>0 ? "\(downloads) downloaded":nil].compactMap{$0}.joined(separator:" · ")
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
                     checkedPaths=completedPaths
                     if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
