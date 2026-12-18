@@ -10,11 +10,16 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var energy=0.0,seconds=0.0,peak=0.0
     var date=Date.distantPast
     var trough:Double?
+    var peakMagnitude:Double{max(abs(trough ?? 0),abs(peak))}
+    var localOnly:Bool{
+        guard let size=revision?.split(separator:"-").first,let bytes=Int(size) else{return false}
+        return bytes>Wire.limit
+    }
     var estimated=false
     var meterSummary:String?
     var finish:Date?
     var suggestedName:String {
-        let magnitude=max(abs(trough ?? 0),abs(peak))
+        let magnitude=peakMagnitude
         if samples==0{return "C2 Pro session"}
         if magnitude==0{return "Idle session"}
         return String(format:magnitude>=10 ? "%.0f W":"%.2f W",magnitude)+(peak>0 ? " charging session":" session")

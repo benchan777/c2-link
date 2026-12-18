@@ -309,7 +309,7 @@ struct GraphViewer:View {
     @AppStorage("GraphMask") private var bits=15
     @AppStorage("GraphStacked") private var stacked=false
     @AppStorage("GraphCustomMask") private var customMask=15
-    private let presets=[("Power",12),("Electrical",7),("Capacity",24),("All traces",63)]
+    private let presets=[("Power",12),("Electrical",7),("V/A/W/Wh",15),("Capacity",24),("All traces",63)]
     @State private var solo:Int?
     private var traceMenu:some View{
         Menu{
@@ -757,6 +757,7 @@ struct GraphViewer:View {
                     })){
                         Text("Power").tag(12)
                         Text("V/A/W").tag(7)
+                        Text("V/A/W/Wh").tag(15)
                         Text("Capacity").tag(24)
                         Text("All").tag(63)
                         Text("Custom").tag(0)

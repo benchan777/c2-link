@@ -21,7 +21,7 @@ struct LiveTraces:View{
             let mid=(a+b)/2
             if c2plot(mid,0,0)<time{a=mid+1}else{b=mid}
         }
-        if a>first && time-c2plot(a-1,0,0)<c2plot(a,0,0)-time{a-=1}
+        if a>first && time-c2plot(a-1,0,0)<=c2plot(a,0,0)-time{a-=1}
         let tolerance=max(span*8/width,0.55)
         guard abs(time-c2plot(a,0,0))<=tolerance else{return nil}
         return a
@@ -215,7 +215,7 @@ struct MonitorPage:View{
     @AppStorage("showSampling") var statistics=false
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
-    @State private var held=false
+    @State private var heldFraction:Double?
     @State private var pointer:Double?
     @State private var inspecting:Double?
     @State private var pinned:Double?
@@ -228,11 +228,11 @@ struct MonitorPage:View{
     private var endpoint:Double?{pinned ?? inspecting}
     private var span:Double{zoomSpan ?? (seconds>0 ? seconds:max(1,(endpoint ?? latest)-earliest))}
     private func follow(){
-        held=false;pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
+        heldFraction=nil;pinned=nil;zoomSpan=nil;origin=nil;inspecting=nil;pointer=nil
     }
     private func pan(to proposed:Double, width:Double){
         guard c2plotCount()>0 else{return}
-        held=false;pointer=nil
+        heldFraction=nil;pointer=nil
         pinned=min(latest,max(earliest+width,proposed))
         zoomSpan=width
     }
@@ -251,20 +251,20 @@ struct MonitorPage:View{
     }
     private func interactiveGraph(_ date:Date)->some View{
         GeometryReader{geo in
-            let graph=LiveTraces(pointer:pointer,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale)
-            let inset=graph.inset
+            let inset=LiveTraces(bits:bits,seconds:span,scale:scale).inset
             let width=max(1,geo.size.width-inset-14)
-            graph
+            let cursor=heldFraction.map{inset+width*$0} ?? pointer
+            LiveTraces(pointer:cursor,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale)
                 .contentShape(Rectangle())
                 .onTapGesture(count:2){follow()}
                 .onTapGesture{p in
                     guard p.x>=inset,p.x<=inset+width,c2plotCount()>0 else{return}
-                    held.toggle()
+                    heldFraction=heldFraction==nil ? (p.x-inset)/width:nil
                     pointer=p.x
-                    if held{inspecting=endpoint ?? latest}
+                    if heldFraction != nil{inspecting=endpoint ?? latest}
                 }
                 .onContinuousHover{phase in
-                    guard !held else{return}
+                    guard heldFraction==nil else{return}
                     switch phase{
                     case .active(let p):
                         if p.x>=inset && p.x<=inset+width && c2plotCount()>0 {
@@ -292,7 +292,8 @@ struct MonitorPage:View{
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func pd(_ i:Int32)->String{c2live() != 0 ? info(i):"—"}
-    @State private var diagnostics=false
+    @AppStorage("showDiagnostics") private var diagnostics=false
+    @AppStorage("showSummary") private var showSummary=true
     private var instrument:some View{
         let contract=PowerContract(fields:(10...15).map{pd(Int32($0))})
         return VStack(alignment:.leading,spacing:10){
@@ -405,7 +406,7 @@ struct MonitorPage:View{
             }
             Button(flag(0) ? "Resume":"Pause",systemImage:flag(0) ? "play.fill":"pause.fill"){c2action(100)}
                 .keyboardShortcut("p",modifiers:[.command,.shift]).labelStyle(.iconOnly).help(flag(0) ? "Resume session (⇧⌘P)":"Pause session (⇧⌘P)").disabled(!flag(0) && !flag(6))
-            if pinned != nil || held {
+            if pinned != nil || heldFraction != nil {
                 Button("Return to Live"){follow()}.buttonStyle(.borderedProminent).help("Restore the selected live range")
             }else{
                 Button("Reset zoom",systemImage:"arrow.counterclockwise"){seconds=60;follow()}
@@ -548,13 +549,25 @@ struct MonitorPage:View{
                             if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
                             VStack(alignment:.leading,spacing:12){
-                                Text("Session summary").font(.system(size:15,weight:.bold))
+                                Button{
+                                    showSummary.toggle()
+                                }label:{
+                                    HStack{
+                                        Image(systemName:showSummary ? "chevron.down":"chevron.right")
+                                        Text("Session summary").font(.system(size:15,weight:.bold))
+                                        Spacer()
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                if showSummary{
                                 liveAverage
                                 sessionTotals
                                 DisclosureGroup("Sampling",isExpanded:$statistics){
                                     VStack(alignment:.leading,spacing:10){
 
                                         sampling
+                                        let amps=c2metric(0,1)
+                                        let resistance=fresh && amps != 0 ? c2metric(0,0)/amps:Double.nan
+                                        Text("Resistance  "+(resistance.isFinite ? value(resistance,4,"Ω"):"—"))
                                         Text("Session charge  "+value(c2metric(4,0),3,"mAh")).foregroundStyle(inks[4])
                                         if recording || c2metric(5,4)>0{
                                         Grid(alignment:.leading,horizontalSpacing:18,verticalSpacing:6){
@@ -571,6 +584,7 @@ struct MonitorPage:View{
                                             }
                                         }
                                     }.padding(.top,8)
+                                }
                                 }
                             }.card()
                         }

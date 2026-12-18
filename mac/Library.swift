@@ -32,9 +32,10 @@ struct Comparison:View {
     @State private var position:Double?
     private func series(_ r:Recording,_ number:Int)->some ChartContent{
         let label="\(number+1) · \(r.name) · "+r.date.formatted(date:.numeric,time:.standard)
-        let factor=elapsed ? 1.0:100.0/max(0.001,r.seconds)
+        let start=r.ticks.first ?? 0
+        let factor=elapsed ? 1.0:100.0/max(0.001,r.seconds-start)
         return ForEach(r.watts.indices,id:\.self){i in
-            LineMark(x:.value("Time",r.ticks[i]*factor),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
+            LineMark(x:.value("Time",(r.ticks[i]-start)*factor),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
                 .foregroundStyle(by:.value("Recording",label))
         }
     }
@@ -170,7 +171,7 @@ struct Library:View {
             switch sort{
             case 1 where a.energy != b.energy:return a.energy>b.energy
             case 2 where a.seconds != b.seconds:return a.seconds>b.seconds
-            case 3 where a.peak != b.peak:return a.peak>b.peak
+            case 3 where a.peakMagnitude != b.peakMagnitude:return a.peakMagnitude>b.peakMagnitude
             default:
                 if a.date != b.date{return a.date>b.date}
                 return (CsvStore.id(a.id) ?? a.id)<(CsvStore.id(b.id) ?? b.id)
@@ -350,7 +351,7 @@ struct Library:View {
             if nas.target != nil{
                 HStack{
                     if nas.busy{ProgressView().controlSize(.small)}
-                    let pending=rows.filter{!locked($0.id) && $0.samples>0 && !nas.synced($0.id,revision:$0.revision)}.count
+                    let pending=rows.filter{!locked($0.id) && $0.samples>0 && !$0.localOnly && !nas.synced($0.id,revision:$0.revision)}.count
                     let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
                     Text(nas.busy || nas.completion.isEmpty ? status:nas.completion+" · "+status)
                     Spacer()
@@ -401,7 +402,12 @@ struct Library:View {
     }
     private func recordingHeading(_ r:Recording)->some View{
         HStack(spacing:7){
-            if nas.target != nil{badge(r)}
+            if nas.target != nil{
+                if r.localOnly && !locked(r.id){
+                    Image(systemName:"internaldrive").frame(width:20,height:16)
+                        .help("Local only · over the 16 MiB sync limit").accessibilityLabel("Local only")
+                }else{badge(r)}
+            }
             if editing==r.id{
                 TextField("Recording name",text:$draft).textFieldStyle(.roundedBorder).frame(minWidth:140,maxWidth:305).focused($focus,equals:r.id).onSubmit{commit()}.onExitCommand{editing=nil}
                 Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
