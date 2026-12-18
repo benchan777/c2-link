@@ -127,6 +127,7 @@ enum KMStore {
         }
         let prefs=UserDefaults.standard
         let name=String(decoding:binary[6..<22].prefix(while:{$0 != 0}),as:UTF8.self)
+        prefs.set(binary[23]==0,forKey:"km.untimed."+url.path)
         prefs.set(name,forKey:"km.name."+url.path)
         prefs.set(url.path,forKey:"km.entry."+f.key)
         return url
@@ -356,7 +357,7 @@ struct KMPanel:View {
             HStack{
                 Text(model.status).foregroundStyle(.secondary)
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
-                    Button("Open graph"){KMStore.open(path){graph=$0}}
+                    Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){KMStore.open(path){graph=$0}}
                 }
             }
             if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}

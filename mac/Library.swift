@@ -495,6 +495,7 @@ struct Library:View {
         Button("Show CSV in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
     }
     func row(_ r:Recording)->some View{
+        let untimed=r.origin=="KM003C" && UserDefaults.standard.bool(forKey:"km.untimed."+r.id)
         let open=expanded==r.id
         let selected=selection.contains(r.id)
         return VStack(spacing:10){
@@ -502,8 +503,12 @@ struct Library:View {
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+r.name,isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
                 ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
+                if untimed{
+                    Button("Export JSON"){openGraph(r)}
+                }else{
                 Button("Open graph",systemImage:"chart.xyaxis.line"){openGraph(r)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
                 Button("CSV"){copyCSV(r)}.help("Save CSV copy")
+                }
                 Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")
                 MoreActions(title:"More recording actions"){secondaryActions(r)}
             }.buttonStyle(.bordered)
