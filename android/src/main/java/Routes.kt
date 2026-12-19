@@ -242,12 +242,12 @@ private fun parseSetting(i:Int,raw:String):Double?{
             if(section=="Settings"){
               Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 SettingSwitch("Automatic idle detection",armed,!manual){if(setActivity(it))undo=null}
-                Small(if(manual)"Stop manual CSV before arming." else if(!armed)"Continuous recording includes idle time. Background recording is controlled separately." else "Starts above ${fields[0]} W for ${fields[1]} s · stops after ${fields[2]} s idle.")
+                Small(if(manual)"Stop manual CSV before arming." else if(!armed)"Record continuously, including idle time. Background recording is separate." else "Starts above ${fields[0]} W for ${fields[1]} s · stops after ${fields[2]} s idle.")
                 if(armed)ActivityOptions(0..0,fields,::update)
               }
               if(armed)Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 HorizontalDivider();Title("Timing")
-                Small("Short pauses stay in the recording. Timeout saves the recording and clears live totals.")
+                Small("Keep short pauses. After timeout, save and reset live totals.")
                 ActivityOptions(1..2,fields,::update)
               }
               if(armed)Column(full,verticalArrangement=Arrangement.spacedBy(6.dp)){

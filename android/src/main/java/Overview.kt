@@ -159,12 +159,14 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   var lastTap by remember{mutableLongStateOf(-1000L)}
   fun follow(){anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
   val config=LocalConfiguration.current
-  val normal=(148+(config.screenHeightDp-720)/4-(if(h.prefs.getBoolean("showDetails",false))45 else 0)-(if(h.prefs.getBoolean("showSampling",false))24 else 0)).coerceIn(110,280)
+  val normal=monitorPlotHeight(config.screenHeightDp,h.prefs.getBoolean("showDetails",false),
+    h.prefs.getBoolean("showSummary",true),h.prefs.getBoolean("showSampling",false),h.prefs.getBoolean("showElectrical",false))
   if(visible.isEmpty()&&snapshot.isNotEmpty()){
     TextButton({if(metric==5){choice=2;if(live)h.prefs.edit().putInt("previewMetric",2).apply()};follow();chooseWindow(0)}){
       Text(if(metric==5)"Signal unavailable · Show power" else "No samples in range · Show all")
     }
   }
+  val darkGrid=LocalDark.current
   Canvas(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)144.dp else normal.dp).pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
@@ -214,7 +216,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    }
    for(i in 0..divisions){
     val v=base+i*tick
-    drawLine(c.outline.copy(alpha=.54f),Offset(margin,y(v)),Offset(margin+w,y(v)),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,7f)))
+    drawLine(if(darkGrid)graphGrid else c.outline.copy(alpha=.54f),Offset(margin,y(v)),Offset(margin+w,y(v)),pathEffect=gridDash(density.density))
     label(ticks[i],margin-6.dp.toPx(),y(v),1f)
    }
    for(i in 0..2){
@@ -309,8 +311,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   }
   samplingDetails()
  }
- var advanced by rememberSaveable{mutableStateOf(false)}
- TextButton({advanced=!advanced}){
+ var advanced by rememberSaveable{mutableStateOf(prefs?.getBoolean("showElectrical",false)?:false)}
+ TextButton({advanced=!advanced;prefs?.edit()?.putBoolean("showElectrical",advanced)?.apply()}){
    Text("Advanced electrical statistics")
    Icon(if(advanced)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
  }
@@ -318,4 +320,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   Line{cell("Charge",formatValue(mah,4),chargeInk())}
   extra()
  }
+}
+
+internal fun monitorPlotHeight(height:Int,details:Boolean,summary:Boolean,sampling:Boolean,electrical:Boolean):Int{
+ val extra=if(summary)(if(sampling)38 else 0)+(if(electrical)60 else 0) else -70
+ return (170+(height-720)/2-(if(details)50 else 0)-extra).coerceIn(110,360)
 }

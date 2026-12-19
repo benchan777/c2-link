@@ -172,7 +172,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 @Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit){
     val tint=plotInk
     val paper=panel
-    val grid=mesh
+    val grid=graphGrid
     val guide=pale
     val density=LocalDensity.current.density
     val viewport=if(nav)Window(data.first.toDouble(),data.durationMs()) else window
@@ -270,7 +270,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 val divisions=if(trace.height<90.dp.toPx())1 else 4
                 for(i in 0..divisions){
                     val y=trace.top+trace.height*i/divisions
-                    drawLine(grid,Offset(margin,y),Offset(this.size.width,y),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,6f)))
+                    drawLine(grid,Offset(margin,y),Offset(this.size.width,y),pathEffect=gridDash(density))
                     tick(labels,if(a.present)axisLabel(a.top-(a.top-a.bottom)*i/divisions,(a.top-a.bottom)/divisions)+" "+Focus.units[k] else "—",0f,y-6.dp.toPx(),tint[k])
                 }
                 val labelWidth=if(r.frame.span<1000)90.dp.toPx() else 72.dp.toPx()
@@ -464,14 +464,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val inline=!compact && config.screenWidthDp>=370 && LocalDensity.current.fontScale<=1.15f
     var more by remember{mutableStateOf(false)}
     var precision by rememberSaveable{mutableStateOf(false)}
+    var summary by rememberSaveable{mutableStateOf(h.prefs.getBoolean("viewerSummary",true))}
     var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         Column(Modifier.weight(1f)){
             val fallback=remember(file,processed,Synology.last){defaultTitle(h,file,processed.minPower,processed.maxPower)}
             Text(recordingTitle(h,file,fallback),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
-            if(alternate!=null)Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
-            else if(!compact)Reading(java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
+            if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
+            else if(!compact)Reading((if(file.isKm)"Imported " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
         if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(158.dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
@@ -482,6 +483,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             IconButton({more=true}){Icon(Icons.Default.MoreVert,"Viewer options")}
             DropdownMenu(more,{more=false}){
                 if(alternate!=null)DropdownMenuItem({Text(if(original)"Use processed counters" else "Show original magnitudes")},{original=!original;more=false})
+                DropdownMenuItem({Text(if(summary)"Hide session statistics" else "Show session statistics")},{
+                    more=false;summary=!summary;h.prefs.edit().putBoolean("viewerSummary",summary).apply()
+                })
                 DropdownMenuItem({Text("Chart")},{more=false;settings=true})
                 DropdownMenuItem({Text(if(full)"Restore" else "Expand")},{more=false;full=!full})
                 if(!inline)DropdownMenuItem({Text(if(smooth)"Use raw samples" else "Smooth traces")},{more=false;smoothing(!smooth)})
@@ -509,6 +513,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         Text(if(following)"● Following live" else "Inspecting · recording continues",Modifier.weight(1f),color=voltageInk())
         if(!following)TextButton({follow()}){Text("Return to live")}
     }
+    val sessionSummary="Full session · "+shortDuration(s.sourceEnd-s.raw(0))+" · "+s.wh(s.size-1)+" · "+(if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—")
     val w=Window(left,span)
     val progress=if(total>0&&part.isFinite())(part/total).coerceIn(0.0,1.0).toFloat() else 0f
     val navPins=remember{DoubleArray(12)}
@@ -584,9 +589,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 val canReset=span<s.durationMs()
                 val canZoom=span>s.minStep
                 val accent=Color(0xff76efd1)
-                IconButton({zoom(.5)},enabled=canReset){Text("−",fontSize=24.sp,color=if(canReset)accent else mesh)}
+                IconButton({zoom(.5)},enabled=canReset){Text("−",fontSize=24.sp,color=if(canReset)accent else pale.copy(alpha=.6f))}
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
-                IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else mesh)}
+                IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else pale.copy(alpha=.6f))}
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
                 TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text("Reset",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.55f))}
             }
@@ -616,6 +621,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         }
                     }
                 }
+                if(summary && !compact && !full)Small(sessionSummary)
                 if(full)Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
                 if(full)Text(s.wh(index)+" · "+s.share(index),color=energyInk(),fontSize=14.sp)
             }
@@ -625,17 +631,19 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
         val first=s.lower(left).coerceAtMost(s.size-1)
         val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
-        if(!compact)Small("Full session · "+shortDuration(s.sourceEnd-s.raw(0))+" · "+s.wh(s.size-1)+" · "+(if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—"))
-        if(last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
+        if(full && summary && !compact)Small(sessionSummary)
+        if(summary && last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
         if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
-        h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
+        if(summary)h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
         TextButton({export()}){Text("Export PNG")}
-        Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
+        if(summary)Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
         if(smooth)Small("Smoothed trace · raw readings")
       }
     }
     if(precision)LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
-    Row(verticalAlignment=Alignment.CenterVertically){
+    if(!summary && !precision && ref<0)TextButton({summary=true;h.prefs.edit().putBoolean("viewerSummary",true).apply()}){
+        Text("›  Energy and session statistics")
+    }else Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Previous sample"})}
         Column(Modifier.weight(1f).clickable{precision=!precision}){
             if(precision)Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)

@@ -30,8 +30,8 @@ internal class PlotArea(frame:Focus.Frame,val width:Float,val height:Float,val d
     fun fraction(px:Float)=((px-left)/span).coerceIn(0f,1f)
     fun grid(scope:DrawScope,frame:Focus.Frame,colors:List<Color>)=with(scope){
         val native=drawContext.canvas.nativeCanvas
-        val pen=Color(0xff3a485a)
-        val dash=PathEffect.dashPathEffect(floatArrayOf(3*d,3*d))
+        val pen=graphGrid
+        val dash=gridDash(d)
         val bounds=Size(span,bottom-top)
         drawRect(Color(0xff192330),Offset(left,top),bounds)
         fun label(text:String,x:Float,y:Float,limit:Float,color:Color,align:Paint.Align){
@@ -72,3 +72,6 @@ internal fun graphTime(ms:Long,precise:Boolean=true):String {
     val base=if(sec>=3600)Engine.fmt("%d:%02d:%02d",sec/3600,sec/60%60,sec%60) else Engine.fmt("%d:%02d",sec/60,sec%60)
     return if(precise && ms%1000!=0L)base+Engine.fmt(".%03d",ms%1000) else base
 }
+
+internal val graphGrid=Color(0xff364556)
+internal fun gridDash(scale:Float)=PathEffect.dashPathEffect(floatArrayOf(3*scale,3*scale))

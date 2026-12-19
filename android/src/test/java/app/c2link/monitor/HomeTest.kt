@@ -57,6 +57,11 @@ class HomeTest {
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText("5m").assertIsSelected()
         assertEquals(5,ui.activity.prefs.getInt("previewRange",0))
+        tap("Recordings")
+        ui.onNodeWithText("Search").assertIsDisplayed()
+        ui.onNodeWithText("Newest").assertIsDisplayed()
+        ui.onNodeWithContentDescription("USB recordings & diagnostics").assertIsDisplayed()
+        capture("libraryCompact")
     }
 
     @Test @Config(qualifiers="w864dp-h1872dp-notnight-mdpi")
@@ -278,7 +283,7 @@ class HomeTest {
         capture("expanded")
         ui.onNodeWithContentDescription("Recording actions").performClick()
         tap("Rename")
-        ui.onNode(hasSetTextAction()).performTextReplacement("Desk charger")
+        ui.onNode(hasSetTextAction() and hasText("Default name")).performTextReplacement("Desk charger")
         ui.onNodeWithText("Save").performClick()
         await("Desk charger")
         tap("Open graph")
@@ -344,15 +349,20 @@ class HomeTest {
         ui.onNodeWithContentDescription("Inspect graph").performClick()
         await("Ref")
         val plot=ui.onNodeWithContentDescription("Measurement plot")
-        // The four quick presets take 48 dp and one 6 dp gap.
-        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(469.dp)
+        // The visible full-session line takes 16 dp. Collapsing it returns that space to the plot.
+        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(453.dp)
+        ui.onNodeWithContentDescription("Viewer options").performClick()
+        tap("Hide session statistics")
+        plot.assertHeightIsEqualTo(469.dp)
+        tap("›  Energy and session statistics")
+        plot.assertHeightIsEqualTo(453.dp)
         tap("W/Wh")
         ui.onNodeWithText("Voltage").assertIsNotSelected()
         tap("V/A/W/Wh")
         ui.onNodeWithText("Voltage").assertIsSelected()
         ui.onNodeWithText("Energy").assertIsSelected()
         val four=Focus.Frame(s,15,s.first.toDouble(),s.durationMs(),0,DoubleArray(12){Double.NaN},6)
-        val midpoint=PlotArea(four,1164f,469f*3,3f,6).x(.5f)
+        val midpoint=PlotArea(four,1164f,453f*3,3f,6).x(.5f)
         plot.performTouchInput{click(androidx.compose.ui.geometry.Offset(midpoint,centerY))}
         await("Sample 301 of 601")
         capture("four")
@@ -361,6 +371,13 @@ class HomeTest {
         tap("Charge")
         tap("Resistance")
         capture("six")
+    }
+    @Test fun adaptivePlotBounds(){
+        assertEquals(110,monitorPlotHeight(360,true,true,true,true))
+        assertEquals(360,monitorPlotHeight(1400,false,true,false,false))
+        assertEquals(230,monitorPlotHeight(840,false,true,false,false))
+        assertEquals(132,monitorPlotHeight(840,false,true,true,true))
+        assertEquals(300,monitorPlotHeight(840,false,false,true,true))
     }
     @Test fun kmLocalViewer(){
         val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
@@ -382,20 +399,34 @@ class HomeTest {
                 assertEquals("$energy Wh",series.wh(1))
             }
             tap("Recordings")
-            await("KM003C · 5.00 W charging session")
-            ui.onNodeWithContentDescription("Search and sort").performClick()
+            await("5.00 W charging session")
+            ui.onNodeWithText("Search").assertIsDisplayed()
+            capture("library227")
+            ui.onNode(hasSetTextAction()).performTextReplacement("missing")
+            ui.onNodeWithText("5.00 W charging session").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Clear search").performClick()
+            await("5.00 W charging session")
+            tap("Newest")
+            tap("Oldest")
+            await("Oldest")
             tap("All sources")
             tap("KM003C")
-            ui.onNodeWithContentDescription("Search and sort").performClick()
+            await("5.00 W charging session")
             ui.onNodeWithContentDescription("Inspect graph").performClick()
-            await("Processed counters")
             await("KM003C · 5.00 W charging session")
+            ui.onNodeWithText("Imported ",substring=true).assertExists()
             ui.onNodeWithContentDescription("Viewer options").performClick()
             tap("Show original magnitudes")
             await("Original magnitudes")
             ui.onNodeWithContentDescription("Viewer options").performClick()
             tap("Use processed counters")
-            await("Processed counters")
+            ui.onNodeWithContentDescription("Viewer options").performClick()
+            tap("Hide session statistics")
+            await("›  Energy and session statistics")
+            capture("collapsed227")
+            tap("›  Energy and session statistics")
+            await("Ref")
+            ui.onNodeWithText("Imported ",substring=true).assertExists()
         } finally {dir.deleteRecursively();f.delete()}
     }
 
@@ -403,14 +434,15 @@ class HomeTest {
         val saved=ui.activity.getSharedPreferences("test-account",0)
         saved.edit().putString("target","[\"192.0.2.1\",\"5001\",\"private-user\",\"/example\",\"\"]").commit()
         ui.runOnIdle{Synology.restoreAccount(saved);ui.activity.routes.show("Recording sync")}
-        await("Connection details")
+        await("Hide connection details")
         ui.onNodeWithText("private-user").assertDoesNotExist()
-        tap("Connection details")
+        tap("Hide connection details")
         await("private-user")
         ui.runOnIdle{ui.activity.routes.show("")}
         ui.waitForIdle()
         ui.runOnIdle{ui.activity.routes.show("Recording sync")}
-        await("Connection details")
+        await("private-user")
+        tap("Hide connection details")
         ui.onNodeWithText("private-user").assertDoesNotExist()
         ui.runOnIdle{saved.edit().clear().commit();Synology.restoreAccount(saved)}
     }

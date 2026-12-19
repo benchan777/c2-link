@@ -26,12 +26,12 @@ class SyncScreenTest {
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Recording sync").performClick()
         ui.onNodeWithText("Manage Synology").performClick()
-        ui.waitUntil(10000){ui.onAllNodesWithText("Connection details").fetchSemanticsNodes().isNotEmpty()}
+        ui.waitUntil(10000){ui.onAllNodesWithText("Hide connection details").fetchSemanticsNodes().isNotEmpty()}
         listOf("Up to date","2 uploaded · 8 downloaded","Last synced · Just now").forEach{
             ui.onNodeWithText(it).assertIsDisplayed()
         }
         ui.onNodeWithText("tester").assertDoesNotExist()
-        ui.onNodeWithText("Connection details").performClick()
+        ui.onNodeWithText("Hide connection details").performClick()
         ui.onNodeWithText("tester").assertIsDisplayed()
         ui.onNodeWithContentDescription("Sync options").performClick()
         ui.onNodeWithText("Sign in again").performClick()

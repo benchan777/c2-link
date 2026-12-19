@@ -245,13 +245,18 @@ fun mount(h:Home){
          if(s.rssi in -126..-81)Small("Weak Bluetooth signal")
          Small("Reply "+(if(s.replyMs<0)"—" else s.replyMs.toString()+" ms")+" · "+s.pollRetries+" retries")
        }
-       Small(ui.signal);Small(ui.lastOutput)
+       Small(ui.signal)
+       h.s?.let{s->
+         if(s.lastReading>0 && s.lastReadingWall>0)
+           Small("Last reading · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(s.lastReadingWall)))
+       }
+       Small(ui.lastOutput)
        HorizontalDivider(Modifier.padding(vertical=6.dp))
        Small("Sampling · "+ui.rate)
        if(ui.fresh)Text(ui.readings[2]+" W") else Small(ui.status)
      }
      HorizontalDivider()
-     DropdownMenuItem(text={Text("Refresh power")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
+     DropdownMenuItem(text={Text("Refresh")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
      DropdownMenuItem(text={Text("Disconnect")},onClick={expanded=false;h.disconnect()})
    }
  }
@@ -416,7 +421,7 @@ private fun entry(h:Home,f:File):Entry {
  var selecting by rememberSaveable{mutableStateOf(false)}
  var selected by rememberSaveable{mutableStateOf(listOf<String>())}
  var expanded by rememberSaveable{mutableStateOf("")}
- var search by rememberSaveable{mutableStateOf(false)}
+ var sortOpen by remember{mutableStateOf(false)}
  var editing by rememberSaveable{mutableStateOf("")}
  var draft by rememberSaveable{mutableStateOf("")}
  fun rename(f:File){editing=f.name;draft=h.prefs.getString("label:"+editing,"").orEmpty();expanded=editing;selecting=false;selected=emptyList()}
@@ -461,11 +466,15 @@ private fun entry(h:Home,f:File):Entry {
  val blue=inputInk()
  Column(Modifier.padding(horizontal=16.dp)){
    Box(full.height(4.dp)){if(Synology.busy)LinearProgressIndicator(full)}
+   val quiet=Synology.target!=null && !Synology.busy && !Synology.failed && maxOf(pending,Synology.pending)==0 && Synology.status.substringBefore(" · ")=="Up to date"
    if(Synology.target!=null&&!selecting)Line{
       Column(Modifier.weight(1f)){
         val status=if(maxOf(pending,Synology.pending)>0&&!Synology.busy&&!Synology.failed)"${maxOf(pending,Synology.pending)} pending" else Synology.status
-        Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2)
-        if(Synology.last>0)LastSync(Synology.last)
+        if(quiet)Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
+        else{
+          Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2)
+          if(Synology.last>0)LastSync(Synology.last)
+        }
       }
       TextButton({Synology.run()},enabled=!Synology.busy){
          Icon(painterResource(R.drawable.sync_arrows),null,Modifier.size(18.dp))
@@ -519,15 +528,26 @@ private fun entry(h:Home,f:File):Entry {
            }
          }
       }
-   } else Line{
-      Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-      TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(16.dp));Text(" Open CSV")}
-      IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
-      IconButton({search=!search}){Icon(Icons.Default.Search,"Search and sort")}
-      FilledTonalButton({selecting=true}){Text("Select")}
-   }
-   if(search){
-     OutlinedTextField(query,{query=it},full,placeholder={Text("Search names, sources, dates and notes")},singleLine=true)
+   } else {
+     if(!quiet)Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
+     BoxWithConstraints(full){
+      val separate=maxWidth<scaled(360)
+      @Composable fun searchField(modifier:Modifier){
+        OutlinedTextField(query,{query=it;clear()},modifier,placeholder={Text("Search",maxLines=1)},singleLine=true,
+            trailingIcon=if(query.isEmpty())null else {
+              {IconButton({query=""}){Icon(Icons.Default.Close,"Clear search")}}
+            })
+      }
+      Column(full){
+       if(separate)searchField(full)
+       Line{
+        if(!separate)searchField(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+        TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(16.dp));Text(" Open CSV")}
+        IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
+        FilledTonalButton({selecting=true}){Text("Select")}
+       }
+      }
+     }
      Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
        var dropdown by remember{mutableStateOf(false)}
        Box{
@@ -537,13 +557,21 @@ private fun entry(h:Home,f:File):Entry {
              DropdownMenuItem({Text(name)},{filter=name;dropdown=false;clear()},trailingIcon={if(filter==name)Icon(Icons.Default.Check,"Selected")})
          }
        }
+       Box{
+         val orders=listOf("Newest","Energy","Duration","Peak preview","Oldest")
+         TextButton({sortOpen=true}){Text(orders[order]);Icon(Icons.Default.ArrowDropDown,"Sort recordings")}
+         DropdownMenu(sortOpen,{sortOpen=false}){
+           orders.forEachIndexed{i,name->
+             DropdownMenuItem({Text(name)},{order=i;sortOpen=false},trailingIcon={if(order==i)Icon(Icons.Default.Check,"Selected")})
+           }
+         }
+       }
        if(Synology.target!=null)FilterChip(syncFilter!=0,{syncFilter=(syncFilter+1)%3},{Text(listOf("Any sync status","Synced","Unverified")[syncFilter])})
        FilterChip(stars,{stars=!stars},{Text("★ Favorites")})
-       TextButton({order=(order+1)%5}){Text(listOf("Newest","Energy","Duration","Peak preview","Oldest")[order]+" ↓")}
+       if(filter!="All sources"||stars||syncFilter!=0){
+         TextButton({filter="All sources";query="";stars=false;syncFilter=0;clear()}){Text("Clear filters ×")}
+       }
      }
-   }
-   if(!search && (filter!="All sources"||query.isNotBlank()||stars||syncFilter!=0)){
-     TextButton({filter="All sources";query="";stars=false;syncFilter=0;clear()}){Text("Clear filters ×")}
    }
    marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
@@ -563,11 +591,12 @@ private fun entry(h:Home,f:File):Entry {
         shape=androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         color=when{chosen->c.secondaryContainer;active->voltageInk().copy(alpha=.08f).compositeOver(c.surfaceContainer);open->power.copy(alpha=.07f).compositeOver(c.surfaceContainer);else->c.surfaceContainer},
         border=if(open||chosen)BorderStroke(1.5.dp,power.copy(alpha=.55f)) else null){
-        Column(Modifier.animateContentSize().padding(horizontal=12.dp,vertical=10.dp)){
+        Column(Modifier.animateContentSize().padding(horizontal=12.dp,vertical=12.dp)){
           Row(verticalAlignment=Alignment.CenterVertically){
             if(selecting)Checkbox(chosen,null,Modifier.padding(end=6.dp),enabled=!active)
             Column(Modifier.weight(1f)){
-              val title=e.name
+              val title=if(f.isKm && e.name==e.generated && h.prefs.getString("label:"+f.name,null).isNullOrBlank())
+                e.generated.removePrefix("KM003C · ") else e.name
               Row(verticalAlignment=Alignment.CenterVertically){
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
                     val synced=!active&&f in syncedFiles
@@ -595,7 +624,7 @@ private fun entry(h:Home,f:File):Entry {
                 Text(if(writing)"Recording" else "Session",color=color,style=MaterialTheme.typography.labelSmall)
               }
             }
-            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.72f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
+            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.46f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
             Column(horizontalAlignment=Alignment.End){
               Text(if(e.wh.isFinite())Engine.fmt("%.6f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
               Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))

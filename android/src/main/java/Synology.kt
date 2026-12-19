@@ -401,7 +401,7 @@ internal object Synology {
     var renew by remember{mutableStateOf(false)}
     var clean by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    var details by remember{mutableStateOf(false)}
+    var details by remember{mutableStateOf(!h.prefs.getBoolean("hideSyncDetails",true))}
     var menu by remember{mutableStateOf(false)}
     fun dismiss(){renew=false;password="";otp=""}
     SettingsPage(if(renew)"Sign in again" else "Recording sync",if(renew)::dismiss else close,actions={
@@ -432,10 +432,12 @@ internal object Synology {
             if(d!=null){
                 if(sync.last>0)LastSync(sync.last)
                 HorizontalDivider()
-                Row(full.heightIn(min=48.dp).semantics{stateDescription=if(details)"Expanded" else "Collapsed"}
-                    .clickable{details=!details},verticalAlignment=Alignment.CenterVertically){
-                    Text("Connection details",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                    Icon(if(details)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+                Row(full.heightIn(min=48.dp).toggleable(!details,role=Role.Switch,onValueChange={hide->
+                    details=!hide
+                    h.prefs.edit().putBoolean("hideSyncDetails",hide).apply()
+                }),verticalAlignment=Alignment.CenterVertically){
+                    Text("Hide connection details",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Switch(!details,null)
                 }
                 if(details){
                     ConnectionField("Server","${d.ip}:${d.port}")

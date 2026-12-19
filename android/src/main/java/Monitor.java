@@ -161,7 +161,7 @@ public class Monitor extends Service {
  AutomaticCsv archive;
  String protectedRecording="";
  boolean restorePending;
- long lastReading;
+ long lastReading,lastReadingWall;
  boolean refreshable(){return running&&!testing&&phase==6&&!busy&&!waiting&&g!=null;}
  void refreshPower(){if(refreshable())next=0;}
  void checkpoint(){
@@ -444,7 +444,7 @@ public class Monitor extends Service {
      phase=5;state="C2 identified";next=0;
     }else if(phase==6&&cmd==4&&waiting){
      Sample a=Sample.parse(p);if(a==null){stop("Unsupported C2 firmware");return;}
-     lastReading=last=now();if(waiting)replyMs=last-sent;verifiedLive=true;waiting=false;state="Live";retry=0;
+     lastReading=last=now();lastReadingWall=System.currentTimeMillis();if(waiting)replyMs=last-sent;verifiedLive=true;waiting=false;state="Live";retry=0;
      replies++;
      if(replies==1||replies%60==0||replyMs>500)event("Reply "+replies+" after "+replyMs+" ms");
      if(!known){known=true;prefs.edit().putString("last",address).apply();}
