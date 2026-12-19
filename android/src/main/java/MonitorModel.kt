@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 data class MonitorState(
     val chip:String="",val lastOutput:String="",val fresh:Boolean=false,val receiving:Boolean=false,
     val activity:String="",val failed:Boolean=false,
-    val readings:List<String> = List(3){"—"},val stats:List<String> = List(3){""},
+    val readings:List<String> = List(3){"—"},val stats:List<List<String>> = List(3){List(3){"—"}},
     val status:String="Preparing Bluetooth…",val signal:String="C2 Pro",val warning:String="",
     val connect:String="Scan",val rate:String="1 SPS",val pause:String="Pause",val record:String="Start manual recording",
     val energy:String="—",val count:Int=0,val session:String="",val rec:String="",val recTitle:String="",
@@ -40,7 +40,7 @@ class MonitorModel:ViewModel(){
             lastOutput=if(s.lastReading==0L)"No reading yet" else "Last response · "+((Monitor.now()-s.lastReading)/1000)+" s ago",
             activity=s.activityStatus(),failed=s.gate.failed,
             readings=List(3){i->if(fresh && a!=null)number(i,a.v[i]) else "—"},
-            stats=List(3){i->if(a==null)"—" else "Min "+number(i,e.low[i])+"\nAvg "+number(i,e.mean[i])+"\nMax "+number(i,e.high[i])},
+            stats=List(3){i->if(a==null)List(3){"—"} else listOf(e.low[i],e.mean[i],e.high[i]).map{number(i,it)}},
             status=when{!s.running && s.state.startsWith("Scan for")->"Ready to scan";e.paused->"Paused · "+s.status();else->s.status()},
             signal=sign,warning=note,connect=if(s.running)"Disconnect" else "Scan",rate=Engine.rates[s.rate]+" SPS",
             record=if(e.recording)"Stop manual recording" else "Start manual recording",pause=if(e.paused)"Resume" else "Pause",

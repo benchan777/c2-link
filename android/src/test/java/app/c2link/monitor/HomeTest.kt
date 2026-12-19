@@ -58,6 +58,8 @@ class HomeTest {
         ui.onNodeWithText("5m").assertIsSelected()
         assertEquals(5,ui.activity.prefs.getInt("previewRange",0))
         tap("Recordings")
+        ui.onNodeWithText("Search").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Search and filters").performClick()
         ui.onNodeWithText("Search").assertIsDisplayed()
         ui.onNodeWithText("Newest").assertIsDisplayed()
         ui.onNodeWithContentDescription("USB recordings & diagnostics").assertIsDisplayed()
@@ -83,6 +85,51 @@ class HomeTest {
             ui.onNodeWithContentDescription("Graph options").performScrollTo().assertIsDisplayed()
             capture("large-controls")
         } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+
+    @Test @Config(qualifiers="w412dp-h915dp-night-xhdpi")
+    fun monitorComparison(){
+        val meter=ui.runOnIdle{
+            val h=ui.activity
+            val m=h.s?:org.robolectric.Robolectric.buildService(Monitor::class.java).create().get()
+            h.s=m
+            m.running=true;m.phase=6;m.rssi=-57;m.last=Monitor.now()
+            for(i in 0..60)m.e.accept(Engine.Sample(9.0,2.5-maxOf(0,i-32)*0.05+0.02*kotlin.math.sin(i.toDouble())),m.last-60000L+i*1000L)
+            h.refresh()
+            m
+        }
+        try{
+            tap("Monitor")
+            capture("live")
+            ui.onNodeWithContentDescription("USB Power Delivery").performClick()
+            await("Advanced diagnostics")
+            scrollTap("Advanced diagnostics")
+            capture("meter")
+            scrollTap("Sampling")
+            scrollTap("Advanced electrical statistics")
+            ui.onNodeWithText("Charge").performScrollTo()
+            ui.onNodeWithText("Session summary").performTouchInput{swipeUp(startY=centerY,endY=centerY-1200f)}
+            capture("summary")
+            ui.onNodeWithContentDescription("Settings").performClick()
+            capture("preferences")
+        }finally{ui.runOnIdle{meter.running=false}}
+    }
+
+    @Test @Config(qualifiers="w412dp-h915dp-night-xhdpi")
+    fun libraryComparison(){
+        val h=ui.activity
+        val data=javaClass.getResourceAsStream("/parity.csv.txt")!!.use{it.readBytes()}
+        for(i in 0..8){
+            val f=File(Exports.folder(h),"C2-Recording-20261216-1${i}0326-029.csv")
+            f.writeBytes(data)
+            h.prefs.edit().putString("label:"+f.name,listOf("Desk charger","Tablet","USB-C dock")[i%3]+" "+i).apply()
+        }
+        tap("Recordings")
+        await("9 recordings")
+        capture("history")
+        ui.onAllNodes(hasText("Desk charger",substring=true) and hasClickAction()).onFirst().performClick()
+        await("Session totals")
+        capture("inline")
     }
 
     @Test fun monitorSettingsAndResetConfirmation() {
@@ -247,7 +294,7 @@ class HomeTest {
 
     @Test fun backgroundOptOutPersistsIndependently() {
         ui.onNodeWithContentDescription("Settings").performClick()
-        ui.onNodeWithText("Continue recording in background").assertIsOn().performClick()
+        ui.onNodeWithText("Background recording").assertIsOn().performClick()
         ui.runOnIdle {
             assertFalse(ui.activity.prefs.getBoolean("background",true))
             assertTrue(ui.activity.disconnectOnLeave())
@@ -256,9 +303,9 @@ class HomeTest {
             assertTrue(ui.activity.prefs.getBoolean("ActivityEnabled",false))
         }
         ui.activityRule.scenario.recreate()
-        if(ui.onAllNodesWithText("Continue recording in background").fetchSemanticsNodes().isEmpty())
+        if(ui.onAllNodesWithText("Background recording").fetchSemanticsNodes().isEmpty())
             ui.onNodeWithContentDescription("Settings").performClick()
-        ui.onNodeWithText("Continue recording in background").assertIsOff()
+        ui.onNodeWithText("Background recording").assertIsOff()
     }
 
     @Test fun historySelectionRenameAndViewer() {
@@ -373,10 +420,14 @@ class HomeTest {
         capture("six")
     }
     @Test fun adaptivePlotBounds(){
-        assertEquals(110,monitorPlotHeight(360,true,true,true,true))
+        assertEquals("0.25 mW",axisTick(2,.00025,.001))
+        assertEquals("5 V",axisTick(0,5.0,9.0))
+        assertEquals("-60 dBm",axisTick(5,-60.0,80.0))
+        assertEquals("0.5 mAh",axisTick(4,.5,.5))
+        assertEquals(190,monitorPlotHeight(360,true,true,true,true))
         assertEquals(360,monitorPlotHeight(1400,false,true,false,false))
         assertEquals(230,monitorPlotHeight(840,false,true,false,false))
-        assertEquals(132,monitorPlotHeight(840,false,true,true,true))
+        assertEquals(190,monitorPlotHeight(840,false,true,true,true))
         assertEquals(300,monitorPlotHeight(840,false,false,true,true))
     }
     @Test fun kmLocalViewer(){
@@ -400,8 +451,9 @@ class HomeTest {
             }
             tap("Recordings")
             await("5.00 W charging session")
+            capture("library228")
+            ui.onNodeWithContentDescription("Search and filters").performClick()
             ui.onNodeWithText("Search").assertIsDisplayed()
-            capture("library227")
             ui.onNode(hasSetTextAction()).performTextReplacement("missing")
             ui.onNodeWithText("5.00 W charging session").assertDoesNotExist()
             ui.onNodeWithContentDescription("Clear search").performClick()

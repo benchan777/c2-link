@@ -58,7 +58,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  val c=MaterialTheme.colorScheme
  val windows=listOf(1,5,15,0).filter{live||it==0||it*60000L<(points.lastOrNull()?.t?:0L)}
  @Composable fun ranges(){
-   Row(Modifier.background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.border(1.dp,c.outline,androidx.compose.foundation.shape.CircleShape).padding(2.dp),verticalAlignment=Alignment.CenterVertically){
     for(n in windows){
      Surface(selected=n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
       Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
@@ -66,9 +66,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     }
    }
  }
- val inlineRanges=!live&&LocalConfiguration.current.screenWidthDp>=380&&LocalDensity.current.fontScale<=1.15f
+ val inlineRanges=LocalConfiguration.current.screenWidthDp>=380 && LocalDensity.current.fontScale<=1.15f
  val recording=if(live)h.accepted()?.file else null
- val narrow=LocalConfiguration.current.screenWidthDp<445 || LocalDensity.current.fontScale>1.15f
  @Composable fun graphAction(){
     if(recording!=null)IconButton({h.routes.graph(recording)}){Icon(painterResource(R.drawable.settings_auto_record),"Open recording graph")}
  }
@@ -83,27 +82,24 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    }
   }
   Spacer(Modifier.weight(1f))
-  if(inlineRanges)ranges()
-  if(live&&controls!=null){
-   if(!narrow)graphAction()
+  if(inlineRanges && !multi)ranges()
+  if(live)IconButton({expanded=false;h.prefs.edit().putBoolean("liveChart",false).apply()}){Icon(Icons.Default.KeyboardArrowUp,"Toggle graph")}
+ }
+ if(!inlineRanges&&!multi)ranges()
+ if(live)Line{
+  Box(Modifier.weight(1f)){if(controls!=null)RecordingControl(h,controls,settings)}
+  if(controls!=null){
+   graphAction()
    IconButton({h.routes.show("Reset session")},enabled=!controls.recording&&(controls.count>0||controls.failed)){
     Icon(Icons.Default.Refresh,if(controls.failed)"Retry save and reset" else "Save and reset session")
    }
   }
-  if(live&&!multi){
+  if(!multi){
    IconButton({large=!large;h.prefs.edit().putBoolean("monitorLarge",large).apply()}){
     Icon(painterResource(if(large)R.drawable.compact_plot else R.drawable.expand_plot),if(large)"Compact graph" else "Expand graph",Modifier.size(22.dp))
    }
   }
-  if(live){
-   if(controls!=null)SessionActions(h,controls,scale,multi,{scale=it;h.prefs.edit().putInt("monitorScale",it).apply()},range,::chooseWindow,settings)
-   IconButton({expanded=false;h.prefs.edit().putBoolean("liveChart",false).apply()}){Icon(Icons.Default.KeyboardArrowUp,"Toggle graph")}
-  }
- }
- if(!inlineRanges) BoxWithConstraints(full){
-   if((maxWidth<scaled(345)||narrow&&recording!=null) && controls!=null){
-      Column{Line{RecordingControl(h,controls,settings);Spacer(Modifier.weight(1f));if(narrow)graphAction()};if(!multi)ranges()}
-   }else Line{if(controls!=null)RecordingControl(h,controls,settings);Spacer(Modifier.weight(1f));if(!multi)ranges()}
+  if(controls!=null)SessionActions(h,controls,scale,multi,{scale=it;h.prefs.edit().putInt("monitorScale",it).apply()},range,::chooseWindow,settings)
  }
  if(live && range<0 && !multi)Small("${-range}s")
  if(live && points.isEmpty() && controls?.chip.isNullOrEmpty()){
@@ -152,7 +148,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    val divisions=ceil((high-base)/tick).toInt().coerceIn(1,6)
   val density=LocalDensity.current
   val labelStyle=TextStyle(color=c.onSurface,fontSize=11.sp)
-  val ticks=remember(base,tick,divisions){List(divisions+1){Engine.num(base+it*tick)}}
+  val ticks=remember(metric,base,tick,divisions){
+    List(divisions+1){axisTick(metric,base+it*tick,max(abs(base),abs(base+divisions*tick)))}
+  }
   val margin by rememberUpdatedState(remember(labels,ticks,labelStyle,density){
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
@@ -167,7 +165,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     }
   }
   val darkGrid=LocalDark.current
-  Canvas(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)144.dp else normal.dp).pointerInput(metric,range){
+  Canvas(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)200.dp else normal.dp).pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
     val down=awaitFirstDown()
@@ -240,7 +238,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    }
    if(visible.isNotEmpty()){
     fill.lineTo(prev,bottom);fill.lineTo(start,bottom);fill.close()
-    drawPath(fill,Brush.verticalGradient(listOf(tint.copy(alpha=.24f),Color.Transparent),top,bottom))
+    drawPath(fill,Brush.verticalGradient(listOf(tint.copy(alpha=.28f),tint.copy(alpha=.045f)),top,bottom))
     drawPath(line,tint,style=Stroke(1.6.dp.toPx()))
     val p=selected?:visible.last()
     if(selected!=null)drawLine(tint,Offset(x(p),top),Offset(x(p),bottom))
@@ -257,7 +255,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
 @Composable internal fun RowScope.cell(label:String,value:String,tint:Color=MaterialTheme.colorScheme.onSurface){
  Column(Modifier.weight(1f)){
   Small(label)
-  Reading(value,full,MaterialTheme.typography.labelLarge,tint,TextAlign.Start)
+  Reading(value,full,MaterialTheme.typography.titleMedium,tint,TextAlign.Start)
  }
 }
 
@@ -281,11 +279,11 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   if(p.split)break
  }
  if(live||prefs!=null&&count>0)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-  Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.labelLarge)
+  Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
   Line{for(k in listOf(2,0,1))cell(metrics[k],formatValue(recent.map{it.v[k]}.average(),k),listOf(voltageInk(),currentInk(),outputInk())[k])}
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-  Text("Session totals",style=MaterialTheme.typography.labelLarge)
+  Text("Session totals",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
   Line{
    cell("Energy",formatValue(wh,3),energyInk())
    cell("Average power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
@@ -303,8 +301,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     if(explain)Small("Excluded intervals count toward elapsed time. Active time and energy omit those intervals.")
   }
  }
- TextButton({sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}){Text("Sampling");Icon(if(sampling)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)}
- if(sampling){
+ Disclosure("Sampling",sampling){sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}
+ if(sampling)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
   Line{
    cell("Samples",count.toString())
    cell("Overall rate",if(elapsed>0)Engine.fmt("%.2f SPS",(count-1)*1000.0/elapsed) else "—")
@@ -312,11 +310,10 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   samplingDetails()
  }
  var advanced by rememberSaveable{mutableStateOf(prefs?.getBoolean("showElectrical",false)?:false)}
- TextButton({advanced=!advanced;prefs?.edit()?.putBoolean("showElectrical",advanced)?.apply()}){
-   Text("Advanced electrical statistics")
-   Icon(if(advanced)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+ Disclosure("Advanced electrical statistics",advanced){
+   advanced=!advanced;prefs?.edit()?.putBoolean("showElectrical",advanced)?.apply()
  }
- if(advanced){
+ if(advanced)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
   Line{cell("Charge",formatValue(mah,4),chargeInk())}
   extra()
  }
@@ -324,5 +321,33 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
 
 internal fun monitorPlotHeight(height:Int,details:Boolean,summary:Boolean,sampling:Boolean,electrical:Boolean):Int{
  val extra=if(summary)(if(sampling)38 else 0)+(if(electrical)60 else 0) else -70
- return (170+(height-720)/2-(if(details)50 else 0)-extra).coerceIn(110,360)
+ return (170+(height-720)/2-(if(details)50 else 0)-extra).coerceIn(190,360)
+}
+
+internal fun axisTick(metric:Int,value:Double,extent:Double):String{
+ val milli=metric in 0..3 && extent<1.0
+ val unit=if(milli)listOf("mV","mA","mW","mWh")[metric] else units[metric]
+ return Engine.num(if(milli)value*1000 else value)+" "+unit
+}
+
+@Composable internal fun Disclosure(label:String,open:Boolean,toggle:()->Unit){
+ Row(full.clickable(onClick=toggle).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+   Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+   Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,if(open)"Collapse" else "Expand")
+ }
+}
+
+@Composable internal fun ElectricalTable(stats:List<List<String>>){
+ val colors=listOf(voltageInk(),currentInk(),outputInk())
+ val scroll=rememberScrollState()
+ Column(Modifier.horizontalScroll(scroll)){
+   @Composable fun cells(label:String,values:List<String>,color:Color){
+     Row(Modifier.padding(vertical=4.dp)){
+       Text(label,Modifier.width(scaled(96)),style=MaterialTheme.typography.labelLarge,color=color)
+       values.forEach{Text(it,Modifier.width(scaled(72)),textAlign=TextAlign.End,style=MaterialTheme.typography.labelLarge)}
+     }
+   }
+   cells("Measure",listOf("Min","Avg","Max"),MaterialTheme.colorScheme.onSurfaceVariant)
+   stats.forEachIndexed{i,row->cells(metrics[i]+" ("+units[i]+")",row,colors[i])}
+ }
 }

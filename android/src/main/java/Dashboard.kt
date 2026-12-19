@@ -111,7 +111,7 @@ fun mount(h:Home){
                 confirmButton={TextButton({changeBackground(false);confirm=false}){Text("Turn off")}},
                 dismissButton={TextButton({confirm=false}){Text("Cancel")}})
             Panel(c.surfaceContainerHigh){
-              SettingSwitch("Continue recording in background",background){
+              SettingSwitch("Background recording",background){
                   if(!it&&h.s?.running==true)confirm=true else changeBackground(it)
               }
               Small(if(!background)"Leaving saves the recording and disconnects Bluetooth." else if(ui.recording)ui.recTitle else ui.activity.ifBlank{ui.status})
@@ -119,15 +119,13 @@ fun mount(h:Home){
                 Button({h.disconnect();h.refresh()},full,colors=ButtonDefaults.buttonColors(containerColor=c.errorContainer,contentColor=c.onErrorContainer)){Text("Save and disconnect")}
                 Small("Saves and disconnects. Charging continues.")
               }
-              DrawerAction("Battery settings",Icons.Default.Settings){
-                expandedCard.value=if(expandedCard.value=="Battery")"" else "Battery"
-              }
-              if(expandedCard.value=="Battery")InlineSettings(h,"Background recording")
               if(ui.failed)Text(ui.warning.ifBlank{ui.activity},color=c.error)
             }
+            DrawerGroup{
             DrawerCard(expandedCard,"Recording activity",Icons.Default.PlayArrow,activityHint){
               key(drawer.isOpen){InlineSettings(h,"Settings")}
             }
+            HorizontalDivider()
             DrawerCard(expandedCard,"Recording sync",Icons.Default.Refresh,Synology.status){
               if(Synology.target!=null){
                 if(Synology.last>0)LastSync(Synology.last,"Last sync")
@@ -137,7 +135,9 @@ fun mount(h:Home){
               }
               DrawerAction(if(Synology.target==null)"Set up Synology" else "Manage Synology",Icons.Default.Settings){h.routes.show("Recording sync")}
             }
+            }
             DrawerHeading("Preferences")
+            DrawerGroup{
             DrawerCard(expandedCard,"Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+if(wallpaper)" · Wallpaper colors" else ""){
               SingleChoiceSegmentedButtonRow(full){
                 listOf("System","Light","Dark").forEachIndexed{i,t->
@@ -147,6 +147,7 @@ fun mount(h:Home){
               SettingSwitch("Wallpaper colors",wallpaper){wallpaper=it;h.prefs.edit().putBoolean("wallpaper",it).apply()}
               Small("Turn off wallpaper colors for the C2 Link theme. Reading colors stay consistent.")
             }
+            HorizontalDivider()
             DrawerCard(expandedCard,"Storage",Icons.Default.List,"Local recordings"){
               var cached by remember(drawer.isOpen){mutableStateOf(cacheSummary(h))}
               Small(cached)
@@ -154,7 +155,9 @@ fun mount(h:Home){
               DrawerAction("View recordings",Icons.Default.List){action{recordings()}}
               DrawerAction("Open CSV",Icons.Default.Add){action{h.openCsv()}}
             }
+            HorizontalDivider()
             DrawerCard(expandedCard,"Connection",Icons.Default.Refresh,if(autoConnect)"Auto-connect on" else "Auto-connect off"){InlineSettings(h,"Connection")}
+            HorizontalDivider()
             DrawerCard(expandedCard,"Device",Icons.Default.Phone,"Alientek C2 Pro · "+ui.rate){
               Small(ui.signal)
               Small(ui.lastOutput)
@@ -165,18 +168,29 @@ fun mount(h:Home){
               Small(ui.rate+" requested · "+if(ui.fresh)Engine.fmt("%.2f SPS received",h.s?.e?.sps()?:0.0) else "Waiting for readings")
               RateMenu(h,ui.rate,true)
             }
+            HorizontalDivider()
             DrawerCard(expandedCard,"Alerts",Icons.Default.Notifications,"Power, current and battery"){InlineSettings(h,"Alerts")}
+            HorizontalDivider()
+            DrawerCard(expandedCard,"Battery settings",Icons.Default.Settings,"Background access and permissions"){
+              InlineSettings(h,"Background recording")
+            }
+            }
             DrawerHeading("Hardware")
+            DrawerGroup{
             DrawerCard(expandedCard,"Import meter recordings",Icons.Default.Build,"Retrieve locally recorded data from meter storage",{h.routes.show("USB recordings")})
+            }
             DrawerHeading("Help")
+            DrawerGroup{
             DrawerCard(expandedCard,"Diagnostics",Icons.Default.Info,"Bluetooth and USB reports"){
               DrawerAction("C2 Pro USB diagnostics",Icons.Default.Build){h.routes.show("C2 slots")}
               DrawerAction("KM003C diagnostics",Icons.Default.Build){h.routes.show("KM diagnostics")}
               DrawerAction("Bluetooth diagnostics",Icons.Default.Info){h.routes.show("Bluetooth diagnostics")}
               DrawerAction("Experimental slot retrieval",Icons.Default.Info){h.s?.let{h.routes.show("Bluetooth experiment")}}
             }
+            HorizontalDivider()
             DrawerCard(expandedCard,"About",Icons.Default.Info,"C2 Link · "+h.packageManager.getPackageInfo(h.packageName,0).versionName){
               Small("Alientek C2 Pro · Bluetooth and USB · POWER-Z KM003C · USB")
+            }
             }
             TextButton({action{h.quit()}}){Text("Quit")}
            }
@@ -311,12 +325,11 @@ fun mount(h:Home){
        Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
        TextButton({h.routes.show("USB recordings")},Modifier.semantics{contentDescription="Import meter recordings via USB"},contentPadding=PaddingValues(4.dp)){
          OriginIcon("USB · meter storage")
-         Text(" Import meter recordings",style=MaterialTheme.typography.labelMedium)
+         Text(" USB Import",style=MaterialTheme.typography.labelMedium)
        }
      }
      if(rememberDetails){
        HorizontalDivider()
-       Text("USB Power Delivery",style=MaterialTheme.typography.titleSmall)
        PowerDelivery(engine?.latest,live)
      }
    }
@@ -325,7 +338,7 @@ fun mount(h:Home){
       Overview(h,points,origin,true,controls=ui,usb=usb,settings=settings)
      }
    }
-   Panel{
+   Panel(compact=true){
      Summary(points,ui.count.toLong(),engine?.all?.active?:0L,engine?.high?.get(2)?:0.0,live,engine?.breaks?.toLong()?:0L,engine?.linkGap?:0L,h.prefs,samplingDetails={
        Line{
          cell("Requested",ui.rate)
@@ -346,7 +359,7 @@ fun mount(h:Home){
          val other=e.all.elapsed-e.all.active-e.linkGap
          if(other>0)Small("Other excluded time · "+Engine.duration(other))
        }
-       for(i in 0..2)Text(h.names[i]+" · "+ui.stats[i].replace("\n","   "),color=ink[i],style=MaterialTheme.typography.bodySmall)
+       ElectricalTable(ui.stats)
        if(ui.recording||(engine?.rec?.count?:0L)>0)Small(ui.recTitle+"\n"+ui.rec)
      }
    }
@@ -421,6 +434,7 @@ private fun entry(h:Home,f:File):Entry {
  var selecting by rememberSaveable{mutableStateOf(false)}
  var selected by rememberSaveable{mutableStateOf(listOf<String>())}
  var expanded by rememberSaveable{mutableStateOf("")}
+ var searchOpen by rememberSaveable{mutableStateOf(false)}
  var sortOpen by remember{mutableStateOf(false)}
  var editing by rememberSaveable{mutableStateOf("")}
  var draft by rememberSaveable{mutableStateOf("")}
@@ -467,19 +481,9 @@ private fun entry(h:Home,f:File):Entry {
  Column(Modifier.padding(horizontal=16.dp)){
    Box(full.height(4.dp)){if(Synology.busy)LinearProgressIndicator(full)}
    val quiet=Synology.target!=null && !Synology.busy && !Synology.failed && maxOf(pending,Synology.pending)==0 && Synology.status.substringBefore(" · ")=="Up to date"
-   if(Synology.target!=null&&!selecting)Line{
-      Column(Modifier.weight(1f)){
-        val status=if(maxOf(pending,Synology.pending)>0&&!Synology.busy&&!Synology.failed)"${maxOf(pending,Synology.pending)} pending" else Synology.status
-        if(quiet)Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
-        else{
-          Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2)
-          if(Synology.last>0)LastSync(Synology.last)
-        }
-      }
-      TextButton({Synology.run()},enabled=!Synology.busy){
-         Icon(painterResource(R.drawable.sync_arrows),null,Modifier.size(18.dp))
-         Text(" Sync now")
-      }
+   if(Synology.target!=null&&!quiet&&!selecting){
+     val count=maxOf(pending,Synology.pending)
+     Small(if(count>0&&!Synology.busy&&!Synology.failed)"$count pending" else Synology.status)
    }
    if(selecting)BoxWithConstraints(full){
       val eligible=rows.filterNot{h.isOpen(it.file)}.map{it.file.name}
@@ -529,26 +533,29 @@ private fun entry(h:Home,f:File):Entry {
          }
       }
    } else {
-     if(!quiet)Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
+     val filtered=filter!="All sources"||query.isNotEmpty()||stars||syncFilter!=0||order!=0
      BoxWithConstraints(full){
-      val separate=maxWidth<scaled(360)
-      @Composable fun searchField(modifier:Modifier){
-        OutlinedTextField(query,{query=it;clear()},modifier,placeholder={Text("Search",maxLines=1)},singleLine=true,
-            trailingIcon=if(query.isEmpty())null else {
-              {IconButton({query=""}){Icon(Icons.Default.Close,"Clear search")}}
-            })
-      }
-      Column(full){
-       if(separate)searchField(full)
-       Line{
-        if(!separate)searchField(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-        TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(16.dp));Text(" Open CSV")}
-        IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
-        FilledTonalButton({selecting=true}){Text("Select")}
+       val compact=maxWidth<scaled(if(Synology.target!=null)385 else 340)
+       Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+         Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
+         IconToggleButton(searchOpen,{searchOpen=it}){
+           BadgedBox(badge={if(filtered && !searchOpen)Badge{}}){
+             Icon(Icons.Default.Search,"Search and filters",tint=if(searchOpen||filtered)c.primary else c.onSurface)
+           }
+         }
+         if(Synology.target!=null)IconButton({Synology.run()},enabled=!Synology.busy){
+           Icon(painterResource(R.drawable.sync_arrows),"Sync now",Modifier.size(20.dp))
+         }
+         if(compact)IconButton({h.openCsv()}){Icon(painterResource(R.drawable.open_folder),"Open CSV",Modifier.size(21.dp))}
+         else TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(18.dp));Text(" Open CSV")}
+         IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
+         FilledTonalButton({selecting=true},contentPadding=PaddingValues(horizontal=12.dp)){Text("Select")}
        }
-      }
      }
-     Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+     if(searchOpen){
+      OutlinedTextField(query,{query=it;clear()},full,placeholder={Text("Search",maxLines=1)},singleLine=true,
+        trailingIcon=if(query.isEmpty())null else {{IconButton({query=""}){Icon(Icons.Default.Close,"Clear search")}}})
+      Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
        var dropdown by remember{mutableStateOf(false)}
        Box{
          TextButton({dropdown=true}){Text(filter);Icon(Icons.Default.ArrowDropDown,null)}
@@ -568,9 +575,10 @@ private fun entry(h:Home,f:File):Entry {
        }
        if(Synology.target!=null)FilterChip(syncFilter!=0,{syncFilter=(syncFilter+1)%3},{Text(listOf("Any sync status","Synced","Unverified")[syncFilter])})
        FilterChip(stars,{stars=!stars},{Text("★ Favorites")})
-       if(filter!="All sources"||stars||syncFilter!=0){
-         TextButton({filter="All sources";query="";stars=false;syncFilter=0;clear()}){Text("Clear filters ×")}
+       if(filtered){
+         TextButton({filter="All sources";query="";stars=false;syncFilter=0;order=0;clear()}){Text("Clear filters ×")}
        }
+      }
      }
    }
    marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
@@ -607,14 +615,14 @@ private fun entry(h:Home,f:File):Entry {
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
                 }
-                Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
-              Small((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))))
+              Text((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
-                Small(" "+origin)
+                Text(" "+origin,style=MaterialTheme.typography.bodySmall,color=when{f.isKm->energyInk();origin.startsWith("USB")->outputInk();origin.startsWith("Bluetooth")->blue;else->c.onSurfaceVariant})
               }
               if(!active&&Synology.target!=null&&e.bytes>MAX_SYNC_BYTES)Small("Local only · over 16 MiB")
               if(active)Line{
@@ -624,9 +632,9 @@ private fun entry(h:Home,f:File):Entry {
                 Text(if(writing)"Recording" else "Session",color=color,style=MaterialTheme.typography.labelSmall)
               }
             }
-            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.46f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
+            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
             Column(horizontalAlignment=Alignment.End){
-              Text(if(e.wh.isFinite())Engine.fmt("%.6f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
+              Text(if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
               Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))
             }
           }
@@ -729,13 +737,19 @@ private fun entry(h:Home,f:File):Entry {
  }
 }
 
+@Composable private fun DrawerGroup(body:@Composable ColumnScope.()->Unit){
+ Surface(full,shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surfaceContainer){
+   Column(Modifier.padding(horizontal=14.dp),content=body)
+ }
+}
+
 @Composable private fun DrawerCard(expanded:MutableState<String>,title:String,icon:androidx.compose.ui.graphics.vector.ImageVector,subtitle:String,go:(()->Unit)?=null,body:@Composable ColumnScope.()->Unit={}){
  val open=expanded.value==title
  val request=remember{BringIntoViewRequester()}
  LaunchedEffect(open){if(open){delay(280);request.bringIntoView()}}
- Surface(Modifier.bringIntoViewRequester(request),shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh){
+ Surface(Modifier.bringIntoViewRequester(request),color=Color.Transparent){
   Column(full.animateContentSize()){
-   Row(full.clickable{if(go!=null)go() else expanded.value=if(open)"" else title}.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+   Row(full.clickable{if(go!=null)go() else expanded.value=if(open)"" else title}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
     val drawable=when(title){
         "Recording activity"->R.drawable.settings_auto_record
         "Recording sync"->R.drawable.settings_nas
@@ -749,15 +763,15 @@ private fun entry(h:Home,f:File):Entry {
     }
     if(drawable!=null)Icon(painterResource(drawable),null,Modifier.size(24.dp),tint=MaterialTheme.colorScheme.primary)
     else Icon(icon,null,tint=MaterialTheme.colorScheme.primary)
-    Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.bodyLarge);Small(subtitle)}
+    Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.titleMedium);Small(subtitle)}
     Icon(if(go!=null)Icons.Default.KeyboardArrowRight else if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
    }
-   if(open)Column(full.padding(horizontal=14.dp,vertical=6.dp),content=body)
+   if(open)Column(full.padding(vertical=6.dp),content=body)
   }
  }
 }
 
-private class Snapshot(val preview:Engine.Preview,val count:Int,val active:Long,val peak:Double,val stats:List<String>)
+private class Snapshot(val preview:Engine.Preview,val count:Int,val active:Long,val peak:Double,val stats:List<List<String>>)
 private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
  val s=Series.load(f,h.cacheDir,length)
  val preview=Engine.Preview()
@@ -775,7 +789,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
   }
   preview.add(Engine.Point(s.raw(i)-s.first,s.value(i,0),s.value(i,1),s.value(i,2),s.value(i,3),s.value(i,4),s.gap(i)||dt>1500))
  }
- return Snapshot(preview,s.size,active,s.maxPower,List(3){k->h.names[k]+Engine.fmt(" · Min %.4f   Avg %.4f   Max %.4f",min[k],sum[k]/s.size,max[k])})
+ return Snapshot(preview,s.size,active,s.maxPower,List(3){k->listOf(min[k],sum[k]/s.size,max[k]).map{Engine.fmt("%.4f",it)}})
 }
 
 @Composable private fun RecordingPreview(h:Home,f:File,length:Long){
@@ -799,7 +813,7 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
   val points=remember(s){s.preview.snapshot(true)}
   Overview(h,points,if(f.isKm||h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
   Summary(points,s.count.toLong(),s.active,s.peak,false){
-   s.stats.forEach{Small(it)}
+   ElectricalTable(s.stats)
    Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
   }
  }
@@ -1029,6 +1043,7 @@ internal fun pdSummary(pd:Array<String>)=listOf(
  if(!live)Small("Last received values · waiting for readings")
  val pd=sample.pd
  if(pdSummary(pd)!="No PD details"){
+ Text("USB Power Delivery",style=MaterialTheme.typography.titleSmall)
  Line{
    cell("Protocol",pd[0].replace(Regex("^PD(?=[0-9])"),"USB PD "))
    cell("Reported PD power",pd[1].replace(Regex("(?<=[0-9])W$")," W"))
@@ -1040,10 +1055,7 @@ internal fun pdSummary(pd:Array<String>)=listOf(
  HorizontalDivider()
  }
  var advanced by rememberSaveable{mutableStateOf(false)}
- TextButton({advanced=!advanced}){
-   Text("Advanced diagnostics")
-   Icon(if(advanced)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
- }
+ Disclosure("Advanced diagnostics",advanced){advanced=!advanced}
  if(!advanced)return
  Small("Signal voltages")
  Line{listOf("D+","D−","CC1","CC2").forEachIndexed{i,name->cell(name,Engine.fmt("%.3f V",sample.line[i]))}}
