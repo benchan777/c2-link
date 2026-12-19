@@ -420,6 +420,11 @@ class HomeTest {
         capture("six")
     }
     @Test fun adaptivePlotBounds(){
+        assertEquals(.04,previewHigh(true,2,0,0.0),0.0)
+        assertEquals(.001,previewHigh(false,2,0,0.0),0.0)
+        assertEquals(.001,previewHigh(true,1,0,0.0),0.0)
+        assertEquals(.001,previewHigh(true,2,1,0.0),0.0)
+        assertEquals(96.0,previewHigh(true,2,0,96.0),0.0)
         assertEquals("0.25 mW",axisTick(2,.00025,.001))
         assertEquals("5 V",axisTick(0,5.0,9.0))
         assertEquals("-60 dBm",axisTick(5,-60.0,80.0))

@@ -141,7 +141,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    val detail=scale==2||scale==0&&(metric==5||metric==0&&lo>1)
    val pad=max(if(metric==5)1.0 else .0005,(hi-lo)*.06)
    val low=if(detail)lo-pad else min(0.0,lo)
-   val high=if(detail)hi+pad else max(.001,hi)
+   val high=if(detail)hi+pad else previewHigh(live,metric,scale,hi)
    val step=10.0.pow(floor(log10((high-low)/4)))
    val tick=listOf(1.0,2.0,2.5,5.0,10.0).firstOrNull{it*step*4>=high-low}?.times(step)?:10*step
    val base=floor(low/tick)*tick
@@ -245,9 +245,10 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     drawCircle(tint,3.dp.toPx(),Offset(x(p),y(p.v[metric])))
    }
   }
-  if(anchor!=null||selected!=null||zoom!=1.0)Line{
+  val inspecting=anchor!=null||selected!=null||zoom!=1.0
+  Row(full.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
    Small(selected?.let{Engine.duration(it.t)+" · "+formatValue(it.v[metric],metric)}?:"Pinch to zoom · drag to inspect",Modifier.weight(1f))
-   TextButton({follow()}){Text(if(live)"Return to live" else "Fit")}
+   if(inspecting)TextButton({follow()}){Text(if(live)"Return to live" else "Fit")}
   }
  }
 }
@@ -266,11 +267,10 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  val elapsed=last?.t?:0L
  val wh=last?.v?.get(3)?:0.0
  val mah=last?.v?.get(4)?:0.0
- Line{
-  Text("Session summary",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-  IconButton({open=!open;prefs?.edit()?.putBoolean("showSummary",open)?.apply()}){Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"Toggle summary")}
+ if(prefs!=null){
+  Disclosure("Session summary",open){open=!open;prefs.edit().putBoolean("showSummary",open).apply()}
+  if(!open)return
  }
- if(!open)return
  val recent=mutableListOf<Engine.Point>()
  for(i in points.indices.reversed()){
   val p=points[i]
@@ -282,7 +282,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
   Line{for(k in listOf(2,0,1))cell(metrics[k],formatValue(recent.map{it.v[k]}.average(),k),listOf(voltageInk(),currentInk(),outputInk())[k])}
  }
- Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
+ Panel(MaterialTheme.colorScheme.surfaceContainerHigh,compact=prefs==null){
   Text("Session totals",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
   Line{
    cell("Energy",formatValue(wh,3),energyInk())
@@ -323,6 +323,9 @@ internal fun monitorPlotHeight(height:Int,details:Boolean,summary:Boolean,sampli
  val extra=if(summary)(if(sampling)38 else 0)+(if(electrical)60 else 0) else -70
  return (170+(height-720)/2-(if(details)50 else 0)-extra).coerceIn(190,360)
 }
+
+internal fun previewHigh(live:Boolean,metric:Int,scale:Int,peak:Double)=
+ max(if(live && metric==2 && scale==0).040 else .001,peak)
 
 internal fun axisTick(metric:Int,value:Double,extent:Double):String{
  val milli=metric in 0..3 && extent<1.0

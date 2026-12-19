@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 class SyncScreenTest {
     @get:Rule val ui=createAndroidComposeRule<Home>()
     @After fun clearAccount(){ui.runOnIdle{Synology.off()}}
-    @Test fun configuredAccount(){
+    private fun configure(){
         ui.runOnIdle {
             val saved=ui.activity.getSharedPreferences("fixture",0)
             saved.edit().putString("target","""["192.0.2.1","5001","tester","/home/demo",""]""").commit()
@@ -23,6 +23,24 @@ class SyncScreenTest {
             Synology.status="Up to date · 2 uploaded · 8 downloaded"
             Synology.last=System.currentTimeMillis()
         }
+    }
+
+    @Test @Config(qualifiers="w320dp-h720dp-night-xhdpi")
+    fun compactFilters(){
+        configure()
+        ui.onNodeWithText("Recordings").performClick()
+        ui.onNodeWithContentDescription("Search and filters").performClick()
+        ui.onNodeWithText("Any sync status").performClick()
+        ui.onNodeWithText("Synced").assertIsDisplayed()
+        ui.onNodeWithText("Unverified").performClick()
+        ui.onNodeWithText("Unverified").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Clear filters").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Any sync status").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Clear filters").assertDoesNotExist()
+    }
+
+    @Test fun configuredAccount(){
+        configure()
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Recording sync").performClick()
         ui.onNodeWithText("Manage Synology").performClick()

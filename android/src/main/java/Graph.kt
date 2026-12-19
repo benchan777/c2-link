@@ -558,11 +558,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                             Spacer(Modifier.width(4.dp))
                             Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold),ink,androidx.compose.ui.text.style.TextAlign.Start)
                         }
-                        Spacer(Modifier.height(if(compact)1.dp else 3.dp))
+                        Spacer(Modifier.height(if(compact)1.dp else 5.dp))
                         val v=s.value(index,k)
-                        val formatted=if(!v.isFinite())"—" else if(v==0.0)"0 "+Focus.units[k] else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)+" "+Focus.units[k]
-                        val size=min(if(compact)15f else 18f,(config.screenWidthDp-24f-20*columns)/columns/(.58f*formatted.length))
-                        Reading(formatted,Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold,fontSize=with(LocalDensity.current){size.dp.toSp()}),ink,androidx.compose.ui.text.style.TextAlign.Start)
+                        val number=if(!v.isFinite())"—" else if(v==0.0)"0" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            val available=(config.screenWidthDp-24f)/columns-20f-if(v.isFinite())32f else 0f
+                            val size=min(if(compact)15f else 18f,available/(.55f*number.length)).coerceAtLeast(10f)
+                            Reading(number,Modifier.weight(1f,fill=false).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),ink,androidx.compose.ui.text.style.TextAlign.Start)
+                            if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelSmall,color=ink,maxLines=1)
+                        }
                     }
                 }
             }

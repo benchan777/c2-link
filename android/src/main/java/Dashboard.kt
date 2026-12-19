@@ -536,7 +536,7 @@ private fun entry(h:Home,f:File):Entry {
      val filtered=filter!="All sources"||query.isNotEmpty()||stars||syncFilter!=0||order!=0
      BoxWithConstraints(full){
        val compact=maxWidth<scaled(if(Synology.target!=null)385 else 340)
-       Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+       FlowRow(full,horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically){
          Text(if(rows.size==1)"1 recording" else "${rows.size} recordings",style=MaterialTheme.typography.titleSmall)
          IconToggleButton(searchOpen,{searchOpen=it}){
            BadgedBox(badge={if(filtered && !searchOpen)Badge{}}){
@@ -553,9 +553,14 @@ private fun entry(h:Home,f:File):Entry {
        }
      }
      if(searchOpen){
-      OutlinedTextField(query,{query=it;clear()},full,placeholder={Text("Search",maxLines=1)},singleLine=true,
-        trailingIcon=if(query.isEmpty())null else {{IconButton({query=""}){Icon(Icons.Default.Close,"Clear search")}}})
-      Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+      Line{
+       OutlinedTextField(query,{query=it;clear()},Modifier.weight(1f),placeholder={Text("Search",maxLines=1)},singleLine=true,
+         trailingIcon=if(query.isEmpty())null else {{IconButton({query=""}){Icon(Icons.Default.Close,"Clear search")}}})
+       if(filtered)IconButton({filter="All sources";query="";stars=false;syncFilter=0;order=0;clear()}){
+         Icon(Icons.Default.Refresh,"Clear filters")
+       }
+      }
+      FlowRow(full,horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically){
        var dropdown by remember{mutableStateOf(false)}
        Box{
          TextButton({dropdown=true}){Text(filter);Icon(Icons.Default.ArrowDropDown,null)}
@@ -573,11 +578,8 @@ private fun entry(h:Home,f:File):Entry {
            }
          }
        }
-       if(Synology.target!=null)FilterChip(syncFilter!=0,{syncFilter=(syncFilter+1)%3},{Text(listOf("Any sync status","Synced","Unverified")[syncFilter])})
+       if(Synology.target!=null)SyncStatusMenu(syncFilter){syncFilter=it;clear()}
        FilterChip(stars,{stars=!stars},{Text("★ Favorites")})
-       if(filtered){
-         TextButton({filter="All sources";query="";stars=false;syncFilter=0;order=0;clear()}){Text("Clear filters ×")}
-       }
       }
      }
    }
@@ -812,9 +814,11 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
  else{
   val points=remember(s){s.preview.snapshot(true)}
   Overview(h,points,if(f.isKm||h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
-  Summary(points,s.count.toLong(),s.active,s.peak,false){
-   ElectricalTable(s.stats)
-   Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
+  Column(full){
+   Summary(points,s.count.toLong(),s.active,s.peak,false){
+    ElectricalTable(s.stats)
+    Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
+   }
   }
  }
 }
@@ -1059,4 +1063,20 @@ internal fun pdSummary(pd:Array<String>)=listOf(
  if(!advanced)return
  Small("Signal voltages")
  Line{listOf("D+","D−","CC1","CC2").forEachIndexed{i,name->cell(name,Engine.fmt("%.3f V",sample.line[i]))}}
+}
+
+@Composable internal fun SyncStatusMenu(selected:Int,choose:(Int)->Unit){
+ var open by remember{mutableStateOf(false)}
+ val options=listOf("Any sync status","Synced","Unverified")
+ Box{
+  TextButton({open=true}){
+   Text(options[selected])
+   Icon(Icons.Default.ArrowDropDown,"Sync status")
+  }
+  DropdownMenu(open,{open=false}){
+   options.forEachIndexed{i,label->
+    DropdownMenuItem({Text(label)},{open=false;choose(i)},trailingIcon={if(selected==i)Icon(Icons.Default.Check,"Selected")})
+   }
+  }
+ }
 }
