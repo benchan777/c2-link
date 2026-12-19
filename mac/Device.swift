@@ -195,8 +195,10 @@ struct Preferences:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16){
-            ActivitySettings()
-            NasPanel()
+            VStack(spacing:8){
+                ActivitySettings()
+                NasPanel()
+            }
             SettingsSection(title:"Appearance",icon:"display"){
                 HStack(spacing:16){
                     SettingTitle("Theme","Contrast, transparency and motion follow macOS.")
@@ -207,43 +209,47 @@ struct Preferences:View {
                 }
             }
             storage
-            connection
-            SettingsSection(title:"Alientek C2 Pro",icon:"cable.connector"){
-                preference("Detect recordings stored on the meter automatically","Check both internal recording slots when the C2 Pro connects via USB.",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
-                HStack{
-                    Text("Imports leave both originals on the meter.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
-                    Spacer()
-                    MeterImportButton()
+            VStack(spacing:8){
+                connection
+                SettingsSection(title:"Alientek C2 Pro",icon:"cable.connector"){
+                    preference("Detect recordings stored on the meter automatically","Check both internal recording slots when the C2 Pro connects via USB.",isOn:Binding(get:{!usbManual},set:{_ in c2action(30)}))
+                    HStack{
+                        Text("Imports leave both originals on the meter.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
+                        Spacer()
+                        MeterImportButton()
+                    }
+                }
+                SettingsSection(title:"Alerts",icon:"bell",options:{
+                        MoreActions(title:"Alert options"){
+                        Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
+                        if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent)=old;previousAlerts=nil}}
+                    }
+                }){
+                    HStack{
+                        SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
+                        Spacer()
+                        TextField("Watts",value:$limit,format:.number).frame(width:116)
+                            .onChange(of:limit){_,v in if !v.isFinite || v<0{limit=0}}
+                    }
+                    Divider()
+                    HStack{
+                        SettingTitle("Low current (A)","Play a sound when current magnitude falls below this limit. Zero turns it off.")
+                        Spacer()
+                        TextField("Amps",value:$lowCurrent,format:.number).frame(width:116)
+                            .onChange(of:lowCurrent){_,v in if !v.isFinite || v<0{lowCurrent=0}}
+                    }
                 }
             }
-            SettingsSection(title:"Alerts",icon:"bell",options:{
-                    MoreActions(title:"Alert options"){
-                    Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
-                    if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent)=old;previousAlerts=nil}}
-                }
-            }){
-                HStack{
-                    SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
-                    Spacer()
-                    TextField("Watts",value:$limit,format:.number).frame(width:116)
-                        .onChange(of:limit){_,v in if !v.isFinite || v<0{limit=0}}
-                }
-                Divider()
-                HStack{
-                    SettingTitle("Low current (A)","Play a sound when current magnitude falls below this limit. Zero turns it off.")
-                    Spacer()
-                    TextField("Amps",value:$lowCurrent,format:.number).frame(width:116)
-                        .onChange(of:lowCurrent){_,v in if !v.isFinite || v<0{lowCurrent=0}}
-                }
-            }
-            Diagnostics()
-            SettingsSection(title:"About",icon:"info.circle"){
-                HStack{
-                    SettingTitle("C2 Link","Bluetooth monitor and USB recording importer for the Alientek C2 Pro.")
-                    Spacer()
-                    let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
-                    let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
-                    Text("Version "+version+" ("+build+")").foregroundStyle(TileInk.secondary).textSelection(.enabled)
+            VStack(spacing:8){
+                Diagnostics()
+                SettingsSection(title:"About",icon:"info.circle"){
+                    HStack{
+                        SettingTitle("C2 Link","C2 Pro Bluetooth monitoring and USB imports from C2 Pro and KM003C.")
+                        Spacer()
+                        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
+                        let build=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
+                        Text("Version "+version+" ("+build+")").foregroundStyle(TileInk.secondary).textSelection(.enabled)
+                    }
                 }
             }
         }.toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)

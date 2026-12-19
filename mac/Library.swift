@@ -24,7 +24,7 @@ private struct Sparkline:View{
                     area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
                 }
             }
-            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.24),aqua.opacity(0.025)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.30),aqua.opacity(0.12),aqua.opacity(0.015)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
             context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.65)
         }.accessibilityLabel("Power preview")
     }
@@ -69,20 +69,17 @@ struct SessionPreview:View {
     var domain:ClosedRange<Double>{r.previewDomain(seconds:range)}
     private let traces=["Voltage (V)","Current (A)","Power (W)"]
     var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            Text("Session summary").font(.headline)
-            HStack{
-                metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
-                metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",aqua)
-                    .help("Average across all saved power samples")
-                metric("Peak power",num(r.peak,3)+" W",Ink.loss)
-                metric("Elapsed",clockText(r.seconds*1000),.primary)
-            }.card(verticalPadding:12)
-            DisclosureGroup("Sampling"){
-                HStack{Text(r.samples.formatted()+" samples");Spacer()
-                    if r.seconds>0{Text(num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS average")}
-                }.padding(.top,6)
-            }
+        VStack(alignment:.leading,spacing:8){
+            VStack(alignment:.leading,spacing:6){
+                Text("Session totals").font(.headline).foregroundStyle(aqua)
+                HStack{
+                    metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
+                    metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",aqua)
+                        .help("Average across all saved power samples")
+                    metric("Peak power",num(r.peak,3)+" W",Ink.loss)
+                    metric("Elapsed",clockText(r.seconds*1000),.primary)
+                }
+            }.card(verticalPadding:10)
             VStack{
                 HStack{
                     Menu{
@@ -110,8 +107,38 @@ struct SessionPreview:View {
                         AxisGridLine(stroke:StrokeStyle(lineWidth:1,dash:[3,4]))
                         AxisValueLabel()
                     }
-                }.chartYScale(domain:.automatic(includesZero:true)).frame(maxWidth:.infinity).frame(height:190)
-            }.card(verticalPadding:12)
+                }.chartYScale(domain:.automatic(includesZero:true)).frame(maxWidth:.infinity).frame(height:230)
+            }.card(verticalPadding:10)
+            DisclosureGroup("Sampling"){
+                HStack{
+                    metric("Samples",r.samples.formatted(),.primary)
+                    if r.seconds>0{metric("Overall rate",num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS",aqua)}
+                }.padding(.top,6)
+            }.tint(aqua).card(verticalPadding:9)
+            if let stats=r.electrical,stats.count==3,stats[2].count==r.samples{
+                DisclosureGroup("Advanced electrical statistics"){
+                    Grid(alignment:.trailing,horizontalSpacing:24,verticalSpacing:8){
+                        GridRow{
+                            Text("Measurement").gridColumnAlignment(.leading)
+                            Text("Minimum")
+                            Text("Average").help("Arithmetic mean of saved readings")
+                            Text("Maximum")
+                        }.foregroundStyle(TileInk.secondary)
+                        Divider()
+                        ForEach(0..<3,id:\.self){k in
+                            let stat=stats[k]
+                            GridRow{
+                                Text(channels[k]).foregroundStyle(inks[k])
+                                ForEach(0..<3,id:\.self){i in
+                                    let value=[stat.low,stat.mean,stat.high][i]
+                                    Text(stat.count>0 && value.isFinite ? num(value,k==2 ? 3:4)+" "+units[k]:"—")
+                                        .frame(maxWidth:.infinity,alignment:.trailing)
+                                }
+                            }
+                        }
+                    }.monospacedDigit().padding(.top,6)
+                }.tint(aqua).card(verticalPadding:9)
+            }
         }
     }
     func metric(_ label:String,_ value:String,_ color:Color)->some View{
@@ -322,9 +349,14 @@ struct Library:View {
         }
         Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
     }
-    private var selectAll:some View{
-        let eligible=Set(ordered().map(\.id).filter{!locked($0)})
+    private func selectAllButton(_ displayed:[Recording])->some View{
+        let eligible=Set(displayed.map(\.id).filter{!locked($0)})
         return Button("Select All"){selection=eligible;anchor=nil}.disabled(eligible.isSubset(of:selection)).help("Select all available recordings")
+    }
+    private var filtered:Bool{!query.isEmpty || favorites || sourceFilter != "All" || syncFilter != 0}
+    private func clearFilters(){
+        query="";favorites=false;sourceFilter="All";syncFilter=0
+        selection=[];anchor=nil
     }
     private var filters:some View{
         HStack(spacing:5){filterControls}
@@ -354,12 +386,20 @@ struct Library:View {
                 }.pickerStyle(.inline).labelsHidden()
             }
         }label:{
-            if sourceFilter=="All"{Image(systemName:syncFilter==0 ? "line.3.horizontal.decrease.circle":"line.3.horizontal.decrease.circle.fill")}else{Text(sourceFilter)}
+            HStack(spacing:4){
+                Image(systemName:sourceFilter=="All" && syncFilter==0 ? "line.3.horizontal.decrease.circle":"line.3.horizontal.decrease.circle.fill")
+                if sourceFilter != "All"{Text(sourceFilter)}
+                if syncFilter != 0{Text(syncFilter==1 ? "Synced":"Unverified")}
+            }.foregroundStyle(sourceFilter=="All" && syncFilter==0 ? Color.primary:aqua)
         }.help("Filter by recording source and sync status").accessibilityLabel("Recording filters")
         .onChange(of:syncFilter){_,_ in selection=[];anchor=nil}
         .onChange(of:sourceFilter){_,_ in selection=[];anchor=nil}
         Toggle("Favorites",systemImage:favorites ? "star.fill":"star",isOn:$favorites)
             .labelStyle(.iconOnly).toggleStyle(.button).help("Favorites only")
+        if filtered{
+            Button("Clear filters",systemImage:"xmark.circle.fill"){clearFilters()}
+                .labelStyle(.iconOnly).help("Clear search, source, sync status and favorites filters")
+        }
         Divider().frame(height:16)
         Menu{
             Picker("Sort",selection:$sort){
@@ -386,22 +426,29 @@ struct Library:View {
             }
         }
     }
-    private var actions:some View{
-        VStack(spacing:10){
+    private func actions(_ displayed:[Recording])->some View{
+        let selectAll=selectAllButton(displayed)
+        let recordingCount=countLabel(displayed.count)
+        return VStack(spacing:10){
             if selection.isEmpty{
                 ViewThatFits(in:.horizontal){
                     HStack(spacing:10){
                         recordingCount;filters;Spacer();syncBadge;MeterImportButton(compact:true);fileActions;selectAll
                     }
                     VStack(spacing:10){
-                        HStack(spacing:10){recordingCount;syncBadge;Spacer();filters}
-                        HStack(spacing:10){MeterImportButton(compact:true);Spacer();fileActions;selectAll}
+                        HStack(spacing:8){recordingCount;Spacer(minLength:4);filters}
+                        HStack(spacing:8){syncBadge;Spacer(minLength:4);MeterImportButton(compact:true);fileActions;selectAll}
+                    }
+                    VStack(spacing:6){
+                        HStack{recordingCount;Spacer();syncBadge}
+                        filters
+                        HStack{MeterImportButton(compact:true);Spacer();fileActions;selectAll}
                     }
                 }
             }else{
                 HStack(spacing:10){
                 Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
-                Text("\(selection.count) of \(ordered().count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                Text("\(selection.count) of \(displayed.count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
                 syncBadge
                 selectAll
@@ -409,7 +456,7 @@ struct Library:View {
                     Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
                 }else{
                     Button("Merge",systemImage:"arrow.triangle.merge"){merge()}.keyboardShortcut("m",modifiers:[.command,.shift]).disabled(disabled)
-                    Button("Compare"){openWindow(value:ordered().filter{selection.contains($0.id)})}.help("Compare selected recordings")
+                    Button("Compare"){openWindow(value:displayed.filter{selection.contains($0.id)})}.help("Compare selected recordings")
                 }
                 Button("Delete Selected",systemImage:"trash",role:.destructive){requestDelete(selection)}.keyboardShortcut(.delete,modifiers:.command).disabled(disabled)
                 MoreActions(title:"More selection actions"){
@@ -422,8 +469,10 @@ struct Library:View {
             }
         }.frame(minHeight:25).padding(12).background(TileInk.header,in:RoundedRectangle(cornerRadius:16))
     }
-    private var recordingCount:some View{
-        Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold().fixedSize()
+    private func countLabel(_ count:Int)->some View{
+        let total=rows.count
+        let label=total==1 ? "1 recording":"\(total) recordings"
+        return Text(filtered ? "\(count) of "+label:label).bold().fixedSize()
     }
     func duration(_ t:Double)->String{
         durationLabel(Int(max(0,t)))
@@ -509,14 +558,14 @@ struct Library:View {
                 recordingHeading(r)
                 HStack(spacing:8){
                     sourceBadge(r)
-                    Text(recordingTime(r)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
+                    Text(recordingTime(r)).font(.callout).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
                 }
                 recordingStats(r)
             }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
             Button{
                 if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
                 else if editing==nil{openGraph(r)}
-            }label:{Sparkline(r:r).frame(width:preview,height:42).contentShape(Rectangle())}
+            }label:{Sparkline(r:r).frame(minWidth:preview,idealWidth:preview,maxWidth:preview*1.8,minHeight:42,maxHeight:42).contentShape(Rectangle())}
                 .buttonStyle(.plain).accessibilityLabel("Open graph")
                 .help(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
@@ -553,11 +602,11 @@ struct Library:View {
         let untimed=r.origin=="KM003C" && UserDefaults.standard.bool(forKey:"km.untimed."+r.id)
         let open=expanded==r.id
         let selected=selection.contains(r.id)
-        return VStack(spacing:10){
+        return VStack(spacing:8){
             HStack(spacing:10){
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+title(r),isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
-                ViewThatFits(in:.horizontal){summary(r,260,120);summary(r,210,64)}
+                ViewThatFits(in:.horizontal){summary(r,300,150);summary(r,245,104);summary(r,210,64)}
                 if untimed{
                     Button("Export JSON"){openGraph(r)}
                 }else{
@@ -588,8 +637,9 @@ struct Library:View {
         .padding(.bottom,open ? 12:0)
     }
     var body:some View{
-        VStack(spacing:8){
-            actions
+        let displayed=ordered()
+        return VStack(spacing:8){
+            actions(displayed)
 
             if !selection.isEmpty,let reason=blockReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -606,14 +656,21 @@ struct Library:View {
             }
             ScrollViewReader{proxy in
                 ScrollView{
-                    LazyVStack(spacing:12){ForEach(ordered()){r in row(r).id(r.id)}}.padding(.vertical,8)
+                    LazyVStack(spacing:12){ForEach(displayed){r in row(r).id(r.id)}}.padding(.vertical,8)
                 }.onChange(of:scrollTo){_,path in if let path{proxy.scrollTo(path);scrollTo=nil}}
-                .overlay{if rows.isEmpty{ContentUnavailableView("No saved sessions",systemImage:"chart.xyaxis.line",description:Text("Open a CSV or import a USB recording."))}}
+                .overlay{
+                    if rows.isEmpty{ContentUnavailableView("No saved sessions",systemImage:"chart.xyaxis.line",description:Text("Open a CSV or import a USB recording."))}
+                    else if filtered && displayed.isEmpty{
+                        ContentUnavailableView{Label("No matching recordings",systemImage:"magnifyingglass")} actions:{
+                            Button("Clear filters"){clearFilters()}
+                        }
+                    }
+                }
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
         .onDisappear{commit()}
-        .onChange(of:ordered().map(\.id)){_,ids in
+        .onChange(of:displayed.map(\.id)){_,ids in
             selection.formIntersection(ids.filter{!locked($0)})
             if let anchor,!selection.contains(anchor){self.anchor=nil}
         }

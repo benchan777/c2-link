@@ -173,7 +173,8 @@ private actor Projector {
 private let palette=inks
 private let panel=Midnight.rgb(0x181F28)
 private let pale=Midnight.rgb(0xB2C0D2)
-private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? (v==0 ? "0":num(v,k==3 ? 6:4))+" "+units[k]:"—"}
+private func magnitudeText(_ v:Double,_ k:Int)->String{v.isFinite ? (v==0 ? "0":num(v,k==3 ? 6:4)):"—"}
+private func metric(_ v:Double,_ k:Int)->String{magnitudeText(v,k)+(v.isFinite ? " "+units[k]:"")}
 func durationLabel(_ s:Int)->String{
     if s>=3600{return "\(s/3600)h \(s/60%60)m \(s%60)s"}
     return s>=60 ? "\(s/60)m \(s%60)s":"\(s)s"
@@ -479,8 +480,14 @@ struct GraphViewer:View {
                                 Image(systemName:on ? "checkmark.square.fill":"square")
                                 Text(channels[k])
                             }.font(.system(size:narrow ? 11:12,weight:.semibold)).foregroundStyle(on ? color:pale)
-                            Text(metric(file.at(cursor,k),k))
-                                .font(.system(size:min(23,g.size.width*0.145),weight:.semibold).monospacedDigit())
+                            let reading=file.at(cursor,k)
+                            let size=min(23,g.size.width*0.145)
+                            HStack(alignment:.firstTextBaseline,spacing:4){
+                                Text(magnitudeText(reading,k)).font(.system(size:size,weight:.bold).monospacedDigit())
+                                if reading.isFinite{
+                                    Text(units[k]).font(.system(size:max(10,size*0.65),weight:.medium)).fixedSize()
+                                }
+                            }
                                 .foregroundStyle(on ? Color.white:Midnight.rgb(0xA3B0C0))
                                 .lineLimit(1).minimumScaleFactor(0.4)
                         }.padding(.horizontal,narrow ? 8:12).frame(width:g.size.width,height:61,alignment:.leading)

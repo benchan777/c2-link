@@ -179,9 +179,9 @@ struct MeterMetricStrip: View {
         .frame(maxWidth:.infinity,alignment:.leading)
         .lineLimit(1).minimumScaleFactor(0.7)
       HStack(alignment:.firstTextBaseline,spacing:4) {
-        Text(value).font(.system(size:26,weight:.semibold,design:.rounded))
+        Text(value).font(.system(size:26,weight:.bold,design:.rounded))
 
-        Text(unit).font(.system(size:18,weight:.semibold,design:.rounded))
+        Text(unit).font(.system(size:16,weight:.medium,design:.rounded))
       }.foregroundStyle(color)
     }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.62)
       .frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
@@ -231,7 +231,7 @@ struct SettingsSection<Content:View>:View {
             Button{expanded.toggle()}label:{
                 HStack{
                     Label {
-                        Text(title).font(.system(size:13,weight:.bold))
+                        Text(title).font(.system(size:13,weight:.bold)).foregroundStyle(aqua)
                     } icon:{
                         Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
                     }
@@ -249,7 +249,7 @@ struct SettingsSection<Content:View>:View {
             }
             if expanded{
                 Divider()
-                content()
+                VStack(alignment:.leading,spacing:12){content()}
             }
         }
         .font(.system(size:13))

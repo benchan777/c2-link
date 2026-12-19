@@ -6,6 +6,20 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var samples=0
     var charge=0.0
     var averageWatts:Double?
+    // Accumulate display statistics before preview decimation.
+    struct Summary:Hashable,Codable,Sendable {
+        var low=0.0,high=0.0,sum=0.0
+        var count=0
+        mutating func include(_ value:Double?){
+            guard let value,value.isFinite else{return}
+            low=count==0 ? value:min(low,value)
+            high=count==0 ? value:max(high,value)
+            sum+=value
+            count+=1
+        }
+        var mean:Double{count>0 ? sum/Double(count):.nan}
+    }
+    var electrical:[Summary]?
     var previewEnd:Double{ticks.last ?? 0}
     func previewDomain(seconds:Int)->ClosedRange<Double>{
         let first=ticks.first ?? 0
@@ -111,7 +125,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         // Retain first, extrema and last per elapsed-time bucket, including narrow spikes.
         typealias Point=(i:Int,t:Double,w:Double,v:Double,a:Double,segment:Int)
         var first:Point?,last:Point?,lo:Point?,hi:Point?
-        var powerSum=0.0
+        var volts=Summary(),amps=Summary(),power=Summary()
         var column = -1,segment=0,previous = -1.0
         func flush(){
             guard let first,let last,let lo,let hi else{return}
@@ -137,11 +151,12 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
                 guard c.count==7,let w=Double(c[2]),let t=Double(c[6]),w.isFinite,t.isFinite,t>=0,t<=1e14 else{continue}
                 if previous>=0 && (t-previous>1500 || t<=previous || breaks.contains(samples)){segment+=1}
                 previous=t
-                powerSum+=w
+                let v=Double(c[0]),a=Double(c[1])
+                volts.include(v);amps.include(a);power.include(w)
                 trough=min(trough ?? w,w)
                 peak=samples==0 ? w:max(peak,w);seconds=t/1000;energy=Double(c[4]) ?? 0
                 charge=(Double(c[5]) ?? 0)*1000
-                let point:Point=(samples,seconds,w,Double(c[0]) ?? 0,Double(c[1]) ?? 0,segment)
+                let point:Point=(samples,seconds,w,v ?? 0,a ?? 0,segment)
                 let bin=span>0 ? Int(min(255,256*t/span)):0
                 if bin != column || last?.segment != segment{flush();first=point;lo=point;hi=point;column=bin}
                 if w<(lo?.w ?? w){lo=point}
@@ -151,7 +166,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             flush()
         }
         // Match the full viewer. Never average the downsampled sparkline.
-        if samples>0{averageWatts=powerSum/Double(samples)}
+        if samples>0{averageWatts=power.mean;electrical=[volts,amps,power]}
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"

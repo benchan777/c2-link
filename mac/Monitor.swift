@@ -473,8 +473,15 @@ struct MonitorPage:View{
     }
     var actions:some View{
         HStack(spacing:8){
-            if pinned != nil || heldFraction != nil {
-                Button("Return to live"){follow()}.buttonStyle(.borderedProminent).help("Follow live readings. Recording continues during inspection.")
+            let held=pinned != nil || heldFraction != nil
+            ZStack{
+                Button("Return to live"){follow()}.buttonStyle(.borderedProminent)
+                    .help("The graph is held. Return to the latest readings without changing recording.")
+                    .opacity(held ? 1:0).disabled(!held).accessibilityHidden(!held)
+                if !held && c2plotCount()>0{
+                    Text(pointer == nil ? "Hover to inspect":"Click to hold")
+                        .font(.caption).foregroundStyle(TileInk.secondary)
+                }
             }
             if !activeGraphPath().isEmpty {
                 Button("Open recording graph",systemImage:"chart.xyaxis.line"){desk.showRecording(activeGraphPath())}
@@ -546,7 +553,7 @@ struct MonitorPage:View{
     }
     var liveAverage:some View{
         VStack(alignment:.leading,spacing:9){
-            Text("Live · 5 s average").font(.headline)
+            Text("Live · 5 s average").font(.headline).foregroundStyle(aqua)
             HStack{
                 summary("Power",value(c2metric(7,2),3,"W"),aqua)
                 summary("Voltage",value(c2metric(7,0),4,"V"),Ink.voltage)
@@ -558,7 +565,7 @@ struct MonitorPage:View{
         let duration=c2metric(4,2),energy=c2metric(4,1)
         return VStack(alignment:.leading,spacing:10){
             HStack{
-                Text("Session totals").font(.headline)
+                Text("Session totals").font(.headline).foregroundStyle(aqua)
                 Spacer()
                 if c2metric(7,4).isFinite{
                     Label(c2metric(7,5)>0 ? "Gaps excluded":"No gaps recorded",systemImage:c2metric(7,5)>0 ? "exclamationmark.circle":"checkmark.circle")
@@ -670,6 +677,7 @@ struct MonitorPage:View{
                                     VStack(alignment:.leading,spacing:10){
 
                                         sampling
+                                        Divider()
                                         DisclosureGroup("Advanced electrical statistics",isExpanded:$electrical){
                                         VStack(alignment:.leading,spacing:8){
                                         let amps=c2metric(0,1)
@@ -685,7 +693,7 @@ struct MonitorPage:View{
                                         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                                         }
                                     }.padding(.top,6)
-                                }
+                                }.tint(aqua).card(verticalPadding:12)
                                 }
                             }.card()
                             }
