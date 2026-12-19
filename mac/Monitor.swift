@@ -139,7 +139,7 @@ struct LiveTraces:View{
                     let z=level(v)
                     var line=Path()
                     line.move(to:CGPoint(x:inset,y:z));line.addLine(to:CGPoint(x:inset+width,y:z))
-                    context.stroke(line,with:.color(.secondary.opacity(0.30)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
+                    context.stroke(line,with:.color(plotGridInk),style:plotGridStyle)
                     let label=abs(v)<step*1e-7 ? "0":milli ? String(format:"%.4g mW",v*1000):String(format:"%.6g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset-7,y:z),anchor:.trailing)
                 }
@@ -207,7 +207,7 @@ private struct MonitorIconStyle:ButtonStyle {
         configuration.label
             .font(.system(size:13,weight:.semibold))
             .frame(width:38,height:24)
-            .foregroundStyle(enabled ? Ink.output : Color.secondary)
+            .foregroundStyle(enabled ? Ink.output : Color.primary.opacity(0.65))
             .background(Ink.output.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
     }
@@ -296,6 +296,7 @@ struct MonitorPage:View{
     @State private var showSignals=false
     @AppStorage("showPD") var details=false
     @AppStorage("showSampling") var statistics=false
+    @AppStorage("showElectricalStatistics") private var electrical=false
     @AppStorage("showCurve") var curve=true
     @AppStorage("liveRange") var seconds=60.0
     @State private var heldFraction:Double?
@@ -446,9 +447,9 @@ struct MonitorPage:View{
             HStack(spacing:5){
                 Circle().fill(flag(16) ? Color.red:flag(0) || !flag(13) ? Color.orange:flag(15) || flag(1) ? Ink.efficiency:Color.secondary).frame(width:7,height:7)
                 Text(flag(16) ? "Save failed":info(21))
-                if waiting{Text("· "+thresholdText(threshold)+" threshold").foregroundStyle(TileInk.secondary)}
                 if flag(15) || flag(1){Text(String(clockText(flag(1) ? c2metric(5,3):c2metric(8,0)).prefix(8))).monospacedDigit()}
-            }.fixedSize().help(info(19))
+            }.fixedSize().help(waiting ? "Activity threshold · "+thresholdText(threshold):info(19))
+            .accessibilityHint(waiting ? "Activity threshold "+thresholdText(threshold):"")
         }
     }
     private var rangePicker:some View{
@@ -534,7 +535,9 @@ struct MonitorPage:View{
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{interactiveGraph(date)}
                 }
-                    .frame(height:empty ? 120:expanded ? max(320,height-155):waiting && endpoint==nil && bits.nonzeroBitCount==1 ? 160:max(bits.nonzeroBitCount>1 ? 250:160,min(400,height-430-(details ? 95:0)-(statistics ? 125:0)-(showSummary ? 155:0))))
+                    .frame(height:MonitorLayout.plotHeight(height,expanded:expanded,empty:empty,
+                        multiple:bits.nonzeroBitCount>1,details:details,diagnostics:diagnostics,
+                        summary:showSummary,sampling:statistics,electrical:electrical))
             }
         }.card()
     }
@@ -667,7 +670,7 @@ struct MonitorPage:View{
                                     VStack(alignment:.leading,spacing:10){
 
                                         sampling
-                                        DisclosureGroup("Advanced electrical statistics"){
+                                        DisclosureGroup("Advanced electrical statistics",isExpanded:$electrical){
                                         VStack(alignment:.leading,spacing:8){
                                         let amps=c2metric(0,1)
                                         let resistance=fresh && amps != 0 ? c2metric(0,0)/amps:Double.nan

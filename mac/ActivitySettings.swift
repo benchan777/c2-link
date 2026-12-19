@@ -105,20 +105,20 @@ struct ActivitySettings:View {
                 }.fixedSize()
             }
             HStack{
-                SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "On records confirmed activity. Off records continuously, including idle time, when local CSV storage is enabled.")
-                SettingsInfo(title:"Automatic session reset",text:"After the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual recording runs until you stop it.")
+                SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "Record charging activity and skip long idle periods.")
+                SettingsInfo(title:"Automatic session reset",text:"With idle detection off, continuous local saving includes idle time when enabled in Storage. With idle detection on, after the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual recording runs until you stop it.")
                 Spacer()
                 Toggle("Automatic idle detection",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }
             if enabled{
                 Divider()
-                ActivityField("Threshold","Activity threshold","Start when the magnitude of measured power exceeds this threshold.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
-                ActivityField("Confirm","Start confirmation","How long power must stay above the threshold. Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
-                ActivityField("Timeout","Idle timeout","Stop after power stays idle this long. Shorter pauses stay in the recording.",[1,15,30,60,120,300,600],120,3600)
+                ActivityField("Threshold","Activity threshold","Start above this power in either direction.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
+                ActivityField("Confirm","Start confirmation","Time above threshold. Zero starts immediately.",[0,1,2,3,5,10,30],3,300)
+                ActivityField("Timeout","Idle timeout","Stop after this much idle time. Keep shorter pauses.",[1,15,30,60,120,300,600],120,3600)
                 Divider()
                 Text("Recording buffers").font(.headline)
-                ActivityField("Before","Before activity","Include readings leading up to the first active sample.",[0,2,5,10,15],5,600)
-                ActivityField("After","After activity","Keep readings after the last active sample.",[0,2,5,10,15],5,600)
+                ActivityField("Before","Before activity","Keep readings before charging starts.",[0,2,5,10,15],5,600)
+                ActivityField("After","After activity","Keep readings after charging stops.",[0,2,5,10,15],5,600)
                 if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
                 Divider()
                 HStack{

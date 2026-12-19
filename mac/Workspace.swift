@@ -200,7 +200,7 @@ struct Workspace:View{
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
-                        VStack(alignment:.leading,spacing:10){
+                        VStack(alignment:.leading,spacing:8){
                             Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
                             if !linked && !scanning && saved {
@@ -213,10 +213,18 @@ struct Workspace:View{
                                 if compact{SignalMeter(db:Int(c2rssi()))}
                                 Text(info(5))
                                 if c2rssi() < -80{Text("Weak signal · Move closer to the meter").foregroundStyle(.orange)}
-                                Text(info(22)).monospacedDigit()
-                                Button("Refresh power",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
+                                let firmware=info(29)
+                                if !firmware.isEmpty{Text("Firmware "+firmware).lineLimit(2)}
+                                let received=c2metric(10,0)
+                                if received>0{
+                                    let stamp=Date(timeIntervalSinceReferenceDate:received)
+                                    Text("Last reading · "+stamp.formatted(date:.omitted,time:.standard))
+                                        .monospacedDigit().help(stamp.formatted())
+                                }
+                                Text(info(22)).font(.callout).foregroundStyle(TileInk.secondary).monospacedDigit()
+                                Button("Refresh",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
                             }
-                        }.padding(16).frame(width:267)
+                        }.padding(14).frame(width:270,alignment:.leading).background(surface)
                     }
                 }
                 if live && !compact{SignalMeter(db:Int(c2rssi()))}

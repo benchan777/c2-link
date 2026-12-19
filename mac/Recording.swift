@@ -56,6 +56,13 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var name:String {
         Self.defaultTitle(id,origin:origin,low:trough ?? peak,high:samples==0 ? .nan:peak)
     }
+    // The library already displays the source next to each recording.
+    static func cardTitle(_ label:String?,generated:String,origin:String?)->String{
+        let prefix="KM003C · "
+        let compact=origin=="KM003C" && generated.hasPrefix(prefix)
+            ? String(generated.dropFirst(prefix.count)):generated
+        return resolve(label,fallback:compact)
+    }
     static func savedLabel(_ path:String)->String?{
         UserDefaults.standard.data(forKey:"labels").flatMap{try? JSONDecoder().decode([String:String].self,from:$0)}?[path]
     }

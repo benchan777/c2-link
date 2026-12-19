@@ -20,6 +20,7 @@ struct KMEntry:Decodable {
 struct KMFile:Decodable,Identifiable {
     var id:String{key}
     var displayTitle="KM003C"
+    var imported=""
     enum CodingKeys:String,CodingKey{case wire,key,signed,csv,original,events,uncertain}
     let wire:String
     let key:String,signed:String,csv:String,original:String,events:[Int],uncertain:[Int]
@@ -91,7 +92,9 @@ enum KMStore {
     static func owns(_ path:String)->Bool{URL(fileURLWithPath:path).deletingLastPathComponent().path==library.path}
     static func titledSnapshot(_ path:String)throws->KMFile{
         var file=try snapshot(path)
-        file.displayTitle=Recording.resolve(Recording.savedLabel(path),fallback:Recording(path).name)
+        let row=Recording(path)
+        file.displayTitle=Recording.resolve(Recording.savedLabel(path),fallback:row.name)
+        if row.date != .distantPast{file.imported=row.date.formatted(date:.abbreviated,time:.shortened)}
         return file
     }
     static func snapshot(_ path:String)throws->KMFile{
@@ -317,7 +320,7 @@ struct KMChart:View {
         }.task{
             pair=await Task.detached{[source] in
                 [source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
-                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:source.displayTitle)}}
+                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:source.displayTitle,imported:source.imported)}}
                 }
             }.value
             failed=pair.count != 2

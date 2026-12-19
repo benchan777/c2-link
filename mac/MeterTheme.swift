@@ -30,6 +30,9 @@ enum Midnight {
   static let detail = rgb(0xB7C6D6)
 }
 
+let plotGridInk=adaptive(Midnight.rgb(0x415063),0.69,0.73,0.77)
+let plotGridStyle=StrokeStyle(lineWidth:0.8,dash:[3,3])
+
 enum TileInk: ShapeStyle {
   case primary, secondary, raised, header
   func resolve(in env:EnvironmentValues) -> some ShapeStyle {

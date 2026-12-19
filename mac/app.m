@@ -66,6 +66,7 @@ static void detachMeter(BOOL cancel){
 }
 static int phase,remaining,retries;
 static double deadline,last,replyDelay;
+static NSTimeInterval lastReadingWall;
 static unsigned long long expiredPolls,blockedPolls;
 static C2_Frames queues[16];
 #include "bluetooth_log.h"
@@ -404,6 +405,7 @@ static C2Controller *controller;
 }
 -(void)display:(C2_Sample)s payload:(const uint8_t*)p{
  linkHadReading=YES;
+ lastReadingWall=[NSDate timeIntervalSinceReferenceDate];
  last=now();replyDelay=pollClock.pending ? (last-pollClock.sent)*1000:-1;retries=0;stalled=0;writeFailures=0;pollClock.pending=0;
  ble.replies++;
  BLE_NOTE(last,"Reply #%llu after %.1f ms, first chunk %.1f ms, %u chunks / %u bytes%s",ble.polls,replyDelay,
@@ -696,6 +698,20 @@ const char *c2info(int field){
  case 28:v=fmt:@"C2 Link %@ · Bluetooth diagnostics · %@ · %@\n%@\nCurrent session: %llu samples, %.3f s active, %.3f s excluded (%.3f s link loss), %llu interruptions, %.0f ms target\n%llu events since clear. Newest first, up to %d. Times are seconds since the first logged event.\nReply times use the latest poll. Replies after retries may belong to an earlier request.\n%@",
    [[NSBundle mainBundle]objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"test",[NSDate date],[[NSProcessInfo processInfo]operatingSystemVersionString],bleSummary(),stats.count,stats.seconds,stats.excluded,stats.linkSeconds,stats.losses,intervalFor(rateIndex)*1000,ble.count,BLELogCapacity,bleText(BLELogCapacity)];break;
  case 25:v=fmt:@"Poll retries %llu · Busy ticks %llu\nLatest request to reading  %@",expiredPolls,blockedPolls,replyDelay>=0?fmt:@"%.0f ms",replyDelay]:@"—"];break;
+ case 29:{
+  // Display only an already cached Device Information firmware revision.
+  // Never discover services or issue extra reads in the sampling loop.
+  for(CBService *service in [meter services]){
+   if(![[service UUID] isEqual:[CBUUID UUIDWithString:@"180A"]])continue;
+   for(CBCharacteristic *field in [service characteristics]){
+    if(![[field UUID] isEqual:[CBUUID UUIDWithString:@"2A26"]])continue;
+    NSData *data=[field value];
+    if([data length] && [data length]<=64)
+     v=[[[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding]autorelease] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+   }
+  }
+  break;
+ }
  case 22:v=linkHadReading?fmt:@"Last response · %.1f s ago",fmax(0,now()-last)]:@"Waiting for first reading";break;
  case 20:
   if(phase==C2_Scan)v=autoScan?@"Finding meter…":@"Scanning";
@@ -714,6 +730,7 @@ double c2device(int i,int field){
  MeterSlot s=shown[i];return field==0?s.n:field==1?s.ms:field==2?s.mwh/1000.:s.mah;
 }
 double c2metric(int group,int k){
+ if(group==10)return linkHadReading?lastReadingWall:0;
  if(group==9)return autoFD>=0&&committed?(k==0?acceptedRows:tail.mah-origin.mah):0;
  if(group==8)return autoFD>=0&&committed?(k==0?tail.ms-origin.ms:tail.wh-origin.wh):0;
  if(group==7){

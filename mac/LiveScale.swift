@@ -27,6 +27,19 @@ enum LiveScale:String,CaseIterable{
     }
 }
 
+// Reserve room for the metric strip, graph toolbar and open disclosures.
+enum MonitorLayout {
+    static func plotHeight(_ height:Double, expanded:Bool, empty:Bool, multiple:Bool,
+                           details:Bool, diagnostics:Bool, summary:Bool, sampling:Bool, electrical:Bool)->Double{
+        if expanded{return max(320,height-155)}
+        if empty{return 120}
+        let meter=details ? (diagnostics ? 132.0:90.0):0
+        let extra=summary && sampling ? (electrical ? 215.0:82.0):0
+        let available=height-345-meter-(summary ? 265:0)-extra
+        return min(500,max(multiple ? 250:160,available))
+    }
+}
+
 struct PowerContract {
     let fields:[String]
     private func number(_ field:Int,_ prefix:String,_ suffix:String)->Double? {

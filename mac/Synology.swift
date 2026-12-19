@@ -314,6 +314,7 @@ struct NasPanel:View {
     @State private var preview=""
     @State private var cleanup=false
     @State private var expanded=false
+    @AppStorage("c2nas.hideDetails") private var hideDetails=true
     @State private var turningOff=false
     private var syncInfo:some View{
         SettingsInfo(title:"About sync",text:"Use a dedicated folder and back up first. Sync shares completed recordings, names and deletions. Meter slots are never erased.")
@@ -322,12 +323,15 @@ struct NasPanel:View {
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
             if expanded{
+            Toggle("Hide connection details",isOn:$hideDetails).toggleStyle(.switch).controlSize(.small)
+            if !hideDetails{
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
 
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
+            }
             if !sync.recent.isEmpty{
                 DisclosureGroup("Recent syncs on this Mac"){
                     ForEach(sync.recent.indices,id:\.self){i in
@@ -338,7 +342,7 @@ struct NasPanel:View {
             }
         }label:{
             HStack{
-                Text("Connection details").bold()
+                Text("Synology File Station").bold()
                 if let last=sync.last{Text("Last synced "+syncTimestamp(last)).foregroundStyle(TileInk.secondary)}
                 Spacer()
                 if sync.current && !sync.busy{

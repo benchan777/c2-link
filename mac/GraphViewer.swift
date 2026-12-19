@@ -71,7 +71,7 @@ final class Snapshot:@unchecked Sendable {
     let date:String
     let meter:String,csv:ViewerCSV
     let total:C2Totals
-    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",metadata:(String,String,String,ViewerCSV)?=nil){
+    init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",imported:String="",metadata:(String,String,String,ViewerCSV)?=nil){
         let stats=c2totals(handle,0,Int32(c2count(handle))-1)
         func resolved(_ path:String)->String{
             guard !path.isEmpty else{return info(1)}
@@ -88,7 +88,7 @@ final class Snapshot:@unchecked Sendable {
         meter=km ? "":info(2)
         csv=ViewerCSV(km ? Data():(c2graphData().map{Unmanaged<NSData>.fromOpaque($0).takeRetainedValue() as Data} ?? Data()))
         if km {
-            title=meterTitle;date="KM003C · USB · Elapsed time"
+            title=meterTitle;date=imported.isEmpty ? "KM003C · USB · Elapsed time":"Imported "+imported+" · Elapsed time"
         }else{
         let path=info(23)
         title=resolved(path)
@@ -170,11 +170,11 @@ private actor Projector {
         return Traces(file,config)
     }
 }
-private let palette=[0x76ED91,0xFF974A,0x38DCE6,0xD5B4FF,0xFFA5CD,0x81AFFF].map(Midnight.rgb)
+private let palette=inks
 private let panel=Midnight.rgb(0x181F28)
 private let pale=Midnight.rgb(0xB2C0D2)
 private func metric(_ v:Double,_ k:Int)->String{v.isFinite ? (v==0 ? "0":num(v,k==3 ? 6:4))+" "+units[k]:"—"}
-private func durationLabel(_ s:Int)->String{
+func durationLabel(_ s:Int)->String{
     if s>=3600{return "\(s/3600)h \(s/60%60)m \(s%60)s"}
     return s>=60 ? "\(s/60)m \(s%60)s":"\(s)s"
 }
@@ -290,7 +290,7 @@ private struct Plot:View{
                         let z=area.minY+area.height*Double(j)/Double(cfg.divisions)
                         grid.move(to:CGPoint(x:0,y:z));grid.addLine(to:CGPoint(x:w,y:z))
                     }
-                    c.stroke(grid,with:.color(Midnight.rgb(0x415063)),style:StrokeStyle(lineWidth:0.7,dash:[3,3]))
+                    c.stroke(grid,with:.color(plotGridInk),style:plotGridStyle)
                     c.stroke(Path(area),with:.color(Midnight.rgb(0x435264)))
                 }
                 let axis=traces.axes[k]
@@ -380,6 +380,31 @@ struct GraphViewer:View {
     @State private var draft=Array(repeating:"",count:12)
     @State private var settings=false
     @State private var detail=false
+    @AppStorage("viewerShowSummary") private var showSummary=true
+    private var graphOptions:some View{
+        MoreActions(title:"Graph options"){
+            Button("Jump to peak",systemImage:"arrow.up.to.line"){choose(Int(c2peak(file.ptr)))}
+            Toggle("Stacked",isOn:$stacked)
+            Toggle("Energy and session statistics",isOn:$showSummary)
+            if original != nil{
+                Section("Counters"){
+                    Picker("Counters",selection:$useOriginal){
+                        Text("Processed").tag(false)
+                        Text("Original magnitudes").tag(true)
+                    }.pickerStyle(.inline).labelsHidden()
+                }
+            }
+        }
+    }
+    private var subtitle:String{
+        guard original != nil else{return file.date}
+        var text=file.date
+        if useOriginal{text+=" · Original magnitudes"}
+        if uncertain.contains(cursor){text+=" · Uncertain counter change"}
+        else if events.contains(cursor){text+=" · Counter event"}
+        else if !events.isEmpty || !uncertain.isEmpty{text+=" · "+String(events.count)+" events · "+String(uncertain.count)+" uncertain"}
+        return text
+    }
     @State private var cursor=0
     @State private var reference:Int?
     @State private var interval:ClosedRange<Int>?
@@ -799,23 +824,14 @@ struct GraphViewer:View {
     }
     var body:some View{
         VStack(spacing:5){
-            if original != nil {
-                HStack{
-                    Picker("Counters",selection:$useOriginal){
-                        Text("Processed").tag(false);Text("Original magnitudes").tag(true)
-                    }.pickerStyle(.segmented).fixedSize()
-                    if !events.isEmpty || !uncertain.isEmpty{
-                        Text(uncertain.contains(cursor) ? "Uncertain counter change":events.contains(cursor) ? "Counter event":"\(events.count) events · \(uncertain.count) uncertain")
-                    }
-                }.onChange(of:useOriginal){_,_ in
-                    if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
-                }
-            }
             HStack{
                 Image(systemName:"chart.xyaxis.line").foregroundStyle(aqua)
                 VStack(alignment:.leading,spacing:1){
                     Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
-                    if !file.date.isEmpty{Text(file.date).font(.system(size:12)).foregroundStyle(pale).help("File modification date")}
+                    if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}
+                }.frame(minWidth:165,alignment:.leading)
+                if uncertain.contains(cursor) || events.contains(cursor){
+                    Image(systemName:"exclamationmark.triangle").foregroundStyle(gold).help(subtitle).accessibilityLabel(subtitle)
                 }
                 Spacer()
                 ViewThatFits(in:.horizontal){
@@ -834,11 +850,10 @@ struct GraphViewer:View {
                     }.labelsHidden().pickerStyle(.segmented).fixedSize()
                     traceMenu
                 }
-                Button("Jump to peak"){choose(Int(c2peak(file.ptr)))}
-                Toggle("Stacked",isOn:$stacked)
                 Picker("Rendering",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
                     .labelsHidden().pickerStyle(.segmented).frame(width:140)
                     .help("Smooth nearby samples on the plot. Inspection and cumulative measurements stay raw.")
+                graphOptions
             }.frame(height:36)
             ViewThatFits(in:.horizontal){
                 tiles(6).frame(minWidth:810)
@@ -846,12 +861,17 @@ struct GraphViewer:View {
             }.padding(.horizontal,3)
             controls
             GeometryReader{proxy in graph(proxy.size)}
-            readout
+            DisclosureGroup(interval==nil ? "Energy and session statistics":"Selected range and session statistics",isExpanded:$showSummary){
+                readout
+            }.font(.callout)
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
         }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
         .background(WindowActivity(visible:$windowVisible,resizing:$resizing))
-        .navigationTitle(file.title)
+        .navigationTitle("Graph · "+file.title)
+        .onChange(of:useOriginal){_,_ in
+            if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
+        }
         .task(id:position){
             let current=position
             do{try await Task.sleep(for:.milliseconds(250))}catch{return}
@@ -859,14 +879,17 @@ struct GraphViewer:View {
         }
         .onChange(of:file.count){_,_ in if following{goLive()}}
         .toolbar{
-            ToolbarItem(placement:.navigation){Button("Close viewer",systemImage:"chevron.backward"){if let close{close()}else{dismiss()}}}
+            ToolbarItem(placement:.navigation){
+                Button("Back",systemImage:"chevron.backward"){if let close{close()}else{dismiss()}}.help("Close graph")
+            }
             ToolbarItemGroup(placement:.primaryAction){
             if live{
                 Button(following ? "Following live":"Return to live"){goLive()}.disabled(following)
             }
             if original==nil{
             Button("Open CSV",systemImage:"folder"){c2action(20)}
-            Button("Save CSV",systemImage:"square.and.arrow.down"){file.saveCopy()}}
+            Button("Save CSV…",systemImage:"square.and.arrow.up"){file.saveCopy()}.help("Export recording as CSV")
+            }
             Button("Export PNG",systemImage:"photo"){
                 if let chart{
                     let w=1260-chart.margin(stacked,false)-chart.margin(stacked,true)

@@ -2,6 +2,13 @@ import Foundation
 
 @main struct MergeChecks{
     static func main()throws{
+        func height(_ h:Double,details:Bool=false,sampling:Bool=false,electrical:Bool=false,expanded:Bool=false)->Double{
+            MonitorLayout.plotHeight(h,expanded:expanded,empty:false,multiple:false,details:details,
+                diagnostics:details,summary:true,sampling:sampling,electrical:electrical)
+        }
+        precondition(height(650)==160 && height(1060)==450 && height(1500)==500)
+        precondition(height(1060,details:true)==318 && height(1060,sampling:true)==368)
+        precondition(height(1060,sampling:true,electrical:true)==235 && height(1060,expanded:true)==905)
         let names:[(Double,Double,String)]=[
             (0,0,"Idle session"),
             (0,0.001,"0.00 W charging session"),
@@ -17,6 +24,9 @@ import Foundation
             precondition(Recording.sessionTitle(low:low,high:high)==expected)
             let title=Recording.defaultTitle("A01.d",origin:"KM003C",low:low,high:high)
             precondition(title=="KM003C · "+expected)
+            precondition(Recording.cardTitle(nil,generated:title,origin:"KM003C")==expected)
+            precondition(Recording.cardTitle("KM003C · Custom",generated:title,origin:"KM003C")=="KM003C · Custom")
+            precondition(Recording.cardTitle(nil,generated:title,origin:"C2 Pro")==title)
             precondition(Recording.resolve("  Desk  ",fallback:title)=="Desk")
             precondition(Recording.resolve(" ",fallback:title)==title)
         }

@@ -182,7 +182,6 @@ struct Library:View {
     @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
     @State var query=""
-    @State private var searching=false
     @FocusState private var searchFocus:Bool
     @State var favorites=false
     @State var sort=0
@@ -332,15 +331,17 @@ struct Library:View {
             .padding(4).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:9))
     }
     @ViewBuilder private var filterControls:some View{
-        Button(searching ? "Close search":"Search",systemImage:searching ? "xmark":"magnifyingglass"){
-            searching.toggle()
-            if !searching{query=""}
-        }.labelStyle(.iconOnly).help(searching ? "Close and clear search":"Search recordings").keyboardShortcut("f")
-        if searching{
-            TextField("Search",text:$query).frame(width:130).focused($searchFocus)
-                .onAppear{searchFocus=true}
-                .onExitCommand{query="";searching=false}
-        }
+        HStack(spacing:5){
+            Button("Search",systemImage:"magnifyingglass"){searchFocus=true}
+                .labelStyle(.iconOnly).buttonStyle(.plain).keyboardShortcut("f").help("Search recordings (⌘F)")
+            TextField("Search",text:$query).textFieldStyle(.plain).focused($searchFocus)
+                .onExitCommand{query="";searchFocus=false}
+            if !query.isEmpty{
+                Button("Clear search",systemImage:"xmark.circle.fill"){query="";searchFocus=true}
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+            }
+        }.padding(.horizontal,8).frame(minWidth:125,idealWidth:180,maxWidth:230,minHeight:24)
+        .background(Color.primary.opacity(0.06),in:Capsule())
         Menu{
             Section("Recording source"){
                 Picker("Source",selection:$sourceFilter){
@@ -364,8 +365,8 @@ struct Library:View {
             Picker("Sort",selection:$sort){
                 Text("Newest").tag(0);Text("Energy").tag(1);Text("Duration").tag(2);Text("Peak").tag(3);Text("Oldest").tag(4)
             }.pickerStyle(.inline)
-        }label:{Image(systemName:"arrow.up.arrow.down")}
-            .menuStyle(.button).menuIndicator(.hidden)
+        }label:{Label(["Newest","Energy","Duration","Peak","Oldest"][sort],systemImage:"arrow.up.arrow.down").labelStyle(.titleAndIcon)}
+            .menuStyle(.button).fixedSize()
             .help("Sort by "+["newest","energy","duration","peak","oldest"][sort])
             .accessibilityLabel("Sort recordings")
     }
@@ -375,12 +376,14 @@ struct Library:View {
             let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
             let last=nas.last.map{syncTimestamp($0)} ?? "Never"
             let detail=[status,nas.completion,"Last sync "+last].filter{!$0.isEmpty}.joined(separator:" · ")
+            if nas.busy || pending>0 || (!nas.current && nas.status != "Ready"){
             HStack(spacing:5){
                 if nas.busy{ProgressView().controlSize(.small)}
                 Text(status).lineLimit(1).truncationMode(.tail)
                 if pending>0 && !status.hasSuffix(" pending"){Text("\(pending) pending").foregroundStyle(Ink.loss).fixedSize()}
             }.frame(maxWidth:205,alignment:.leading).font(.callout).foregroundStyle(TileInk.secondary)
              .help(detail).accessibilityLabel(detail)
+            }
         }
     }
     private var actions:some View{
@@ -388,7 +391,7 @@ struct Library:View {
             if selection.isEmpty{
                 ViewThatFits(in:.horizontal){
                     HStack(spacing:10){
-                        recordingCount;syncBadge;Spacer();filters;MeterImportButton(compact:true);fileActions;selectAll
+                        recordingCount;filters;Spacer();syncBadge;MeterImportButton(compact:true);fileActions;selectAll
                     }
                     VStack(spacing:10){
                         HStack(spacing:10){recordingCount;syncBadge;Spacer();filters}
@@ -423,8 +426,7 @@ struct Library:View {
         Text(ordered().count==1 ? "1 recording":"\(ordered().count) recordings").bold().fixedSize()
     }
     func duration(_ t:Double)->String{
-        let s=Int(max(0,t))
-        return s>=3600 ? String(format:"%dh%02dm%02ds",s/3600,s/60%60,s%60):s>=60 ? String(format:"%dm%02ds",s/60,s%60):"\(s)s"
+        durationLabel(Int(max(0,t)))
     }
     func copyCSV(_ r:Recording){
         let panel=NSSavePanel()
@@ -472,7 +474,7 @@ struct Library:View {
                 Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
                 Button("Cancel",systemImage:"xmark"){editing=nil}.labelStyle(.iconOnly)
             }else{
-                Text(title(r)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
+                Text(Recording.cardTitle(dictionary(labels)[r.id],generated:r.name,origin:r.origin)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
                 Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
             }
             if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
@@ -503,7 +505,7 @@ struct Library:View {
     }
     func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
         HStack(spacing:12){
-            VStack(alignment:.leading,spacing:6){
+            VStack(alignment:.leading,spacing:8){
                 recordingHeading(r)
                 HStack(spacing:8){
                     sourceBadge(r)
