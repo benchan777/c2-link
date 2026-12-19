@@ -1,4 +1,4 @@
-# Recording sync for C2 Link 2.18
+# Recording sync for C2 Link
 
 ## First connection
 
@@ -12,9 +12,23 @@
 
 Open connection details for the last sync time and up to five recent results from this app session. A completed sync can leave files unverified when they changed during the check. Wait for active sessions to finish, then choose **Sync now** to verify eligible recordings. Files over 16 MiB stay on the device.
 
-## Behavior
+## Automatic sync
 
-- Automatic checks run roughly every 45 seconds while active and every two minutes when eligible in the background. Keep the Mac app running. Android needs a visible app or running meter service for recurring checks. Neither platform depends on a NAS connection to record. An interrupted operation retries on a later sync.
+Recording works offline. Each device saves completed files locally and checks the NAS independently. When automatic sync is enabled, a completed save, import, merge, title edit or deletion normally schedules a check about three seconds later. Repeated edits share a deadline measured from the latest change. A regular check or **Sync now** can run sooner. The pending count covers known local work. It cannot include changes waiting to be discovered on another device.
+
+| App state | Target interval |
+| --- | --- |
+| Recordings list visible | 5 seconds |
+| Other visible page | 30 seconds |
+| Mac window hidden or minimized, app awake | 60 seconds |
+| Android in background with background recording enabled and meter service running the radio | 60 seconds |
+| Other Android background states or either app closed | No scheduled checks |
+
+These are checks, not delivery guarantees. Android can use mobile data. A transfer in progress, sleep or network failure can delay results. Temporary failures back off from 5 seconds to 5 minutes. Returning to the app or restoring connectivity can bring a check forward. If DSM rejects the saved login, sign in again in **Recording sync** and re-enable automatic sync.
+
+A connected client with no pending work checks a small revision marker. An unchanged marker skips the folder listing and leaves the last full-sync time unchanged. Use **Sync now** to force a full check, including when automatic sync is disabled or an older client changed files without updating the marker. Turning off the automatic switch keeps the account configured and queues changes for manual sync.
+
+## Behavior
 - Active and recovery-protected recordings stay local. End a session before looking for it on another client. The transfer limit is 16 MiB per encoded object including its header. Large CSVs can still be exported locally. Use seven-column C2 Link CSVs with numeric samples. Keep original files available until the sync succeeds.
 - Renaming, including clearing a custom name, travels independently of samples. Concurrent edits use the latest logical timestamp and then a hash tie-break. Favorites, notes, Bluetooth pairings, alert settings and credentials stay on each device.
 - **Removal propagates to the other synced libraries.** Android removes its library CSV. Mac removes the entry from Recordings and preserves the local CSV on disk. Neither touches either C2 Pro slot. Turning off sync removes the saved account from use and retains local history and reconciliation state. A deletion already sent to the NAS can reach other clients later.
@@ -36,10 +50,20 @@ Each C2 Pro root object uses `c2link-v1-<uuid>-<sha256>.bin`. Its content is a U
 
 Captured files have persistent random IDs. For onboard imports, SHA-256 covers `C2USB1` and each line of integer nanovolts, nanoamps and elapsed milliseconds separated by commas, with LF after each line. The first 16 digest bytes form the UUID. This ignores slot, file name and import time. Two different USB runs with exactly the same measured sequence and timing cannot be distinguished. Keep a separate CSV if that distinction matters. An ordinary live recording with the same readings has a different identity.
 
-The `C2 Link Metadata` directory holds immutable titles, deletion markers and deletion indexes plus a replaceable revision hint. New objects are read back before acknowledgement. The clients perform full comparisons, so a lost hint is harmless. Published recording conflicts stop the operation and preserve both versions. Local download files are staged before becoming visible.
+The `C2 Link Metadata` directory holds immutable titles, deletion markers and deletion indexes plus a replaceable revision hint. New objects are read back before acknowledgement. A fresh connection performs a full comparison and repairs a missing hint. Published recording conflicts stop the operation and preserve both versions. Local download files are staged before becoming visible.
 
 ## Validation
 
 The Swift test and Android SyncTest share the same expected synthetic USB ID and payload checksum. They exercise separate in-memory destinations and simulated interruption. Android also uses mocked DSM exchanges, a loopback TLS server and Robolectric. The engines and File Station transport were adapted from the supplied Cuktech Mac 0.26.38 and Android 0.33.6 handoff.
 
 Before relying on sync, use a disposable DSM folder and an independent backup. Confirm both directions, an offline rename, deletion of a test item and interrupted transfers on physical devices. Test Mac **Reconnect** with the previous meter present, absent and alongside a second meter. Confirm Cancel leaves the connection idle and that an unexpected interruption still follows the configured retry policy.
+
+### Automatic sync checks on devices
+
+Use two separate test libraries and one disposable File Station folder. Repeat with the sending and receiving devices reversed. Check the folder from a separate DSM session. Never delete the meter originals as part of this test.
+
+1. Save the account with automatic checks off. Import a test capture and edit its name. Confirm no transfer until **Sync now**. Repeat with a cleared title and then a library deletion. Check that meter storage is unchanged.
+2. Enable automatic sync. Record a short run, let it finish and verify the other app can open it. Repeat with a KM003C import. Check the sample count, gaps, units and counters, then import the same capture on the other device. Expect one matching recording.
+3. Leave both libraries unchanged. Compare DSM requests with the list visible, another page open and the Mac minimized. Check the last full-sync time stays fixed during unchanged probes. On Android, repeat with and without background recording and an active meter service. Resume and confirm that queued remote work arrives.
+4. Disconnect networking, make two edits and reconnect. Confirm the newer title survives. Revoke only the test device's trust in DSM, force a fresh connection and check for one sign-in alert when notifications are allowed. Confirm the alert opens settings and that the pending change transfers after sign-in.
+5. Delay a marker response, turn off sync and configure a different empty test folder. Verify that the old response cannot change the new destination's status or apply deletions. During a large transfer, browse the library and inspect a graph. Verify that conflicting actions stay unavailable and live recording continues.

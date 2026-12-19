@@ -46,12 +46,13 @@ public class Home extends androidx.activity.ComponentActivity {
   tried=saved!=null&&saved.getBoolean("tried");if(saved!=null&&saved.containsKey("save"))saving=new File(Exports.folder(this),saved.getString("save"));
   model=new androidx.lifecycle.ViewModelProvider(this).get(MonitorModel.class);
   Synology.INSTANCE.start(this);
+  if(saved==null && "app.c2link.monitor.SYNC_SETTINGS".equals(getIntent().getAction()))routes.show("Recording sync");
   DashboardKt.mount(this);
   refresh();bindService(new Intent(this,Monitor.class),binding,BIND_AUTO_CREATE);
   if(!prefs.getBoolean("asked",false)&&(!allowed()||checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)){prefs.edit().putBoolean("asked",true).apply();permissions();}
  }
  public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("km","KM003C".equals(routes.getTitle()));out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
- protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())&&routes.getTitle().isEmpty())routes.show("KM003C");}
+ protected void onNewIntent(Intent intent){super.onNewIntent(intent);if("app.c2link.monitor.SYNC_SETTINGS".equals(intent.getAction())){routes.setGraphPath("");routes.show("Recording sync");}if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())&&routes.getTitle().isEmpty())routes.show("KM003C");}
  protected void onStart(){super.onStart();Synology.INSTANCE.foreground(true);visible=true;update.run();}
  protected void onResume(){super.onResume();external=false;automatic();}
  boolean disconnectOnLeave(){
@@ -182,7 +183,7 @@ public class Home extends androidx.activity.ComponentActivity {
      String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
      File dest=new File(Exports.folder(this),"C2-Import-"+stamp+".csv");
      java.nio.file.Files.move(tmp.toPath(),dest.toPath());
-     runOnUiThread(()->{history();routes.graph(dest);});
+     runOnUiThread(()->{Synology.INSTANCE.committed();history();routes.graph(dest);});
     }catch(IOException|RuntimeException ex){runOnUiThread(()->say("Choose a C2 Link or compatible ATK-C CSV up to 256 MB. Check free storage."));}
     finally{if(tmp!=null)tmp.delete();}
    }).start();

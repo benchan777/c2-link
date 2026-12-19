@@ -46,7 +46,12 @@ import Foundation
         }
     }
     func locked(_ id:UUID)->Bool {
-        guard let p=paths[id] else{return false}
+        guard let p=paths[id] else{
+            return [Int32(16),17,18].contains{field in
+                let path=info(field)
+                return !path.isEmpty && Self.id(path)==id.uuidString.lowercased()
+            }
+        }
         return Self.active(p) || Self.id(p) != id.uuidString.lowercased()
     }
     func load(_ id:UUID) async throws -> Session {

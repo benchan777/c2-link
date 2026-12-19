@@ -6,6 +6,16 @@ import UserNotifications
     static let shared=DisconnectAlerts()
     static let preference="NotifyUnexpectedDisconnect"
 
+    var openSync:(()->Void)?
+    func signIn(){
+        let content=UNMutableNotificationContent()
+        content.title="Recording sync needs sign-in"
+        content.body="Open Settings → Recording sync to reconnect."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:"C2Link.syncLogin",content:content,trigger:nil),withCompletionHandler:nil)
+    }
+    nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,didReceive response:UNNotificationResponse) async{
+        if response.notification.request.identifier=="C2Link.syncLogin"{await MainActor.run{openSync?()}}
+    }
     func start(){
         UNUserNotificationCenter.current().delegate=self
         NotificationCenter.default.addObserver(self,selector:#selector(lost(_:)),

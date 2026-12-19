@@ -68,7 +68,7 @@ private struct MenuReading:View {
     var alarm=false,lowAlarm=false
     func go(_ n:Int32){c2action(n);sync()}
     func sync(){
-        Synology.shared.tick()
+        Synology.shared.tick(recordings:page==2)
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
@@ -100,13 +100,19 @@ private struct MenuReading:View {
 @main struct C2App:App{
     @AppStorage("Appearance") var appearance=0
     var theme:ColorScheme?{appearance==1 ? .light:appearance==2 ? .dark:nil}
+    @State private var mainVisible=false
     @NSApplicationDelegateAdaptor(Lifecycle.self) var lifecycle
     @StateObject var desk=Desk()
     @Environment(\.openWindow) var openWindow
     var body:some Scene{
         Window("C2 Link",id:"main"){
             Workspace(desk:desk,lifecycle:lifecycle).preferredColorScheme(theme)
-                .onAppear{MergeStore.recover();desk.showGraph={openWindow(id:"viewer",value:$0)};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
+                .background(WindowActivity(visible:$mainVisible))
+                .onChange(of:mainVisible){_,value in Synology.shared.visible=value;if value{Synology.shared.wake()}}
+                .onDisappear{Synology.shared.visible=false}
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in Synology.shared.wake()}
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)){_ in Synology.shared.wake()}
+                .onAppear{MergeStore.recover();Synology.shared.start();Synology.shared.visible=mainVisible;DisconnectAlerts.shared.openSync={openWindow(id:"main");desk.go(3);NSApp.activate()};desk.showGraph={openWindow(id:"viewer",value:$0)};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
         }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
             CommandGroup(replacing:.appSettings){

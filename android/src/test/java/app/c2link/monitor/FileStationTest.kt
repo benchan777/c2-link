@@ -295,12 +295,19 @@ class FileStationTest {
         client.exchange { it.names() }
         assertEquals(1,writes)
         assertFalse(client.needsSync())
-        client.exchange { it.names(); it.put("test.bin",byteArrayOf(1)) }
+        client.exchange {
+            it.names()
+            token = java.util.UUID.randomUUID().toString().toByteArray()
+            it.put("test.bin",byteArrayOf(1))
+        }
         assertEquals(2,writes)
         assertTrue(client.needsSync())
         client.exchange { it.names() }
         assertFalse(client.needsSync())
         assertEquals(2,writes)
+        client.exchange(repair=true) { it.names() }
+        assertEquals(3,writes)
+        assertTrue(client.needsSync())
         assertEquals(1,calls.count { it == "login" })
         client.close()
         assertEquals("logout",calls.last())

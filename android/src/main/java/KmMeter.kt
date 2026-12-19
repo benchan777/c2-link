@@ -185,7 +185,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                             require(data.getString("key")==e.key)
                             KmStore.install(dir,prefs,data){!p.cancelled && token==generation && attached(d)}
                         }
-                        version++;imported++
+                        version++;imported++;Synology.committed()
                         val elapsed=maxOf(1,SystemClock.elapsedRealtime()-start)
                         log("Verified ${e.n} samples · $elapsed ms · ${e.n*16/elapsed} KB/s")
                     }catch(ex:CancellationException){throw ex}

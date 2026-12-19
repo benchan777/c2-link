@@ -61,14 +61,18 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
     private val files=mutableMapOf<String,File>()
     fun stamp(f:File)="${f.length()}-${f.lastModified()}"
     fun file(id:String)=files[id]?:File(dir,"C2-Sync-$id.csv")
-    fun locked(id:String)=busy(file(id))
+    private val protectedIds=mutableSetOf<String>()
+    fun locked(id:String)=id in protectedIds || busy(file(id))
     var skipped=0
     fun index():Set<String>{
         skipped=0
         files.clear()
         val protected=AutomaticCsv(dir).protectedName()
-        val snapshots=dir.listFiles()?.filter{it.extension=="csv" && it.name!=protected && it.length()>Engine.HEADER.length+2}?:error("Cannot read history")
-        val available=runBlocking(Dispatchers.Main.immediate){snapshots.filterNot(busy)}
+        val snapshots=dir.listFiles()?.filter{it.extension=="csv"}?:error("Cannot read history")
+        val excluded=runBlocking(Dispatchers.Main.immediate){snapshots.filter{it.name==protected || busy(it)}.toSet()}
+        protectedIds.clear()
+        excluded.mapNotNullTo(protectedIds){prefs.getString("sync:"+it.name,null)}
+        val available=snapshots.filter{it !in excluded && it.length()>Engine.HEADER.length+2}
         for(f in available) {
             if(f.length()>MAX_SYNC_BYTES){skipped++;continue}
             val key="sync:"+f.name

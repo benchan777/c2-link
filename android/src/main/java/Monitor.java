@@ -107,6 +107,7 @@ public class Monitor extends Service {
      if(dest.exists()||!tmp.renameTo(dest))throw new IOException();
      String label=transfer.slot.name()+" · "+source;
      prefs.edit().putString(key,dest.getName()).putString("meter:"+dest.getName(),meter).putString("label:"+dest.getName(),label).apply();
+     Synology.INSTANCE.committed();
      result=label+fmt(" saved in History. Estimated %.6f Wh from %,d samples.",totals.wh,totals.count);
     }
    }catch(IOException|RuntimeException ex){
@@ -200,7 +201,7 @@ public class Monitor extends Service {
    File cache=new File(getCacheDir(),"latest-session.tmp");
    java.nio.file.Files.move(temp.toPath(),cache.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    session.out=new FileOutputStream(cache,true);session.file=cache;session.temporary=true;
-   archive=candidate;protectedRecording="";
+   candidate.finalized=Synology.INSTANCE::committed;archive=candidate;protectedRecording="";
    boolean paused=e.paused;
    e=previous;if(paused)e.pause(now());
    gate.active=true;gate.previous=gate.power=e.previous;
@@ -276,7 +277,7 @@ public class Monitor extends Service {
   String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
   File snapshot=new File(Exports.folder(this),"C2-Session-"+stamp+".csv");
   java.nio.file.Files.copy(session.file.toPath(),snapshot.toPath());
-  return snapshot;
+  Synology.INSTANCE.committed();return snapshot;
  }
  Log session=new Log(),record=new Log();
  class Log {
@@ -291,11 +292,12 @@ public class Monitor extends Service {
    }
    out.write(row.getBytes("UTF-8"));
   }
-  void close(){try{if(out!=null)out.close();}catch(IOException ex){error="Could not close CSV";}out=null;}
+  void close(){try{if(out!=null){out.close();if(!temporary)Synology.INSTANCE.committed();}}catch(IOException ex){error="Could not close CSV";}out=null;}
  }
  public IBinder onBind(Intent i){return new Binder();}
  public void onCreate(){
   super.onCreate();archive=new AutomaticCsv(Exports.folder(this));protectedRecording=archive.protectedName();live=this;prefs=getSharedPreferences("c2",0);initializeMode(prefs);rate=prefs.getInt("rate",0);
+  Synology.INSTANCE.start(this);archive.finalized=Synology.INSTANCE::committed;
   nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel("meter","Live readings",NotificationManager.IMPORTANCE_LOW));
   nm.createNotificationChannel(new NotificationChannel("limits","Threshold alerts",NotificationManager.IMPORTANCE_HIGH));
@@ -339,7 +341,7 @@ public class Monitor extends Service {
    if(prefs.getBoolean("pause",false))e.pause(now());
    error="Android restarted monitoring. Earlier files are in History.";
   }
-  running=true;
+  running=true;Synology.INSTANCE.serviceChanged();
   try{startForeground(10,notice(),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);}
   catch(RuntimeException ex){stop("Open the app and reconnect");return START_NOT_STICKY;}
   remember();tick.run();return START_STICKY;
@@ -371,11 +373,11 @@ public class Monitor extends Service {
   if(!finishActivity()){error="Free storage and retry the automatic save before disconnecting.";return;}
   restorePending=false;protectedRecording="";lastReading=0;
   try{archive.forget();}catch(IOException ex){error="Failed to retire recovery marker";return;}
-  running=false;manualHold=false;release();state=reason;
+  running=false;Synology.INSTANCE.serviceChanged();manualHold=false;release();state=reason;
   record.close();e.recording=false;if(e.paused&&!prefs.getBoolean("hold",false))e.pause(now());remember();
   stopForeground(STOP_FOREGROUND_REMOVE);MeterWidget.refresh(this,null);stopSelf();
  }
- public void onDestroy(){checkpoint();try{archive.detach();}catch(IOException ignored){}live=null;release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
+ public void onDestroy(){checkpoint();try{archive.detach();}catch(IOException ignored){}live=null;Synology.INSTANCE.serviceChanged();release();session.close();record.close();MeterWidget.refresh(this,null);super.onDestroy();}
  void lost(){
   linkErrors++;event("Link unavailable · phase "+phase);
   if(verifiedLive&&!testing&&running){

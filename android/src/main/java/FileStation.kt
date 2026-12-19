@@ -400,14 +400,14 @@ internal class FileStation(val target: NasTarget, private val http: NasTransport
 
     fun needsSync() = baseline == null || revision() != baseline
 
-    fun exchange(block: (SyncFolder) -> Unit) {
+    fun exchange(repair: Boolean = false, block: (SyncFolder) -> Unit) {
         // Consume only a revision observed before listing. A concurrent writer
         // can publish while we transfer, so never acknowledge an unseen snapshot.
         val before = try { revision() } catch (_: NasError) { null }
         changed = false
         listedMarker = false
         block(this)
-        if (changed || !listedMarker) {
+        if (repair || changed || !listedMarker) {
             val token = UUID.randomUUID().toString()
             put(marker, token.toByteArray())
         }

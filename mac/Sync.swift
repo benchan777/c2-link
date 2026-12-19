@@ -84,13 +84,13 @@ final class RevisionFolder: SyncFolder {
     guard let baseline else { return true }
     return try await revision() != baseline
   }
-  @MainActor func exchange(_ work: (SyncFolder) async throws -> Void) async throws {
+  @MainActor func exchange(repair: Bool = false, _ work: (SyncFolder) async throws -> Void) async throws {
     // Never acknowledge another writer's revision that arrived during the listing.
     let before = try? await revision()
     changed = false
     listed = false
     try await work(self)
-    if changed || !listed {
+    if repair || changed || !listed {
       try await remote.put(revisionName,Data(UUID().uuidString.lowercased().utf8))
     }
     baseline = before
@@ -660,4 +660,26 @@ enum DSMForm {
     if enroll || !device.isEmpty { login["device_name"] = "C2 Link Mac" }
     return login
   }
+}
+
+// Absolute monotonic deadlines, supplied by the caller for deterministic tests.
+struct SyncSchedule {
+    private var poll=0.0,retry=0.0,delay=5.0
+    private(set) var interval=0.0
+    private(set) var local:Double?
+    mutating func visibility(_ seconds:Double,at now:Double){
+        guard interval != seconds else{return}
+        poll=interval==0 || seconds<interval ? now:now+seconds
+        interval=seconds
+    }
+    mutating func wake(_ now:Double){poll=now;retry=0}
+    mutating func edit(_ now:Double){local=now+3}
+    func due(_ now:Double)->Bool{
+        interval>0 && now>=max(retry,min(poll,local ?? .infinity))
+    }
+    mutating func begin(){local=nil;poll = .infinity}
+    mutating func finish(_ success:Bool,at now:Double){
+        if success{retry=0;delay=5;poll=min(poll,now+interval)}
+        else{retry=now+delay;delay=min(300,delay*2);poll=retry}
+    }
 }

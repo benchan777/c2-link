@@ -3,9 +3,10 @@ import Foundation
 final class Fixture: SyncFolder {
     var files=[String:Data]()
     var fail=true
-    func names() async throws -> Set<String> {Set(files.keys)}
+    var lists=0
+    func names() async throws -> Set<String> {lists+=1;return Set(files.keys)}
     func put(_ name:String,_ bytes:Data)async throws {
-        precondition(files[name]==nil)
+        precondition(name==revisionName || files[name]==nil)
         files[name]=bytes
         if fail {fail=false;throw SyncFailure("Interrupted after PUT")}
     }
@@ -15,11 +16,12 @@ final class Fixture: SyncFolder {
 @MainActor final class Replica:LocalLibrary {
     var sample:Session?
     var label=""
+    var active=false
     var info:CaptureOrigin?
     func origin(_ id:UUID,original:Bool) async -> CaptureOrigin? {info}
     func setOrigin(_ value:CaptureOrigin,_ id:UUID)throws{info=value}
     var history:[SessionHeader]{sample.map{[SessionHeader(id:$0.id,revision:"1")]} ?? []}
-    func locked(_ id:UUID)->Bool{false}
+    func locked(_ id:UUID)->Bool{active}
     func load(_ id:UUID)async throws->Session{sample!}
     func install(_ s:Session)async throws{sample=s}
     func erase(_ id:UUID)async throws{sample=nil}
@@ -28,6 +30,48 @@ final class Fixture: SyncFolder {
 }
 @main struct Check {
     @MainActor static func main() async throws {
+        do {
+            var plan=SyncSchedule()
+            plan.visibility(revisionInterval(recordings:true,minimized:false),at:0)
+            precondition(plan.due(0))
+            plan.begin();plan.finish(true,at:0)
+            precondition(!plan.due(4) && plan.due(5))
+            plan.visibility(revisionInterval(recordings:false,minimized:false),at:0)
+            precondition(!plan.due(29) && plan.due(30))
+            plan.visibility(revisionInterval(recordings:true,minimized:true),at:0)
+            precondition(!plan.due(59) && plan.due(60))
+            plan.edit(0);plan.edit(2)
+            precondition(!plan.due(4) && plan.due(5))
+            plan.begin();plan.edit(6);plan.finish(true,at:7)
+            precondition(!plan.due(8) && plan.due(9))
+            var t=9.0
+            for wait in [5.0,10,20,40,80,160,300,300]{
+                plan.begin();plan.finish(false,at:t);plan.edit(t)
+                t+=wait
+                precondition(!plan.due(t-1) && plan.due(t))
+            }
+            plan.begin();plan.finish(true,at:t);plan.begin();plan.finish(false,at:t)
+            precondition(plan.due(t+5))
+            plan.wake(t);precondition(plan.due(t))
+        }
+        do {
+            let remote=Fixture(),session=RevisionFolder(remote)
+            remote.fail=false
+            try await session.exchange{_ = try await $0.names()}
+            try await session.exchange{_ = try await $0.names()}
+            let idle=try await session.needsSync()
+            precondition(!idle && remote.lists==2)
+            try await session.exchange{folder in
+                _ = try await folder.names()
+                remote.files[revisionName]=Data(UUID().uuidString.lowercased().utf8)
+                try await folder.put("local.bin",Data())
+            }
+            let changed=try await session.needsSync()
+            precondition(changed)
+            let before=remote.files[revisionName]
+            try await session.exchange(repair:true){_ = try await $0.names()}
+            precondition(remote.files[revisionName] != before)
+        }
         do {
             var body=Wire.kmHeader+Data(repeating:0,count:64)
             body[24]=1
@@ -44,8 +88,11 @@ final class Fixture: SyncFolder {
             b.label="KM test";second.renamed(key)
             try await second.run(folder,b);try await first.run(folder,a)
             precondition(a.label==b.label)
+            b.active=true
             first.save("delete."+key,"pending")
             try await first.run(folder,a);try await second.run(folder,b)
+            precondition(b.sample != nil)
+            b.active=false;try await second.run(folder,b)
             precondition(b.sample==nil)
         }
         let csv=Data((Wire.header+"\r\n5,1,5,5,0,0,0\r\n5,1,5,5,0.001389,0.000278,1000\r\n").utf8)
@@ -76,9 +123,20 @@ final class Fixture: SyncFolder {
         try await second.run(folder,b)
         try await first.run(folder,a)
         precondition(a.label=="Desk")
+        a.label="";first.renamed(key)
+        try await first.run(folder,a);try await second.run(folder,b)
+        precondition(b.label.isEmpty && b.sample?.csv==csv)
+        let conflict="c2link-v1-"+key+"-"+String(repeating:"0",count:64)+".bin"
+        folder.files[conflict]=Data()
+        do{try await first.run(folder,a);fatalError("Conflict accepted")}catch{}
+        precondition(folder.files[conflict] != nil && a.sample?.csv==csv)
+        folder.files.removeValue(forKey:conflict)
         first.save("delete."+key,"pending")
         precondition(!first.matchesRemote(a.history[0]))
         try await first.run(folder,a)
+        folder.fail=true
+        do{_=try await first.cleanup(folder);fatalError("Interrupted index write accepted")}catch{}
+        precondition(folder.files.keys.contains{$0.hasSuffix(".deleted")})
         _=try await first.cleanup(folder)
         try await second.run(folder,b)
         precondition(b.sample==nil && folder.files.count==1)

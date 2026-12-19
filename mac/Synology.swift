@@ -1,5 +1,6 @@
 import SwiftUI
 import Security
+import Network
 
 private struct Login:Codable {
     struct AccessDenied:Error{}
@@ -12,7 +13,7 @@ private struct Login:Codable {
         var q=query(d),result:CFTypeRef?
         q[kSecReturnData as String]=true
         let status=SecItemCopyMatching(q as CFDictionary,&result)
-        if status==errSecUserCanceled || status==errSecAuthFailed{throw Login.AccessDenied()}
+        if status==errSecItemNotFound || status==errSecUserCanceled || status==errSecAuthFailed{throw Login.AccessDenied()}
         guard status==errSecSuccess,let data=result as? Data else{throw SyncFailure("Unlock Keychain or sign in again.")}
         return try JSONDecoder().decode(Self.self,from:data)
     }
@@ -34,10 +35,70 @@ private struct Login:Codable {
     @Published var failedID:UUID?
     @Published var busy=false
     @Published var status="Ready"
-    @Published var automatic=UserDefaults.standard.bool(forKey:"c2nas.auto") {didSet{prefs.set(automatic,forKey:"c2nas.auto")}}
+    @Published var automatic=UserDefaults.standard.bool(forKey:"c2nas.auto") {didSet{
+        prefs.set(automatic,forKey:"c2nas.auto")
+        if !automatic{retire()}
+        wake()
+    }}
     @Published var last=UserDefaults.standard.object(forKey:"c2nas.last") as? Date
     var ledger:SyncLedger? {target.map{SyncLedger($0.identity)}}
-    private var next=Date.distantPast
+    private var now:Double{ProcessInfo.processInfo.systemUptime}
+    private var plan=SyncSchedule()
+    private var ready=false
+    var visible=false
+    private var lastScan=0.0
+    private var known:Set<String>?
+    private var cached:(Station,RevisionFolder)?
+    private var generation=0
+    private var probing=false
+    private var manual=false
+    private var recount:Task<Void,Never>?
+    @Published private(set) var pending=0
+    private let network=NWPathMonitor()
+    func start(){
+        guard !ready else{return}
+        ready=true
+        if target != nil && last==nil{status="Awaiting first sync"}
+        network.pathUpdateHandler={ [weak self] path in
+            if path.status == .satisfied{Task{@MainActor in self?.wake()}}
+        }
+        network.start(queue:DispatchQueue(label:"C2Link.sync.path"))
+        recountSoon()
+    }
+    func wake(){plan.wake(now)}
+    private func retire(){
+        generation+=1
+        if probing{probing=false;wake()}
+        if let (station,_)=cached{Task{await station.close()}}
+        cached=nil
+    }
+    private func countWork() async ->Int{
+        guard let state=ledger else{return 0}
+        let paths=completedPaths
+        let stamps=await Task.detached(priority:.utility){
+            paths.compactMap{p->(String,String)? in
+                guard let stamp=CsvStore.stamp(p),let n=Int(stamp.prefix(while:{$0.isNumber})),n<=Wire.limit else{return nil}
+                return (p,stamp)
+            }
+        }.value
+        let removed=state.ids("delete.").filter{state.value("delete."+$0)=="pending"}
+        return removed.count+stamps.filter{!synced($0.0,revision:$0.1) && !removed.contains(CsvStore.id($0.0) ?? "")}.count
+    }
+    private func recountSoon(){
+        recount?.cancel()
+        guard target != nil else{pending=0;return}
+        let token=generation
+        recount=Task{
+            try? await Task.sleep(for:.milliseconds(300))
+            guard !Task.isCancelled else{return}
+            let n=await countWork()
+            guard !Task.isCancelled,token==generation else{return}
+            pending=n
+            if n>0 && !busy && (status=="Up to date" || status.hasSuffix(" pending") || status=="Ready"){
+                current=false;status="\(n) pending"
+            }
+        }
+    }
     // A cached upload ID is not proof that this file revision is on this NAS.
     @Published private var verified = [String:SessionHeader]()
     @Published private(set) var recent=[String]()
@@ -56,7 +117,7 @@ private struct Login:Codable {
         if let key=verificationKey{prefs.removeObject(forKey:key)}
     }
     func synced(_ path:String, revision:String?)->Bool{
-        guard let header=verified[path], revision==header.revision,
+        guard let header=verified[path], header.id != failedID, revision==header.revision,
               !CsvStore.active(path), CsvStore.id(path)==header.id.uuidString.lowercased(),
               prefs.string(forKey:CsvStore.key(path)+".stamp")==revision else{return false}
         return ledger?.matchesRemote(header)==true
@@ -65,30 +126,37 @@ private struct Login:Codable {
     private var completedPaths:Set<String> {
         Set((prefs.stringArray(forKey:"C2RecentCSV") ?? []).filter{!CsvStore.active($0)})
     }
-    private var checkedPaths=Set<String>()
     @Published private(set) var current=false
     private func changed(){
         current=false
         if busy{followUp=true}
-        else if status=="Up to date"{status="Changes pending"}
+        else if status=="Up to date" || status.hasSuffix(" pending"){status="Changes pending"}
+        plan.edit(now)
+        recountSoon()
     }
-    func tick(){
-        if current && !busy && completedPaths != checkedPaths{changed()}
-        if automatic && !busy && target != nil && Date()>=next {run()}
+    func tick(recordings:Bool){
+        guard ready,target != nil else{return}
+        let t=now
+        plan.visibility(revisionInterval(recordings:recordings,minimized:!visible),at:t)
+        if !busy && t-lastScan>=0.5{
+            lastScan=t
+            let paths=completedPaths
+            if let known,known != paths{changed()}
+            known=paths
+        }
+        if automatic && !busy && !editingLibrary && !probing && plan.due(t){run(scheduled:true)}
     }
     func renamed(_ path:String){
         if let id=CsvStore.id(path){ledger?.renamed(id)}
         changed()
-        next=Date().addingTimeInterval(3)
     }
     func remove(_ path:String){
         if let id=CsvStore.id(path){ledger?.save("delete."+id,"pending")}
         changed()
-        next=Date.distantPast
     }
     func disconnect(){
         guard let d=target,!busy,!editingLibrary else{return}
-        automatic=false
+        automatic=false;manual=false;known=nil;pending=0
         current=false
         busy=true
         Task{
@@ -99,34 +167,80 @@ private struct Login:Codable {
             prefs.removeObject(forKey:"c2nas.target");prefs.removeObject(forKey:"c2nas.last")
         }
     }
-    func run(setup:Destination?=nil,password:String="",otp:String="",cleanup:Bool=false){
-        guard !editingLibrary,!busy,let d=setup?.cleaned() ?? target else{return}
+    private func beginTransfer(){
         completion="";busy=true;failedID=nil;current=false;status="Connecting…"
+    }
+    func run(setup:Destination?=nil,password:String="",otp:String="",cleanup:Bool=false,scheduled:Bool=false){
+        guard !editingLibrary,!busy,let d=setup?.cleaned() ?? target else{return}
+        if probing && setup==nil && !cleanup{manual=true;return}
+        if setup != nil || probing{retire();probing=false;manual=false}
+        let token=generation
+        let pooled=cached
+        cached=nil
+        let quiet=scheduled && pooled != nil && plan.local==nil
+        plan.begin()
+        probing=quiet
+        if !quiet{beginTransfer()}
         Task{
-            var client:Station?
+            var client=pooled?.0
+            var success=false,probeOnly=false
+            var full = !quiet
             var outcome="Failed"
-            defer{busy=false;transferring=nil;next=Date().addingTimeInterval(followUp ? 3 : NSApp.isActive ? 45:120);followUp=false}
+            defer{
+                if let client{Task{await client.close()}}
+                if full || token==generation {
+                    if setup==nil{plan.finish(success,at:now)}else{wake()}
+                    probing=false;busy=false;transferring=nil;followUp=false
+                    if !probeOnly{recountSoon()}
+                    if manual{manual=false;run()}
+                }
+            }
             do{
                 try d.validate()
                 if setup != nil {try checkedSync(!password.isEmpty && (otp.isEmpty || otp.range(of:"^[0-9]{6}$",options:.regularExpression) != nil),"Enter password and optional six-digit code.")}
-                let login=try await Task.detached{setup == nil ? try Login.read(d):Login(password:password,device:"")}.value
-                let station=try Station(d)
-                client=station
-                let device=try await station.open(login.password,otp:otp,device:login.device,enroll:login.device.isEmpty){self.status=$0}
-                if setup != nil {
+                if quiet,let pair=pooled{
+                    let n=await countWork()
+                    guard token==generation else{return}
+                    pending=n
+                    var unchanged=false
+                    if n==0 && plan.local==nil{unchanged = try await !pair.1.needsSync()}
+                    guard token==generation else{return}
+                    if unchanged || editingLibrary{
+                        if editingLibrary{wake()}
+                        success=true;probeOnly=true;cached=pair;client=nil
+                        return
+                    }
+                    probing=false;full=true;beginTransfer()
+                }
+                let station:Station
+                if let pooled{station=pooled.0}
+                else{
+                    let login=try await Task.detached{setup == nil ? try Login.read(d):Login(password:password,device:"")}.value
+                    station=try Station(d)
+                    client=station
+                    let device=try await station.open(login.password,otp:otp,device:login.device,enroll:login.device.isEmpty){self.status=$0}
+                    if setup != nil {
                     try await station.test{self.status=$0}
                     try await Task.detached{try Login(password:password,device:device).save(d)}.value
                     prefs.set(try JSONEncoder().encode(d),forKey:"c2nas.target")
                     if target?.identity != d.identity{last=nil;prefs.removeObject(forKey:"c2nas.last")}
                     recent=[];clearVerification();target=d;clearVerification();status="Connection verified. Choose Sync now to begin."
-                } else {
+                    known=nil;plan=SyncSchedule()
+                    }
+                }
+                if setup==nil {
+                    let folder=pooled?.1 ?? RevisionFolder(station)
                     let local=CsvStore(),state=SyncLedger(d.identity)
+                    let initialPaths=completedPaths
                     status="Checking local recordings…"
                     try await local.scan()
                     status="Checking Synology File Station…"
                     var report="Up to date"
                     var transfers=Set<UUID>(),uploads=0,downloads=0
-                    try await RevisionFolder(station).exchange{remote in
+                    // Republish the hint if a previous exchange stopped after a file write.
+                    let repair=state.value("exchangeOpen")=="1"
+                    state.save("exchangeOpen","1")
+                    try await folder.exchange(repair:repair){remote in
                         try await state.run(remote,local,deferCompaction:cleanup,transfer:{upload,finished in
                             if finished{
                                 if upload{uploads+=1}else{downloads+=1}
@@ -142,6 +256,7 @@ private struct Login:Codable {
                         }
                         if cleanup {report=try await state.cleanup(remote).summary}
                     }
+                    state.save("exchangeOpen")
                     var confirmed=[String:SessionHeader]()
                     for header in local.history where state.matchesRemote(header) {
                         if let path=local.paths[header.id], !local.locked(header.id) {
@@ -152,29 +267,36 @@ private struct Login:Codable {
                     if let key=verificationKey{prefs.set(try JSONEncoder().encode(confirmed),forKey:key)}
                     completion=[uploads>0 ? "\(uploads) uploaded":nil,downloads>0 ? "\(downloads) downloaded":nil].compactMap{$0}.joined(separator:" · ")
                     if local.skipped>0{report+=" · \(local.skipped) over 16 MiB kept local"}
-                    checkedPaths=completedPaths
-                    if !checkedPaths.isSubset(of:Set(local.paths.values)) && local.skipped==0 {
-                        let newPaths=checkedPaths.subtracting(local.paths.values)
-                        if newPaths.contains(where:{CsvStore.id($0)==nil && CsvStore.stamp($0) != nil}){followUp=true}
-                    }
+                    let checkedPaths=completedPaths
+                    known=checkedPaths
+                    if !checkedPaths.subtracting(initialPaths).isSubset(of:Set(local.paths.values)){followUp=true}
+                    if followUp{plan.edit(now)}
                     last=Date();prefs.set(last,forKey:"c2nas.last")
                     status=followUp ? "Changes pending":report
                     outcome=cleanup ? "Cleanup complete":(completion.isEmpty ? status:completion+" · "+status)
+                    if automatic && token==generation{cached=(station,folder);client=nil}
                 }
+                success=true
             }catch is Login.AccessDenied {
-                clearVerification()
                 automatic=false;status="Keychain access denied. Automatic sync paused. Choose Sync now to retry."
             }catch let error as Station.LoginFailure {
-                clearVerification()
-                automatic=false;status="DSM sign-in rejected (\(error.code)). Sign in again."
-            }catch{clearVerification();failedID=transferring;status=error.localizedDescription}
+                if setup==nil{
+                    if automatic{DisconnectAlerts.shared.signIn()}
+                    automatic=false
+                }
+                status="Sign-in required. DSM rejected login (\(error.code)). Sign in again."
+            }catch{
+                guard full || token==generation else{return}
+                failedID=transferring
+                if let id=transferring{ledger?.save("revision."+id.uuidString.lowercased())}
+                status=error.localizedDescription
+            }
             if setup==nil{
                 recent.insert(Date().formatted(date:.numeric,time:.standard)+" · "+outcome,at:0)
                 recent=Array(recent.prefix(5))
             }
-            await client?.close()
             if followUp && status=="Up to date"{status="Changes pending"}
-            current=status=="Up to date" && !followUp
+            current=success && status=="Up to date" && !followUp
         }
     }
 }

@@ -85,6 +85,12 @@ fun mount(h:Home){
       val c=MaterialTheme.colorScheme
       BackHandler { if(drawer.isOpen)scope.launch{drawer.close()} else if(page!=0)page=0 else h.quit() }
       val km=remember(h){androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
+      val listVisible=page==1 && drawer.isClosed && drawer.targetValue==DrawerValue.Closed &&
+          h.routes.title.isEmpty() && h.routes.graphPath.isEmpty()
+      DisposableEffect(listVisible){
+          Synology.library(listVisible)
+          onDispose{Synology.library(false)}
+      }
       RoutesContent(h)
       if(h.routes.graphPath.isNotEmpty()) return@MeterTheme
       ModalNavigationDrawer(drawerState=drawer,drawerContent={
@@ -98,7 +104,7 @@ fun mount(h:Home){
             var confirm by rememberSaveable{mutableStateOf(false)}
             fun changeBackground(value:Boolean){
                 background=value
-                h.prefs.edit().putBoolean("background",value).apply()
+                h.prefs.edit().putBoolean("background",value).apply();Synology.serviceChanged()
             }
             if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Turn off background recording?")},
                 text={Text("Leaving C2 Link or locking your phone will save the recording and disconnect Bluetooth.")},
@@ -457,7 +463,7 @@ private fun entry(h:Home,f:File):Entry {
    Box(full.height(4.dp)){if(Synology.busy)LinearProgressIndicator(full)}
    if(Synology.target!=null&&!selecting)Line{
       Column(Modifier.weight(1f)){
-        val status=if(pending>0&&!Synology.busy&&!Synology.failed)"$pending unverified" else Synology.status
+        val status=if(maxOf(pending,Synology.pending)>0&&!Synology.busy&&!Synology.failed)"${maxOf(pending,Synology.pending)} pending" else Synology.status
         Text(status,style=MaterialTheme.typography.bodySmall,maxLines=2)
         if(Synology.last>0)LastSync(Synology.last)
       }
@@ -566,7 +572,7 @@ private fun entry(h:Home,f:File):Entry {
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
                     val synced=!active&&f in syncedFiles
                     val failed=!active&&!synced&&Synology.failed
-                    if(!active&&Synology.checkingFile(f))CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                    if(!active&&Synology.checkingFile(f))CircularProgressIndicator(Modifier.size(16.dp).semantics{contentDescription="Syncing"},strokeWidth=2.dp)
                     else Icon(painterResource(when{active->R.drawable.sync_waiting;synced->R.drawable.sync_verified;failed->R.drawable.sync_error;else->R.drawable.sync_pending}),
                         when{active->"Waiting for completion";synced->"Synced";failed->"Pending · last sync failed";else->"Pending sync"},Modifier.size(16.dp),
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
@@ -781,6 +787,10 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
 }
 @Composable private fun Manage(h:Home,action:String,items:List<Entry>,close:()->Unit,done:()->Unit){
  val fmt=remember{java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",java.util.Locale.US).apply{isLenient=false}}
+ DisposableEffect(action){
+    if(action=="Merge")Synology.editing(true)
+    onDispose{if(action=="Merge")Synology.editing(false)}
+ }
  val inputs=remember{items.map{Part(it.file,h.prefs.recorded(it.file))}}
  var elapsed by rememberSaveable{mutableStateOf(true)}
  var cursor by rememberSaveable{mutableFloatStateOf(.5f)}
@@ -865,7 +875,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
          }
          plan=runInterruptible(Dispatchers.IO){Merge.prepare(parts,compact)}
         }else{
-         withContext(Dispatchers.IO){Merge.save(current)}
+         withContext(Dispatchers.IO){Merge.save(current)};Synology.committed()
          done()
         }
        }catch(ex:CancellationException){throw ex}

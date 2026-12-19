@@ -10,6 +10,7 @@ import static app.c2link.monitor.Engine.*;
 // All mutations run on the same handler as Monitor's ordinary CSV writer.
 final class AutomaticCsv implements ActivityGate.Sink {
  private final File directory;
+ Runnable finalized=()->{};
  private RandomAccessFile output;
  File file;
  private ActivityGate.Row first;
@@ -83,7 +84,7 @@ final class AutomaticCsv implements ActivityGate.Sink {
   if(row==null){
    if(output!=null){
     output.getFD().sync();
-    forget();detach();
+    forget();detach();finalized.run();
    }
    return;
   }

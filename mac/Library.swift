@@ -371,14 +371,14 @@ struct Library:View {
     }
     @ViewBuilder private var syncBadge:some View{
         if nas.target != nil{
-            let pending=rows.filter{!locked($0.id) && $0.samples>0 && !$0.localOnly && !nas.synced($0.id,revision:$0.revision)}.count
+            let pending=max(nas.pending,rows.filter{!locked($0.id) && $0.samples>0 && !$0.localOnly && !nas.synced($0.id,revision:$0.revision)}.count)
             let status=pending>0 && nas.status=="Up to date" ? "Changes pending":nas.status
             let last=nas.last.map{syncTimestamp($0)} ?? "Never"
             let detail=[status,nas.completion,"Last sync "+last].filter{!$0.isEmpty}.joined(separator:" · ")
             HStack(spacing:5){
                 if nas.busy{ProgressView().controlSize(.small)}
                 Text(status).lineLimit(1).truncationMode(.tail)
-                if pending>0{Text("\(pending) unverified").foregroundStyle(Ink.loss).fixedSize()}
+                if pending>0 && !status.hasSuffix(" pending"){Text("\(pending) pending").foregroundStyle(Ink.loss).fixedSize()}
             }.frame(maxWidth:205,alignment:.leading).font(.callout).foregroundStyle(TileInk.secondary)
              .help(detail).accessibilityLabel(detail)
         }

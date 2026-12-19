@@ -16,10 +16,12 @@ class SyncTest {
     private class Folder:SyncFolder{
         val blobs=mutableMapOf<String,ByteArray>()
         var fail=false
+        var afterPut:((String)->Unit)?=null
         override fun names()=blobs.keys.toSet()
         override fun fetch(name:String)=blobs.getValue(name)
         override fun put(name:String,bytes:ByteArray){
             check(blobs.putIfAbsent(name,bytes)==null)
+            afterPut?.invoke(name)
             if(fail){fail=false;throw java.io.IOException()}
         }
         override fun remove(name:String){blobs.remove(name)}
@@ -36,6 +38,49 @@ class SyncTest {
             f.writeBytes(csv)
             prefs.edit().putString("meter:"+f.name,"usb").commit()
         }
+    }
+    @Test fun automaticDeadlines(){
+        var now=0L
+        val plan=SyncSchedule{now}
+        fun change(fg:Boolean,list:Boolean,service:Boolean)=plan.visibility(revisionInterval(fg,list,service))
+        change(true,true,false)
+        assertEquals(0L,plan.waitMillis())
+        plan.begin();plan.finish(true)
+        assertEquals(5000L,plan.waitMillis())
+        change(true,false,false);assertEquals(30000L,plan.waitMillis())
+        change(false,false,true);assertEquals(60000L,plan.waitMillis())
+        change(false,false,false);plan.edit();assertNull(plan.waitMillis())
+        change(true,false,false);plan.begin();plan.finish(true)
+        plan.edit();now+=2000;plan.edit()
+        assertEquals(3000L,plan.waitMillis())
+        now+=3000;plan.begin();plan.edit();plan.finish(true)
+        assertEquals(3000L,plan.waitMillis())
+        for(seconds in listOf(5,10,20,40,80,160,300,300)){
+            plan.begin();plan.finish(false);plan.edit()
+            assertEquals(seconds*1000L,plan.waitMillis())
+            now+=seconds*1000
+        }
+        plan.wake();assertEquals(0L,plan.waitMillis())
+        plan.begin();plan.finish(true);plan.begin();plan.finish(false)
+        assertEquals(5000L,plan.waitMillis())
+    }
+    @Test fun editDuringUploadSurvivesAcknowledgment(){
+        val a=Client("raceA");val b=Client("raceB");val folder=Folder()
+        a.seed();a.sync.run(folder);b.sync.run(folder)
+        a.store.setTitle(id,"First");a.sync.rename(id)
+        folder.afterPut={name->if(name.endsWith(".name")){
+            folder.afterPut=null
+            a.store.setTitle(id,"Second");a.sync.rename(id)
+        }}
+        a.sync.run(folder)
+        assertTrue(a.ledger.contains("dirty.$id"))
+        a.sync.run(folder);b.sync.run(folder)
+        assertEquals("Second",b.store.recordingName(id))
+        b.active=true
+        a.sync.deleteLocal(id);a.sync.run(folder);b.sync.run(folder)
+        assertTrue(File(b.store.dir,"C2-Sync-$id.csv").exists())
+        b.active=false;b.sync.run(folder)
+        assertFalse(b.store.file(id).exists())
     }
     @Test fun kmArchiveSync(){
         val wire="C2KM1\n".toByteArray()+ByteArray(64).apply{this[18]=1}
@@ -87,6 +132,9 @@ class SyncTest {
         assertEquals("",a.store.recordingName(id))
         c.store.setTitle(id,"Late");c.sync.rename(id)
         assertTrue(a.sync.deleteLocal(id));a.sync.run(folder)
+        folder.fail=true
+        assertTrue(runCatching{a.sync.cleanup(folder)}.isFailure)
+        assertTrue(folder.blobs.keys.any{it.endsWith(".deleted")})
         a.sync.cleanup(folder);assertTrue(folder.blobs.keys.single().endsWith(".idx"))
         b.sync.run(folder);c.sync.run(folder)
         assertFalse(b.store.file(id).exists());assertFalse(c.store.file(id).exists())
@@ -110,6 +158,33 @@ class SyncTest {
         assertArrayEquals(csv,copy.readBytes())
         assertEquals(0,b.sync.downloads)
         assertTrue(runCatching{CaptureOrigin.decode("C2Origin1 0 BLE 0".toByteArray())}.isFailure)
+    }
+    @Test fun concurrentNamesAndClear(){
+        val a=Client("titleA");val b=Client("titleB");val folder=Folder()
+        val left=RecordingSync(a.store,a.ledger){1000L}
+        val right=RecordingSync(b.store,b.ledger){1000L}
+        a.seed();left.run(folder);right.run(folder)
+        a.store.setTitle(id,"Mac");left.rename(id)
+        b.store.setTitle(id,"Phone");right.rename(id)
+        left.run(folder);right.run(folder);left.run(folder)
+        assertEquals(a.store.recordingName(id),b.store.recordingName(id))
+        b.store.setTitle(id,"");right.rename(id);right.run(folder);left.run(folder)
+        assertEquals("",a.store.recordingName(id))
+        assertArrayEquals(csv,a.store.file(id).readBytes())
+    }
+    @Test fun corruptDownloadAndConflictingKeys(){
+        val a=Client("good");val b=Client("empty");val folder=Folder()
+        a.seed();a.sync.run(folder)
+        val key=folder.blobs.keys.single{it.endsWith(".bin")}
+        val original=folder.blobs.getValue(key)
+        folder.blobs[key]=byteArrayOf(1)
+        assertTrue(runCatching{b.sync.run(folder)}.isFailure)
+        assertFalse(b.ledger.contains("data.$id") || b.store.file(id).exists())
+        folder.blobs[key]=original
+        folder.blobs["c2link-v1-$id-"+ "0".repeat(64)+".bin"]=byteArrayOf(2)
+        assertTrue(runCatching{a.sync.run(folder)}.isFailure)
+        assertEquals(2,folder.blobs.keys.count{it.endsWith(".bin")})
+        assertArrayEquals(csv,a.store.file(id).readBytes())
     }
     @Test fun invalidDeletionDoesNotErase(){
         val a=Client("three");val f=Folder()

@@ -449,3 +449,34 @@ internal fun revisionInterval(foreground: Boolean, recordings: Boolean, recordin
 
 internal fun requiresNasSignIn(code:Int)=code in 400..499
 internal fun ByteArray.hex()=joinToString(""){"%02x".format(it)}
+
+// All deadlines use elapsed time. An edit arriving after begin() belongs to the next run.
+internal class SyncSchedule(private val now:()->Long) {
+    private var poll=0L
+    private var retry=0L
+    private var delay=5_000L
+    private var local:Long?=null
+    var interval=0L
+        private set
+    val pending get()=local!=null
+    fun visibility(ms:Long){
+        if(ms==interval)return
+        poll=if(interval==0L || ms<interval)now() else now()+ms
+        interval=ms
+    }
+    fun wake(){poll=now();retry=0}
+    fun edit(){local=now()+3_000}
+    fun waitMillis():Long?=if(interval==0L)null else
+        (maxOf(retry,minOf(poll,local?:Long.MAX_VALUE))-now()).coerceAtLeast(0)
+    fun begin(){local=null;poll=Long.MAX_VALUE}
+    fun finish(success:Boolean){
+        val t=now()
+        poll=minOf(poll,t+interval)
+        if(success){retry=0;delay=5_000}
+        else{
+            retry=t+delay
+            delay=minOf(delay*2,300_000)
+            poll=retry
+        }
+    }
+}

@@ -76,54 +76,128 @@ internal object Synology {
         private set
     var last by mutableLongStateOf(0)
     private var visible=false
-    private var next=0L
+    private var plan=SyncSchedule(android.os.SystemClock::elapsedRealtime)
+    private var timer:Job?=null
+    private var recordings=false
+    private var probing=false
+    private var runNumber=0L
+    private var generation=0L
+    private var cached:FileStation?=null
+    private var manualQueued=false
+    private var editing=false
+    private var recount:Job?=null
+    var pending by mutableIntStateOf(0)
+        private set
+    private fun retire(){
+        generation++
+        val old=cached
+        cached=null
+        if(old!=null)scope.launch(Dispatchers.IO){runCatching{old.close()}}
+    }
+    private fun interval()=revisionInterval(visible,recordings,
+        Monitor.live?.running==true && labels.getBoolean("background",true))
+    private fun schedule(){
+        timer?.cancel()
+        if(!::context.isInitialized || target==null || !automatic)return
+        plan.visibility(interval())
+        if(plan.interval==0L){if(cached!=null || probing)retire();return}
+        if(busy || probing || editing)return
+        val wait=plan.waitMillis()?:return
+        timer=scope.launch{
+            if(wait>0)delay(wait)
+            timer=null
+            if(interval()!=plan.interval || plan.waitMillis()!=0L)schedule()
+            else run(scheduled=true)
+        }
+    }
+    fun library(value:Boolean){if(recordings!=value){recordings=value;schedule()}}
+    fun serviceChanged(){schedule()}
+    fun editing(value:Boolean){editing=value;schedule()}
+    private fun wake(){plan.wake();schedule()}
+    private fun protected(f:File)=Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
+        s.session.out!=null && s.session.file==f || s.record.out!=null && s.record.file==f}?:false
+
+    // A census reads file revisions, never the active stream or recording contents.
+    private suspend fun countWork(d:NasTarget)=withContext(Dispatchers.IO){
+        val dir=Exports.folder(context)
+        val recovery=AutomaticCsv(dir).protectedName()
+        val files=checkNotNull(dir.listFiles()).filter{it.extension=="csv" && it.name!=recovery &&
+            it.length() in (Engine.HEADER.length+3L)..MAX_SYNC_BYTES.toLong()}
+        val complete=withContext(Dispatchers.Main){files.filterNot(::protected)}
+        val state=ledger(d)
+        val deletes=state.all.filter{it.key.startsWith("delete.") && it.value==false}.keys
+        deletes.size+complete.count{f->
+            val id=labels.getString("sync:"+f.name,null)
+            "delete.$id" !in deletes && !verified(f,state)
+        }
+    }
+    private fun recountSoon(){
+        val d=target?:return
+        recount?.cancel()
+        recount=scope.launch{
+            delay(300)
+            val n=runCatching{countWork(d)}.getOrNull()?:return@launch
+            if(isActive && target==d){
+                pending=n
+                if(!busy && !failed && n>0)status="$n pending"
+            }
+        }
+    }
+    fun committed(){
+        scope.launch{
+            if(target!=null){
+                plan.edit()
+                if(!busy && !failed)status="Changes pending"
+                recountSoon()
+                schedule()
+            }
+        }
+    }
     fun start(c:Context){
         if(::context.isInitialized)return
         context=c.applicationContext
         restoreAccount(prefs)
-        scope.launch{
-            while(isActive){
-                delay(3000)
-                if(automatic && target!=null && !busy && (visible || Monitor.live?.running==true) && android.os.SystemClock.elapsedRealtime()>=next)run()
-            }
+        runCatching{
+            context.getSystemService(android.net.ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(object:android.net.ConnectivityManager.NetworkCallback(){
+                    override fun onAvailable(network:android.net.Network){scope.launch{wake()}}
+                })
         }
+        recountSoon()
+        schedule()
     }
     internal fun restoreAccount(saved:android.content.SharedPreferences){
+        timer?.cancel();manualQueued=false;pending=0;failed=false
+        retire();plan=SyncSchedule(android.os.SystemClock::elapsedRealtime)
         target=saved.getString("target",null)?.let{
             val j=JSONArray(it)
             NasTarget(j.getString(0),j.getString(1),j.getString(2),j.getString(3),j.getString(4))
         }
-        status=if(target==null)"Sync off" else "Ready"
+        status=if(target==null)"Sync off" else if(saved.getLong("last",0)==0L)"Awaiting first sync" else "Ready"
         last=saved.getLong("last",0)
         automatic=saved.getBoolean("auto",false)
     }
-    fun foreground(value:Boolean){visible=value}
-    fun auto(value:Boolean){automatic=value;prefs.edit().putBoolean("auto",value).apply();next=0}
+    fun foreground(value:Boolean){visible=value;if(value)wake() else schedule()}
+    fun auto(value:Boolean){automatic=value;prefs.edit().putBoolean("auto",value).apply();if(!value)retire();wake()}
     fun off(){
         if(busy)return
+        manualQueued=false
         auto(false)
         prefs.edit().clear().apply()
-        recent=emptyList();failed=false;target=null;status="Sync off";last=0
+        recent=emptyList();pending=0;failed=false;target=null;status="Sync off";last=0
     }
-    private fun store()=CsvStore(Exports.folder(context),labels){f->
-        Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
-            s.session.out!=null && s.session.file==f || s.record.out!=null && s.record.file==f}?:false
-    }
-    private var followUp=false
-    fun synced(f:File):Boolean{
-        val d=target?:return false
+    private fun store()=CsvStore(Exports.folder(context),labels,::protected)
+    fun synced(f:File):Boolean=target?.let{verified(f,ledger(it))}?:false
+    private fun verified(f:File,l:android.content.SharedPreferences):Boolean{
         val id=labels.getString("sync:"+f.name,null)?:return false
-        val l=ledger(d)
         val stamp=f.revision()
         return f.isFile && labels.getString("stamp:sync:"+f.name,null)==stamp &&
             l.getString("stamp.$id",null)==stamp && l.contains("data.$id") && !l.contains("dirty.$id") && !l.contains("delete.$id")
     }
     fun renamed(f:File){
         val d=target?:return
-        val id=labels.getString("sync:"+f.name,null)?:return
-        RecordingSync(store(),ledger(d)).rename(id)
-        if(busy)followUp=true
-        next=android.os.SystemClock.elapsedRealtime()+3000
+        labels.getString("sync:"+f.name,null)?.let{RecordingSync(store(),ledger(d)).rename(it)}
+        committed()
     }
     fun delete(f:File):Boolean{
         if(!deleteRecording(f))return false
@@ -136,73 +210,146 @@ internal object Synology {
         val d=target?:return f.delete()
         val id=labels.getString("sync:"+f.name,null)?:return f.delete()
         val l=ledger(d)
-        if(labels.getString("stamp:sync:"+f.name,null)!=f.revision() || !l.contains("data.$id"))return f.delete()
+        if(labels.getString("stamp:sync:"+f.name,null)!=f.revision())return f.delete()
         if(!l.edit().putBoolean("delete.$id",false).commit())return false
         if(!f.delete()){l.edit().remove("delete.$id").apply();return false}
-        next=0
+        committed()
         return true
     }
-    fun run(setup:NasTarget?=null,password:String="",otp:String="",cleanup:Boolean=false){
-        if(busy)return
+    private fun signInRequired(){
+        val notify=automatic
+        auto(false)
+        failed=true
+        status="Sign-in required. Open sync settings and sign in again."
+        val nm=context.getSystemService(android.app.NotificationManager::class.java)
+        if(!notify || !nm.areNotificationsEnabled())return
+        runCatching{
+            nm.createNotificationChannel(android.app.NotificationChannel("sync","Recording sync",android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val intent=android.content.Intent(context,Home::class.java).setAction("app.c2link.monitor.SYNC_SETTINGS")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val action=android.app.PendingIntent.getActivity(context,225,intent,android.app.PendingIntent.FLAG_IMMUTABLE)
+            nm.notify(225,android.app.Notification.Builder(context,"sync").setSmallIcon(R.drawable.bolt)
+                .setContentTitle("Recording sync needs sign-in").setContentText("Open sync settings to reconnect.")
+                .setContentIntent(action).setAutoCancel(true).build())
+        }
+    }
+    fun run(setup:NasTarget?=null,password:String="",otp:String="",cleanup:Boolean=false,scheduled:Boolean=false){
+        if(busy || editing)return
         val raw=setup?:target?:return
-        failed=false;busy=true;status="Connecting…"
+        if(probing){
+            if(setup==null && !cleanup){if(!scheduled)manualQueued=true;return}
+            retire()
+        }
+        timer?.cancel()
+        if(setup!=null){manualQueued=false;retire();plan.wake()}
+        val number=++runNumber
+        val token=generation
+        val pooled=cached
+        cached=null
+        val quiet=scheduled && pooled!=null && !plan.pending
+        if(setup==null)plan.begin()
+        probing=quiet
+        if(!quiet){failed=false;busy=true;status="Connecting…"}
         scope.launch{
+            var station:FileStation?=pooled
+            var success=false
+            var skipped=false
             try{
+                if(quiet){
+                    val work=countWork(raw)
+                    if(generation!=token)return@launch
+                    pending=work
+                    val skip=work==0 && !plan.pending && withContext(Dispatchers.IO){!pooled!!.needsSync()}
+                    if(generation!=token)return@launch
+                    if(editing){plan.wake();skipped=true;success=true;return@launch}
+                    if(skip){success=true;skipped=true;return@launch}
+                    probing=false;busy=true;failed=false
+                }
                 val result=withContext(Dispatchers.IO){
                     val d=raw.validated()
-                    val station=FileStation(d,NasHttps(d))
+                    val client=pooled ?: FileStation(d,NasHttps(d)).also{station=it}
                     var report="Up to date"
-                    try{
-                        if(setup!=null){
-                            if(password.isEmpty() || otp.isNotEmpty() && !otp.matches(Regex("[0-9]{6}")))throw NasError("Enter password and optional six-digit code.")
-                            val did=station.open(password,otp,null,true){}
-                            station.names()
-                            val name="c2link-test-${UUID.randomUUID()}.txt"
-                            val data=UUID.randomUUID().toString().toByteArray()
-                            station.put(name,data)
-                            try{if(!station.fetch(name).contentEquals(data))throw NasError("Test download mismatch.")}
-                            finally{station.remove(name)}
-                            val encrypted=Vault.seal(d.json(),password,did)
-                            check(prefs.edit().putString("target",d.json()).putString("secret",encrypted).commit())
-                            report="Connection verified. Choose Sync now to begin."
-                        }else{
+                    if(setup!=null){
+                        if(password.isEmpty() || otp.isNotEmpty() && !otp.matches(Regex("[0-9]{6}")))throw NasError("Enter password and optional six-digit code.")
+                        val did=client.open(password,otp,null,true){}
+                        client.names()
+                        val name="c2link-test-${UUID.randomUUID()}.txt"
+                        val data=UUID.randomUUID().toString().toByteArray()
+                        client.put(name,data)
+                        try{if(!client.fetch(name).contentEquals(data))throw NasError("Test download mismatch.")}
+                        finally{client.remove(name)}
+                        val encrypted=Vault.seal(d.json(),password,did)
+                        check(prefs.edit().putString("target",d.json()).putString("secret",encrypted).commit())
+                        report="Connection verified. Choose Sync now to begin."
+                    }else{
+                        if(pooled==null){
                             val saved=Vault.read(d.json(),prefs.getString("secret","")!!)
-                            station.open(saved.getString(0),"",saved.getString(1).ifBlank{null},false){}
-                            val local=store()
-                            val sync=RecordingSync(local,ledger(d))
-                            withContext(Dispatchers.Main){status="Syncing recordings…"}
-                            station.exchange{folder->
-                                var checked=0
-                                sync.run(folder,deferCompaction=cleanup,progress={ id->
-                                    checking=id
-                                    if(id!=null)status="Checking recording "+(++checked)+"…"
-                                })
-                                if(sync.uploads>0)report+=" · "+sync.uploads+" uploaded"
-                                if(sync.downloads>0)report+=" · "+sync.downloads+" downloaded"
-                                if(cleanup)report=sync.cleanup(folder).summary()
-                                if(local.skipped>0)report+=" · ${local.skipped} over 16 MiB kept local"
-                            }
+                            client.open(saved.getString(0),"",saved.getString(1).ifBlank{null},false){}
                         }
-                        d to report
-                    }finally{runCatching{station.close()}}
+                        val local=store()
+                        val state=ledger(d)
+                        val sync=RecordingSync(local,state)
+                        withContext(Dispatchers.Main){status="Syncing recordings…"}
+                        // A previous attempt may have committed files before publishing its marker.
+                        val repair=state.getBoolean("exchangeOpen",false)
+                        check(state.edit().putBoolean("exchangeOpen",true).commit())
+                        client.exchange(repair){folder->
+                            var checked=0
+                            sync.run(folder,deferCompaction=cleanup,progress={ id->
+                                checking=id
+                                if(id!=null)status="Checking recording "+(++checked)+"…"
+                            })
+                            if(sync.uploads>0)report+=" · "+sync.uploads+" uploaded"
+                            if(sync.downloads>0)report+=" · "+sync.downloads+" downloaded"
+                            if(cleanup)report=sync.cleanup(folder).summary()
+                            if(local.skipped>0)report+=" · ${local.skipped} over 16 MiB kept local"
+                        }
+                        check(state.edit().remove("exchangeOpen").commit())
+                    }
+                    d to report
                 }
-                target=result.first;status=result.second
-                if(setup==null){last=System.currentTimeMillis();prefs.edit().putLong("last",last).apply()}
-            }catch(e:NasError){
-                if(e.authFailure)auto(false)
-                failed=true;status=e.detail
-            }catch(e:java.security.GeneralSecurityException){
-                auto(false);failed=true;status="Unlock the phone or turn off sync and sign in again."
-            }catch(e:javax.net.ssl.SSLException){failed=true;status="Check the HTTPS certificate and SHA-256 fingerprint."}
-            catch(e:java.io.IOException){failed=true;status="Could not complete transfer. Check the NAS connection and storage."}
-            catch(e:Exception){failed=true;status="Could not verify recording or NAS response. Check files and retry."}
-            finally{
-                if(setup==null){
-                    val stamp=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date())
-                    val result=if(failed)"Failed" else if(cleanup)"Cleanup complete" else status
-                    recent=(listOf("$stamp · $result")+recent).take(5)
-                }else if(!failed)recent=emptyList()
-                checking=null;busy=false;next=android.os.SystemClock.elapsedRealtime()+if(followUp)3000 else if(visible)45000 else 120000;followUp=false}
+                if(setup!=null){
+                    if(target!=result.first){last=0;prefs.edit().remove("last").apply()}
+                    target=result.first
+                    plan=SyncSchedule(android.os.SystemClock::elapsedRealtime)
+                }else{
+                    last=System.currentTimeMillis()
+                    prefs.edit().putLong("last",last).apply()
+                }
+                success=true
+                status=if(plan.pending)"Changes pending" else result.second
+                recountSoon()
+            }catch(e:Exception){
+                if(number!=runNumber || probing && token!=generation)return@launch
+                failed=true
+                checking?.let{ledger(raw).edit().remove("stamp.$it").apply()}
+                recountSoon()
+                when {
+                    e is NasError && e.authFailure && setup==null -> signInRequired()
+                    e is NasError -> status=e.detail
+                    e is java.security.GeneralSecurityException -> {auto(false);status="Unlock the phone or sign in again."}
+                    e is javax.net.ssl.SSLException -> status="Check the HTTPS certificate and SHA-256 fingerprint."
+                    e is java.io.IOException -> status="Check the NAS connection and storage. Changes are pending."
+                    else -> status="Could not verify recording or NAS response. Check files and retry."
+                }
+            }finally{
+                val stale=number!=runNumber || probing && token!=generation
+                if(!stale){
+                    if(setup==null && !skipped){
+                        val stamp=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date())
+                        recent=(listOf("$stamp · "+if(failed)"Failed" else status)+recent).take(5)
+                    }else if(setup!=null && success)recent=emptyList()
+                    if(setup==null)plan.finish(success)
+                    checking=null;busy=false;probing=false
+                }
+                val used=station
+                if(success && token==generation && automatic && interval()>0 && setup==null)cached=used
+                else if(used!=null)scope.launch(Dispatchers.IO){runCatching{used.close()}}
+                if(stale && number==runNumber){probing=false;plan.wake()}
+                if(number==runNumber && !busy){
+                    if(manualQueued){manualQueued=false;run()}else schedule()
+                }
+            }
         }
     }
 }
