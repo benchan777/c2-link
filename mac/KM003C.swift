@@ -247,7 +247,9 @@ enum KMStore {
                         try JSONDecoder().decode([KMEntry].self,from:w.run(device.args+["metadata","--json"]))
                     }.value
                     catalogLoaded=true
-                    record(entries.isEmpty ? "No recordings on meter":"\(entries.count) recordings on meter")
+                    let count=entries.filter{$0.sample_count>0}.count
+                    record(count==0 ? "No recordings on meter":"\(count) recordings on meter")
+                    if count>0{status=""} // The panel supplies live import counts.
                 }catch{record(w.cancelled ? "Cancelled":"Catalog unavailable · check cable and close other meter apps")}
                 return
             }
@@ -291,7 +293,7 @@ enum KMStore {
                     failed+=1
                     let reason=(error as? KMFailure).map{String(describing:$0)} ?? "storage or data error"
                     record("Failed · "+reason)
-                    if (error as? KMFailure) == .changed {entries=[];break}
+                    if (error as? KMFailure) == .changed {catalogLoaded=false;entries=[];break}
                 }
             }
             let remaining=selection.count-success-skipped-failed
@@ -377,6 +379,7 @@ private struct KMProcessedEnergy:View {
 struct KMPanel:View {
     @ObservedObject private var model=KMModel.shared
     @State private var selected=Set<Int>()
+    @State private var newOnly=false
     @State private var sort=0
     @EnvironmentObject private var desk:Desk
     private var ordered:[Int] {
@@ -387,8 +390,8 @@ struct KMPanel:View {
             return list[a].filename<list[b].filename
         }
     }
-    private func row(_ i:Int,_ device:KMRoute)->some View{
-        let entry=model.entries[i],path=model.saved(entry)
+    private func row(_ i:Int,_ device:KMRoute,_ path:String?)->some View{
+        let entry=model.entries[i]
         return HStack{
             Toggle(entry.filename,isOn:Binding(get:{selected.contains(i)},set:{checked in
                 if checked{selected.insert(i)}else{selected.remove(i)}
@@ -406,6 +409,41 @@ struct KMPanel:View {
             }
         }.monospacedDigit().padding(.vertical,5).background(path==nil ? Color.clear:Ink.efficiency.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
     }
+    @ViewBuilder private func catalog(_ d:KMRoute,_ all:[Int])->some View {
+        let saved=all.reduce(into:[Int:String]()){paths,i in paths[i]=model.saved(model.entries[i])}
+        let list=KMImportList(ordered:all,saved:saved,newOnly:newOnly,selected:selected)
+        let indices=list.visible
+        HStack{
+            Text(list.summary).monospacedDigit()
+            Spacer()
+            Toggle("Show new only",isOn:$newOnly).toggleStyle(.checkbox).disabled(model.busy)
+        }.onChange(of:indices){_,rows in selected.formIntersection(rows)}
+        Text("Meter Wh is the last value reported by the meter. Processed Wh shows the saved total after import, including counter recovery. Open the graph to inspect changes.")
+            .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
+        HStack{
+            Picker("Sort",selection:$sort){
+                Text("Name").tag(0);Text("Duration").tag(1);Text("Meter Wh").tag(2)
+            }.frame(width:172)
+            Spacer()
+            Button(list.chosen.count==indices.count ? "Clear":"Select All"){selected=list.chosen.count==indices.count ? []:Set(indices)}.disabled(indices.isEmpty)
+            let pending=list.pending
+            Button(list.chosen.isEmpty ? "Import All New":"Import Selected (\(pending.count))"){model.start(d,pending);selected=[]}.buttonStyle(.borderedProminent).disabled(pending.isEmpty)
+        }.disabled(model.busy)
+        if indices.isEmpty{
+            Text("All recordings have been imported.").frame(maxWidth:.infinity).padding()
+        }else{
+        HStack{
+            Text("File").frame(maxWidth:.infinity,alignment:.leading)
+            Text("Samples").frame(width:76,alignment:.trailing)
+            Text("Step").frame(width:50)
+            Text("Duration").frame(width:110)
+            Text("Meter Wh").frame(width:116,alignment:.trailing)
+            Text("Processed Wh").frame(width:126,alignment:.trailing)
+            Text("Status").frame(width:183)
+        }.font(.caption.bold()).foregroundStyle(.secondary)
+        ForEach(indices,id:\.self){i in Divider();row(i,d,saved[i]).disabled(model.busy)}
+        }
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:10){
             HStack{
@@ -414,11 +452,13 @@ struct KMPanel:View {
                 if model.busy{Text(model.batch);Button("Cancel"){model.stop()}}
                 else{Button("Refresh"){if let d=model.route{model.start(d)}else{model.refresh()}}}
             }
+            if !model.status.isEmpty{
             HStack{
                 Text(model.status).foregroundStyle(.secondary)
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
                     Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}
                 }
+            }
             }
             if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}
             if model.routes.count>1{
@@ -426,30 +466,8 @@ struct KMPanel:View {
                     Button("KM003C · \(model.routes[i].bus) · USB \(model.routes[i].address)"){model.start(model.routes[i])}.disabled(model.busy)
                 }
             }
-            if let d=model.route,!model.entries.isEmpty{
-                let indices=ordered
-                Text("Meter Wh is the last value reported by the meter. Processed Wh shows the saved total after import, including counter recovery. Open the graph to inspect changes.")
-                    .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
-                HStack{
-                    Picker("Sort",selection:$sort){
-                        Text("Name").tag(0);Text("Duration").tag(1);Text("Meter Wh").tag(2)
-                    }.frame(width:172)
-                    Spacer()
-                    Button(selected.count==indices.count ? "Clear":"Select All"){selected=selected.count==indices.count ? []:Set(indices)}
-                    let pending=indices.filter{(selected.isEmpty || selected.contains($0)) && model.saved(model.entries[$0])==nil}
-                    Button(selected.isEmpty ? "Import All New":"Import Selected (\(pending.count))"){model.start(d,pending);selected=[]}.buttonStyle(.borderedProminent).disabled(pending.isEmpty)
-                }.disabled(model.busy)
-                HStack{
-                    Text("File").frame(maxWidth:.infinity,alignment:.leading)
-                    Text("Samples").frame(width:76,alignment:.trailing)
-                    Text("Step").frame(width:50)
-                    Text("Duration").frame(width:110)
-                    Text("Meter Wh").frame(width:116,alignment:.trailing)
-                    Text("Processed Wh").frame(width:126,alignment:.trailing)
-                    Text("Status").frame(width:183)
-                }.font(.caption.bold()).foregroundStyle(.secondary)
-                ForEach(indices,id:\.self){i in Divider();row(i,d).disabled(model.busy)}
-            }
+            let all=ordered
+            if let d=model.route,!all.isEmpty{catalog(d,all)}
         }.card(tint:aqua)
         .onChange(of:model.entries.map(\.key)){_,_ in selected=[]}
     }

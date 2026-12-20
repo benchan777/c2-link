@@ -28,10 +28,32 @@ struct USBInventory {
     let busy:Bool
     let count:Int?
     var empty:Bool{connected && !busy && count==0}
+    var countSuffix:String {
+        guard connected,let count else{return ""}
+        return " · "+String(count)+(count==1 ? " recording":" recordings")
+    }
     var summary:String {
         guard connected else{return "Disconnected"}
         if busy{return "Connected · USB busy"}
-        guard let count else{return "Connected"}
-        return "Connected · "+String(count)+(count==1 ? " recording":" recordings")
+        return "Connected"+countSuffix
+    }
+}
+
+// Keep original catalog indices so a sorted or filtered list imports the right files.
+struct KMImportList {
+    let visible:[Int]
+    let pending:[Int]
+    let chosen:Set<Int>
+    let summary:String
+
+    init(ordered:[Int],saved:[Int:String],newOnly:Bool,selected:Set<Int>){
+        let fresh=ordered.filter{saved[$0]==nil}
+        let rows=newOnly ? fresh:ordered
+        let selection=selected.intersection(rows)
+        visible=rows
+        chosen=selection
+        pending=selection.isEmpty ? fresh:fresh.filter{selection.contains($0)}
+        summary=String(ordered.count)+(ordered.count==1 ? " recording":" recordings")
+            + " · \(fresh.count) new · \(ordered.count-fresh.count) imported"
     }
 }

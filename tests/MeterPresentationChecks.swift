@@ -1,6 +1,7 @@
 @main struct MeterPresentationChecks {
     static func main(){
         let unchecked=USBInventory(connected:true,busy:false,count:nil)
+        precondition(unchecked.countSuffix.isEmpty)
         precondition(!unchecked.empty && unchecked.summary=="Connected")
         let empty=USBInventory(connected:true,busy:false,count:0)
         precondition(empty.empty && empty.summary=="Connected · 0 recordings")
@@ -10,10 +11,26 @@
             precondition(!busy.empty && busy.summary=="Connected · USB busy")
             precondition(!offline.empty && offline.summary=="Disconnected")
             let checked=USBInventory(connected:true,busy:false,count:count)
+            precondition(offline.countSuffix.isEmpty)
+            precondition(checked.countSuffix==" · "+String(count)+(count==1 ? " recording":" recordings"))
             precondition(checked.empty==(count==0))
             precondition(checked.summary=="Connected · "+String(count)+(count==1 ? " recording":" recordings"))
         }
         print("USB inventory counts, empty, busy, disconnected and unchecked states passed")
+        let sorted=Array((0..<16).reversed())
+        let saved=[9:"A10",10:"A11",12:"A13",15:"A16"]
+        let full=KMImportList(ordered:sorted,saved:saved,newOnly:false,selected:[])
+        precondition(full.summary=="16 recordings · 12 new · 4 imported")
+        precondition(full.visible==sorted && full.pending==[14,13,11,8,7,6,5,4,3,2,1,0])
+        let filtered=KMImportList(ordered:sorted,saved:saved,newOnly:true,selected:[15,11,14])
+        precondition(filtered.summary==full.summary && filtered.visible==full.pending)
+        precondition(filtered.chosen==[11,14] && filtered.pending==[14,11])
+        let done=KMImportList(ordered:[9],saved:saved,newOnly:true,selected:[9])
+        precondition(done.summary=="1 recording · 0 new · 1 imported")
+        precondition(done.visible.isEmpty && done.pending.isEmpty && done.chosen.isEmpty)
+        let deleted=KMImportList(ordered:[9],saved:[:],newOnly:true,selected:[])
+        precondition(deleted.visible==[9] && deleted.pending==[9])
+        print("KM003C totals, sorted selections, new-only filter and reimport passed")
         for c2 in [false,true] {
             for km in [false,true] {
                 let ui=MeterPresentation(c2:c2,km:km)
