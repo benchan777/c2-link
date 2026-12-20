@@ -1,5 +1,19 @@
 @main struct MeterPresentationChecks {
     static func main(){
+        let unchecked=USBInventory(connected:true,busy:false,count:nil)
+        precondition(!unchecked.empty && unchecked.summary=="Connected")
+        let empty=USBInventory(connected:true,busy:false,count:0)
+        precondition(empty.empty && empty.summary=="Connected · 0 recordings")
+        for count in [0,1,2,16]{
+            let busy=USBInventory(connected:true,busy:true,count:count)
+            let offline=USBInventory(connected:false,busy:false,count:count)
+            precondition(!busy.empty && busy.summary=="Connected · USB busy")
+            precondition(!offline.empty && offline.summary=="Disconnected")
+            let checked=USBInventory(connected:true,busy:false,count:count)
+            precondition(checked.empty==(count==0))
+            precondition(checked.summary=="Connected · "+String(count)+(count==1 ? " recording":" recordings"))
+        }
+        print("USB inventory counts, empty, busy, disconnected and unchecked states passed")
         for c2 in [false,true] {
             for km in [false,true] {
                 let ui=MeterPresentation(c2:c2,km:km)

@@ -176,6 +176,7 @@ enum KMStore {
     @Published var routes=[KMRoute]()
     @Published var route:KMRoute?
     @Published var entries=[KMEntry]()
+    @Published private(set) var catalogLoaded=false
     @Published var status="Connect the HID/PC port with a USB data cable."
     @Published var log=[String]()
     @Published var busy=false
@@ -222,10 +223,10 @@ enum KMStore {
                     try JSONDecoder().decode([KMRoute].self,from:KMWorker().run(["devices"]))
                 }.value
                 guard !busy,devices != routes else{return}
-                routes=devices;entries=[];route=nil
+                routes=devices;catalogLoaded=false;entries=[];route=nil
                 if devices.count==1 {start(devices[0])}
                 else{record(devices.isEmpty ? "USB disconnected. Connect the HID/PC port with a USB data cable.":"Choose a KM003C")}
-            }catch{if !busy{routes=[];entries=[];route=nil;record("USB scan failed")}}
+            }catch{if !busy{routes=[];catalogLoaded=false;entries=[];route=nil;record("USB scan failed")}}
         }
     }
     func saved(_ entry:KMEntry)->String?{
@@ -240,11 +241,12 @@ enum KMStore {
         Task {
             defer{worker=nil;busy=false;batch=""}
             guard let selection else{
-                entries=[];record("Checking catalog")
+                catalogLoaded=false;entries=[];record("Checking catalog")
                 do{
                     entries=try await Task.detached{
                         try JSONDecoder().decode([KMEntry].self,from:w.run(device.args+["metadata","--json"]))
                     }.value
+                    catalogLoaded=true
                     record(entries.isEmpty ? "No recordings on meter":"\(entries.count) recordings on meter")
                 }catch{record(w.cancelled ? "Cancelled":"Catalog unavailable · check cable and close other meter apps")}
                 return

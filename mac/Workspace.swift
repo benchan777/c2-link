@@ -49,7 +49,7 @@ private struct MenuReading:View {
 @MainActor final class Desk:ObservableObject {
     @Published var page:Int32=0
     var storageOrigin:Int32=0
-    private(set) var importMeter:ImportMeter?
+    @Published var importMeter:ImportMeter?
     func openImport(_ meter:ImportMeter){
         importMeter=meter
         go(1)
@@ -186,6 +186,7 @@ struct Workspace:View{
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var settingsPosition=ScrollPosition(edge:.top)
+    @State var showUSB=false
     @State var showConnection=false
     @State var compact=false
     var navigation:Binding<Page>{
@@ -201,11 +202,22 @@ struct Workspace:View{
             HStack(spacing:10){
                 if hasUSB{
                     let usbName=km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB"
-                    HStack(spacing:4){
-                        Image(systemName:"cable.connector")
-                        if !compact{Text(usbName)}
-                    }.lineLimit(1).fixedSize().foregroundStyle(Ink.efficiency)
-                        .accessibilityElement(children:.ignore).accessibilityLabel(usbName).help(usbName)
+                    Button{showUSB.toggle()}label:{
+                        HStack(spacing:4){
+                            Image(systemName:"cable.connector")
+                            if !compact{Text(usbName)}
+                        }.lineLimit(1).fixedSize().foregroundStyle(Ink.efficiency).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(usbName+" · Show USB meters")
+                    .help("View connected USB meters and import recordings")
+                    .popover(isPresented:$showUSB){
+                        VStack(alignment:.leading,spacing:12){
+                            Text("USB meters").font(.headline).foregroundStyle(aqua)
+                            ForEach(MeterPresentation(c2:desk.usb,km:!km.routes.isEmpty).connected,id:\.self){meter in
+                                Divider()
+                                USBMeterRow(meter:meter){showUSB=false}
+                            }
+                        }.frame(width:340).padding(16).environmentObject(desk)
+                    }.onDisappear{showUSB=false}
                     Divider().frame(height:14)
                 }
                 Button{showConnection.toggle()}label:{
@@ -260,7 +272,7 @@ struct Workspace:View{
     var body:some View{
         Group{
             switch desk.page{
-            case 1:ScrollView{DevicePage(requested:desk.importMeter){desk.go(desk.storageOrigin)}}
+            case 1:ScrollView{DevicePage(requested:$desk.importMeter){desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:ScrollView{Preferences()}.scrollPosition($settingsPosition)
             case 4:ScrollView{Diagnostics().padding(12)}
@@ -302,6 +314,7 @@ struct Workspace:View{
     }
 }
 struct Diagnostics:View{
+    var includeUSB=true
     @State private var feedback=""
     @State private var expanded=true
     @State private var frozen:String?
@@ -318,7 +331,7 @@ struct Diagnostics:View{
     }
     var body:some View{
         SettingsSection(title:"Diagnostics",icon:"wrench.and.screwdriver"){
-            KMDiagnostics()
+            if includeUSB{KMDiagnostics()}
             DisclosureGroup("Connection log and checks",isExpanded:$expanded){
                 TimelineView(.periodic(from:.now,by:1)){_ in
                     VStack(alignment:.leading,spacing:10){
@@ -357,21 +370,27 @@ struct Diagnostics:View{
                     }.padding(.top,8)
                 }
             }
-            Divider()
-            DisclosureGroup("USB connection"){
-                TimelineView(.periodic(from:.now,by:0.5)){_ in
-                    let busy=c2busy() != 0
-                    VStack(alignment:.leading,spacing:10){
-                        Text(info(3))
-                        if !busy && flag(9){Text(info(8)).monospacedDigit()}
-                        HStack{
-                            Button(busy ? "Cancel transfer":"Scan USB only"){c2action(busy ? 11:40)}
-                            Button("Copy USB report"){c2action(42)}.disabled(!flag(9))
-                            Button("Save USB report…"){c2action(41)}.disabled(!flag(9))
-                        }
-                        Text("Save before scanning. USB reports include USB identifiers and omit sample values.").foregroundStyle(TileInk.secondary)
-                    }.padding(.top,8)
-                }
+            if includeUSB{Divider();C2USBDiagnostics()}
+        }
+    }
+}
+
+
+struct C2USBDiagnostics:View {
+    var body:some View {
+        DisclosureGroup("C2 Pro · USB diagnostics"){
+            TimelineView(.periodic(from:.now,by:0.5)){_ in
+                let busy=c2busy() != 0
+                VStack(alignment:.leading,spacing:10){
+                    Text(info(3))
+                    if !busy && flag(9){Text(info(8)).monospacedDigit()}
+                    HStack{
+                        Button(busy ? "Cancel transfer":"Scan USB only"){c2action(busy ? 11:40)}
+                        Button("Copy USB report"){c2action(42)}.disabled(!flag(9))
+                        Button("Save USB report…"){c2action(41)}.disabled(!flag(9))
+                    }
+                    Text("Save before scanning. USB reports include USB identifiers and omit sample values.").foregroundStyle(TileInk.secondary)
+                }.padding(.top,8)
             }
         }
     }

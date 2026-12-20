@@ -22,3 +22,16 @@ struct MeterPresentation {
         (c2 || km) && status=="Failed" ? "Disconnected":status
     }
 }
+
+struct USBInventory {
+    let connected:Bool
+    let busy:Bool
+    let count:Int?
+    var empty:Bool{connected && !busy && count==0}
+    var summary:String {
+        guard connected else{return "Disconnected"}
+        if busy{return "Connected · USB busy"}
+        guard let count else{return "Connected"}
+        return "Connected · "+String(count)+(count==1 ? " recording":" recordings")
+    }
+}

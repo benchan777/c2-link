@@ -97,7 +97,7 @@ static void watch(void){
  if(!usbBusy&&!modal&&t-lastWatch>2){
   lastWatch=t;uint64_t found=connectedUSB();
   if(usbID!=found){
-   usbID=found;verifiedSlot=0;memset(shown,0,sizeof shown);
+   usbID=found;verifiedSlot=0;slotsChecked=0;memset(shown,0,sizeof shown);
    if(found&&!off(@"USBManual")&&page!=4)usbBegin(USB_LIST);
    else put(&usbStatus,found?@"Choose Check slots to look for saved recordings.":@"Connect the C2 Pro’s PC port with a USB data cable.");
 
@@ -659,6 +659,7 @@ int c2flag(int key){
  case 19:return autoScan;
  case 20:return reconnectTimeout;
  case 21:return verifiedSlot;
+ case 23:return slotsChecked;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;
  }
