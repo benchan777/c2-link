@@ -19,6 +19,7 @@ struct KMEntry:Decodable {
 }
 struct KMFile:Decodable,Identifiable {
     var id:String{key}
+    var notice:CounterNotice?
     var displayTitle="KM003C"
     var imported=""
     enum CodingKeys:String,CodingKey{case wire,key,signed,csv,original,events,uncertain}
@@ -91,7 +92,13 @@ enum KMStore {
     static let library=folder.appendingPathComponent("Library")
     static func owns(_ path:String)->Bool{URL(fileURLWithPath:path).deletingLastPathComponent().path==library.path}
     static func titledSnapshot(_ path:String)throws->KMFile{
+        let revision=MeterMerge.stamp(path+".snapshot")
         var file=try snapshot(path)
+        file.notice=try NoticeCache.shared.read(path+".snapshot"){
+            guard revision==MeterMerge.stamp(path+".snapshot") else{throw KMFailure.changed}
+            return CounterNotice.read(file.original,file.events,file.uncertain)
+        }
+        guard revision==MeterMerge.stamp(path+".snapshot") else{throw KMFailure.changed}
         let row=Recording(path)
         file.displayTitle=Recording.resolve(Recording.savedLabel(path),fallback:row.name)
         if row.date != .distantPast{file.imported=row.date.formatted(date:.abbreviated,time:.shortened)}
@@ -313,7 +320,7 @@ struct KMChart:View {
     var body:some View{
         VStack{
             if pair.count==2{
-                GraphViewer(file:pair[0],original:pair[1],events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
+                GraphViewer(file:pair[0],original:pair[1],notice:source.notice,events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
                     get:{desk.counterRequests[key]},set:{desk.counterRequests[key]=$0}))
                     .toolbar{
                         ToolbarItem(placement:.primaryAction){
@@ -464,8 +471,10 @@ struct KMCounterWarning:View {
         }.task(id:path){
             notice=nil
             let result=await Task.detached(priority:.utility){[path] () -> CounterNotice? in
-                guard let f=try? KMStore.snapshot(path) else{return nil}
-                return CounterNotice.read(f.original,f.events,f.uncertain)
+                try? NoticeCache.shared.read(path+".snapshot"){
+                    let f=try KMStore.snapshot(path)
+                    return CounterNotice.read(f.original,f.events,f.uncertain)
+                }
             }.value
             if !Task.isCancelled{notice=result}
         }

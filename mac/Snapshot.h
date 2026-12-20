@@ -5,7 +5,7 @@ void *c2snapshot(void){
  Series *s=malloc(sizeof(Series));if(!s)return NULL;
  *s=series;series=(Series){0};return s;
 }
-void c2free(void *p){Series *s=p;free(s->v);free(s);}
+void c2free(void *p){Series *s=p;releaseSeries(s);free(s);}
 int c2count(void *p){return ((Series*)p)->n;}
 int c2peak(void *p){return ((Series*)p)->peak;}
 double c2step(void *p){return ((Series*)p)->step;}

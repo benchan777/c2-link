@@ -463,13 +463,9 @@ struct GraphViewer:View {
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
+    init(file:Snapshot,original:Snapshot?=nil,notice:CounterNotice?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
         _counterRequest=counterRequest
-        counterNotice=original.flatMap{raw in
-            CounterNotice.assess(events,uncertain,count:min(raw.count,file.count)){i in
-                CounterNotice.conversion(raw.at(i-1,3)-raw.at(i,3),raw.at(i-1,4)-raw.at(i,4))
-            }
-        }
+        counterNotice=notice
         self.live=live;_following=State(initialValue:live)
         self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
         _cursor=State(initialValue:live ? file.count-1:Int(c2peak(file.ptr)))

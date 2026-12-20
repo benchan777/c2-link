@@ -183,13 +183,20 @@ actor PreviewCache{
         return row
     }
 }
+private final class LibraryMemo {
+    let metadata=MetadataMemo()
+    var version=0
+    var order:LibraryOrder?
+    var displayed=[Recording]()
+}
 struct Library:View {
+    @State private var cacheState=LibraryMemo()
     @State private var windowVisible=true
     @EnvironmentObject private var desk:Desk
     @State private var syncFilter=0
     @State private var sourceFilter="All"
-    private func matches(_ r:Recording)->Bool{
-        let kind=locked(r.id) ? "BLE":r.origin
+    private func matches(_ r:Recording,_ active:Set<String>)->Bool{
+        let kind=active.contains(r.id) ? "BLE":r.origin
         if syncFilter != 0 {
             let synced = !locked(r.id) && nas.synced(r.id,revision:r.revision)
             if synced != (syncFilter==1){return false}
@@ -217,7 +224,7 @@ struct Library:View {
     @AppStorage("favorites") var stars=Data()
     @AppStorage("notes") var notes=Data()
     @AppStorage("labels") var labels=Data()
-    func dictionary(_ data:Data)->[String:String]{(try? JSONDecoder().decode([String:String].self,from:data)) ?? [:]}
+    func dictionary(_ data:Data)->[String:String]{cacheState.metadata.read(data)}
     func field(_ binding:Binding<Data>,_ id:String)->Binding<String>{
         Binding(get:{dictionary(binding.wrappedValue)[id] ?? ""},set:{v in
             var m=dictionary(binding.wrappedValue);m[id]=v
@@ -225,9 +232,13 @@ struct Library:View {
         })
     }
     func ordered()->[Recording]{
-        let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
         let active=Set([info(16),info(17),info(18)])
-        return rows.filter{r in matches(r) && (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "",names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
+        // Search also depends on external meter aliases. Sync status can change independently.
+        let reusable=query.isEmpty && syncFilter==0
+        let key=LibraryOrder(version:cacheState.version,active:active,source:sourceFilter,sort:sort,favorites:favorites,stars:favorites ? stars:Data())
+        if reusable && cacheState.order==key{return cacheState.displayed}
+        let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
+        let result=rows.filter{r in matches(r,active) && (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "",names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
         .sorted{a,b in
             if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
             switch sort{
@@ -240,6 +251,8 @@ struct Library:View {
                 return (CsvStore.id(a.id) ?? a.id)<(CsvStore.id(b.id) ?? b.id)
             }
         }
+        if reusable{cacheState.order=key;cacheState.displayed=result}
+        return result
     }
     @State private var expanded:String?
     @State private var selection=Set<String>()
@@ -333,7 +346,7 @@ struct Library:View {
         }
         recent.removeAll{removed.contains($0)}
         CsvStore().recent=recent
-        selection.subtract(removed);rows.removeAll{removed.contains($0.id)}
+        selection.subtract(removed);cacheState.version+=1;rows.removeAll{removed.contains($0.id)}
         anchor=nil
         removalNotice=UUID()
         notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."+(removed.count<targets.count ? " Changed or protected recordings were skipped.":"")
@@ -695,7 +708,7 @@ struct Library:View {
                 notice="Merged \(request.sources.count) recordings. Originals kept."
                 Task{
                     let r=await Task.detached{Recording(path)}.value
-                    if !rows.contains(where:{$0.id==path}){rows.append(r)}
+                    if !rows.contains(where:{$0.id==path}){cacheState.version+=1;rows.append(r)}
                     scrollTo=path
                 }
             }
@@ -719,7 +732,7 @@ struct Library:View {
                         r.samples=Int(c2metric(g,4));r.charge=c2metric(g,0)
                         r.seconds=c2metric(g,3)/1000;r.energy=c2metric(g,1)
                     }
-                    if r.samples>0 && r.samples != rows[i].samples{rows[i]=r}
+                    if r.samples>0 && r.samples != rows[i].samples{cacheState.version+=1;rows[i]=r}
                 }
                 let busy=c2busy() != 0
                 if usbWorking != busy {usbWorking=busy}
@@ -729,26 +742,47 @@ struct Library:View {
         .task{
             c2action(118)
             var lastLocked=Set<String>()
+            var audit=LibraryAudit()
             while !Task.isCancelled{
               if !windowVisible{try? await Task.sleep(for:.seconds(1));continue}
               let paths=UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []
               let visible=Set(paths)
-              if rows.contains(where:{!visible.contains($0.id)}){rows.removeAll{!visible.contains($0.id)}}
-              let active=Set(paths.filter{locked($0)})
+              if rows.contains(where:{!visible.contains($0.id)}){cacheState.version+=1;rows.removeAll{!visible.contains($0.id)}}
+              let active=Set([info(16),info(17),info(18)]).intersection(visible)
+              let now=ProcessInfo.processInfo.systemUptime
+              let checks=audit.candidates(paths,active:active,previous:lastLocked,at:now)
               let allowed=selection.intersection(visible.subtracting(active))
               if selection != allowed{selection=allowed}
               if let editing,!visible.contains(editing){self.editing=nil}
               if let reference,!visible.contains(reference.id){self.reference=nil}
+              if checks.isEmpty{
+                  lastLocked=active
+                  try? await Task.sleep(for:.seconds(4));continue
+              }
               let existing=Set(rows.map(\.id))
-              let revisions=await Task.detached(priority:.utility){paths.map{MeterMerge.stamp($0)}}.value
+              let revisions=await Task.detached(priority:.utility){checks.map{MeterMerge.stamp($0)}}.value
+              var batch=[Recording]()
+              @MainActor func flush(){
+                  guard !batch.isEmpty else{return}
+                  let current=Set(UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? [])
+                  var updated=rows
+                  var indices=Dictionary(uniqueKeysWithValues:updated.indices.map{(updated[$0].id,$0)})
+                  for result in batch where current.contains(result.id){
+                      if let i=indices[result.id]{updated[i]=result}
+                      else{indices[result.id]=updated.count;updated.append(result)}
+                  }
+                  cacheState.version+=1;rows=updated;batch.removeAll()
+              }
               let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
               let origins=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.captureBytes)})
-              for (i,path) in paths.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || (lastLocked.contains(path) && !active.contains(path)) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
+              for (i,path) in checks.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || (lastLocked.contains(path) && !active.contains(path)) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
                 let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path))
-                guard (UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? []).contains(path) else{continue}
-                if let i=rows.firstIndex(where:{$0.id==path}){rows[i]=result}else{rows.append(result)}
+                if Task.isCancelled{return}
+                batch.append(result)
+                if batch.count>=32 || rows.isEmpty{flush()}
               }
+              flush()
               lastLocked=active
               try? await Task.sleep(for:.seconds(4))
             }

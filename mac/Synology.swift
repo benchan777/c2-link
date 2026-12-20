@@ -65,9 +65,10 @@ private struct Login:Codable {
         network.start(queue:DispatchQueue(label:"C2Link.sync.path"))
         recountSoon()
     }
-    func wake(){plan.wake(now)}
+    private var audit=CleanAudit()
+    func wake(){audit.invalidate();plan.wake(now)}
     private func retire(){
-        generation+=1
+        audit.invalidate();generation+=1
         if probing{probing=false;wake()}
         if let (station,_)=cached{Task{await station.close()}}
         cached=nil
@@ -85,7 +86,7 @@ private struct Login:Codable {
         return removed.count+stamps.filter{!synced($0.0,revision:$0.1) && !removed.contains(CsvStore.id($0.0) ?? "")}.count
     }
     private func recountSoon(){
-        recount?.cancel()
+        audit.invalidate();recount?.cancel()
         guard target != nil else{pending=0;return}
         let token=generation
         recount=Task{
@@ -93,6 +94,7 @@ private struct Login:Codable {
             guard !Task.isCancelled else{return}
             let n=await countWork()
             guard !Task.isCancelled,token==generation else{return}
+            audit.finish(n,at:now)
             pending=n
             if n>0 && !busy && (status=="Up to date" || status.hasSuffix(" pending") || status=="Ready"){
                 current=false;status="\(n) pending"
@@ -124,7 +126,7 @@ private struct Login:Codable {
     }
     private var followUp=false
     private var completedPaths:Set<String> {
-        Set((prefs.stringArray(forKey:"C2RecentCSV") ?? []).filter{!CsvStore.active($0)})
+        Set(prefs.stringArray(forKey:"C2RecentCSV") ?? []).subtracting([info(16),info(17),info(18)])
     }
     @Published private(set) var current=false
     private func changed(){
@@ -199,9 +201,13 @@ private struct Login:Codable {
                 try d.validate()
                 if setup != nil {try checkedSync(!password.isEmpty && (otp.isEmpty || otp.range(of:"^[0-9]{6}$",options:.regularExpression) != nil),"Enter password and optional six-digit code.")}
                 if quiet,let pair=pooled{
-                    let n=await countWork()
-                    guard token==generation else{return}
-                    pending=n
+                    if pending != 0 || !audit.fresh(now){
+                        let n=await countWork()
+                        guard token==generation else{return}
+                        if plan.local==nil{audit.finish(n,at:now)}
+                        if pending != n{pending=n}
+                    }
+                    let n=pending
                     var unchanged=false
                     if n==0 && plan.local==nil{unchanged = try await !pair.1.needsSync()}
                     guard token==generation else{return}

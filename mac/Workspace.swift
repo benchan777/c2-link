@@ -53,9 +53,12 @@ private struct MenuReading:View {
     @Published var status="Offline"
     let power=PowerLabel()
     private var heartbeat:AnyCancellable?
-    init(){
-        // One app-lifetime timer also covers closed or minimized windows.
-        heartbeat=Timer.publish(every:0.15,tolerance:0.015,on:.main,in:.common).autoconnect()
+    private var cadence:TimeInterval=0
+    init(){schedule(0.15)}
+    private func schedule(_ interval:TimeInterval){
+        guard interval != cadence else{return}
+        cadence=interval
+        heartbeat=Timer.publish(every:interval,tolerance:interval/10,on:.main,in:.common).autoconnect()
             .sink{[weak self] _ in self?.sync()}
     }
     @Published var usb=false
@@ -96,6 +99,9 @@ private struct MenuReading:View {
         if power.text != label{power.text=label}
         let limit=UserDefaults.standard.double(forKey:"limitW")
         let minimum=UserDefaults.standard.double(forKey:"lowCurrentA")
+        // Keep the original alarm and live connection cadence even when minimized.
+        let responsive=flag(1) || flag(2) || flag(12) || flag(13) || flag(19) || opening || c2busy() != 0 || minimum>0 || limit>0
+        schedule(responsive ? 0.15:0.5)
         let low=minimum>0 && c2live() != 0 && abs(c2metric(0,1))<minimum
         let high=limit>0 && watts.isFinite && watts>=limit
         if (high && !alarm) || (low && !lowAlarm){NSSound.beep();NSApp.requestUserAttention(.informationalRequest)}
@@ -113,7 +119,7 @@ private struct MenuReading:View {
         Window("C2 Link",id:"main"){
             Workspace(desk:desk,lifecycle:lifecycle).preferredColorScheme(theme)
                 .background(WindowActivity(visible:$mainVisible))
-                .onChange(of:mainVisible){_,value in Synology.shared.visible=value;if value{Synology.shared.wake()}}
+                .onChange(of:mainVisible){_,value in Synology.shared.visible=value;if value{Synology.shared.wake();desk.sync()}}
                 .onDisappear{Synology.shared.visible=false}
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in Synology.shared.wake()}
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)){_ in Synology.shared.wake()}

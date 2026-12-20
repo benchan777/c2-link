@@ -3,7 +3,15 @@
 #include <math.h>
 #include <string.h>
 typedef struct {double val[3],wh,ah,t,raw,ohms;int boundary;} Sample;
-typedef struct {Sample *v;int n,peak;double step;int regular;} Series;
+#include <stdatomic.h>
+// Published prefixes are immutable. Only one descendant may claim the spare tail.
+typedef struct {atomic_int refs,used;int capacity;Sample values[];} SampleBuffer;
+typedef struct {Sample *v;int n,peak;double step;int regular;SampleBuffer *buffer;} Series;
+static void releaseSeries(Series *s){
+ if(!s->buffer)free(s->v);
+ else if(atomic_fetch_sub(&s->buffer->refs,1)==1)free(s->buffer);
+ *s=(Series){0};
+}
 static int parseCSV(FILE *fp,const char *text,Series *out){
  char line[1024];int cap=0,n=0,header=0;
  Sample *v=NULL;double step=INFINITY,high=-INFINITY;int peak=0,regular=1;
@@ -30,7 +38,7 @@ static int parseCSV(FILE *fp,const char *text,Series *out){
   v[n++]=(Sample){{a[0],a[1],a[2]},a[4],a[5],t,a[6],a[3]};
  }
  if(!n||(fp&&ferror(fp)))goto bad;
- free(out->v);*out=(Series){v,n,peak,n>1?step:1,n>2&&regular};return 1;
+ releaseSeries(out);*out=(Series){v,n,peak,n>1?step:1,n>2&&regular,NULL};return 1;
 bad:free(v);return 0;
 }
 static int nearest(Series s,double time){
@@ -51,10 +59,21 @@ static int appendSeries(const Series *old,const char *csv,Series *out){
  if(!old || !old->n || !parseCSV(NULL,csv,&tail))return 0;
  int n=old->n;
  if(tail.n>3000000-n || tail.v[0].raw<old->v[n-1].raw){free(tail.v);return 0;}
- Sample *v=malloc((n+tail.n)*sizeof(Sample));
- if(!v){free(tail.v);return 0;}
- memcpy(v,old->v,n*sizeof(Sample));
- *out=*old;out->v=v;
+ int required=n+tail.n,expected=n;
+ SampleBuffer *buf=old->buffer;
+ if(buf && required<=buf->capacity && atomic_compare_exchange_strong(&buf->used,&expected,required)){
+  atomic_fetch_add(&buf->refs,1);
+ }else{
+  int capacity=required+required/2;
+  if(capacity<1024)capacity=1024;
+  if(capacity>3000000)capacity=3000000;
+  buf=malloc(sizeof(*buf)+capacity*sizeof(Sample));
+  if(!buf){free(tail.v);return 0;}
+  atomic_init(&buf->refs,1);atomic_init(&buf->used,required);buf->capacity=capacity;
+  memcpy(buf->values,old->v,n*sizeof(Sample));
+ }
+ Sample *v=buf->values;
+ *out=*old;out->v=v;out->buffer=buf;
  if(n==1)out->step=INFINITY;
  int regular=n<3 || old->regular;
  for(int i=0;i<tail.n;i++,n++){

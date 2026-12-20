@@ -301,6 +301,7 @@ struct MonitorPage:View{
     @AppStorage("liveRange") var seconds=60.0
     @State private var heldFraction:Double?
     @State private var visible=true
+    @State private var refreshInterval:Double=0.25
     @State private var pointer:Double?
     @State private var inspecting:Double?
     @State private var pinned:Double?
@@ -637,8 +638,9 @@ struct MonitorPage:View{
         GeometryReader{geo in
             ScrollView{
                 WindowActivity(visible:$visible).frame(width:0,height:0)
-                TimelineView(.animation(minimumInterval:0.25,paused:!visible)){ctx in
+                TimelineView(.animation(minimumInterval:refreshInterval,paused:!visible)){ctx in
                     let recording=flag(1)
+                    let cadence:Double=recording || flag(15) || (flag(13) && !waiting) ? 0.25:1
                     VStack(alignment:.leading,spacing:16){
                         let fresh=c2live() != 0
                         if !flag(2) && !flag(19) && (flag(12) || flag(4)){
@@ -719,6 +721,7 @@ struct MonitorPage:View{
                             }
                         }
                     }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+                    .onChange(of:cadence,initial:true){_,value in refreshInterval=value}
                 }
             }
         }

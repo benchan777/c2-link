@@ -60,7 +60,7 @@ int main(void){
     assert(next.v[1].val[2]==10 && next.v[3].raw==3000 && next.v[3].wh==0.008333);
     snprintf(fixture,sizeof fixture,"%s0,0,0,,0,0,0\n",header);
     assert(!appendSeries(&next,fixture,&invalid));
-    free(first.v);free(next.v);
+    free(first.v);releaseSeries(&next);
 
  FILE *fp=fopen("parity.csv","r");Series android={0};
  assert(fp && parseCSV(fp,NULL,&android));fclose(fp);
@@ -78,7 +78,7 @@ int main(void){
  }
  free(android.v);
  Sample v[601]={0};
- Series file={v,601,140,1000,0};
+ Series file={v,601,140,1000,0,NULL};
  for(int i=0;i<601;i++){
   double t=i*1000+(i>=300?10000:0);
   v[i]=(Sample){{12+(i%3-1)*.01,1.7+(i%5-2)*.01,i==140?60:20+(i%5-2)*.05},i*.005,i*.0004,t,t,i==200?NAN:7.1};
