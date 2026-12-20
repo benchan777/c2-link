@@ -224,7 +224,7 @@ enum KMStore {
                 guard !busy,devices != routes else{return}
                 routes=devices;entries=[];route=nil
                 if devices.count==1 {start(devices[0])}
-                else{record(devices.isEmpty ? "USB disconnected":"Choose a KM003C")}
+                else{record(devices.isEmpty ? "USB disconnected. Connect the HID/PC port with a USB data cable.":"Choose a KM003C")}
             }catch{if !busy{routes=[];entries=[];route=nil;record("USB scan failed")}}
         }
     }

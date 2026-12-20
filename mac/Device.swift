@@ -42,9 +42,10 @@ struct MeterImportButton:View {
 }
 
 struct DevicePage:View {
+    let requested:ImportMeter?
     let back:()->Void
     @ObservedObject private var km=KMModel.shared
-    @State private var selectedKM:Bool?
+    @State private var selection:ImportMeter?
     private func duration(_ ms:Double)->String{
         let seconds=Int(ms/1000)
         if seconds>=3600{return String(format:"%dh %02dm %02ds",seconds/3600,seconds/60%60,seconds%60)}
@@ -54,57 +55,57 @@ struct DevicePage:View {
     var body:some View {
         TimelineView(.periodic(from:.now,by:0.4)){_ in
             let busy=c2busy() != 0
-            let useKM = !busy && (km.busy || (selectedKM ?? (c2usb()==0 && !km.routes.isEmpty)))
+            let meters=MeterPresentation(c2:c2usb() != 0,km:!km.routes.isEmpty)
+            let selected=meters.selected(selection ?? requested,c2Busy:busy,kmBusy:km.busy)
             VStack(alignment:.leading,spacing:20){
                 HStack{
                     Button("Back",systemImage:"chevron.left",action:back).disabled(busy)
                     Label("Import meter recordings",systemImage:"square.and.arrow.down").font(.title2.bold())
                     Spacer()
-                    Picker("Meter",selection:Binding(get:{useKM},set:{selectedKM=$0})){
-                        Text("C2 Pro").tag(false)
-                        Text("KM003C").tag(true)
-                    }.pickerStyle(.segmented).frame(width:245).disabled(busy || km.busy)
+                    Picker("Meter",selection:Binding(get:{selected},set:{selection=$0})){
+                        Text("C2 Pro").tag(ImportMeter.c2)
+                        Text("KM003C").tag(ImportMeter.km)
+                    }.pickerStyle(.segmented).frame(width:245).disabled(selected == .c2 ? busy && !km.busy : km.busy && !busy)
                 }
-                if useKM {
-                    if km.routes.isEmpty {Text("Connect the KM003C via USB and choose Refresh.").foregroundStyle(.secondary)}
+                if selected == .km {
                     KMPanel()
                 } else {
-                HStack {
-                    Label(c2usb()==0 ? "C2 Pro disconnected":"C2 Pro · USB",systemImage:"cable.connector")
-                        .foregroundStyle(c2usb()==0 ? Color.secondary:Ink.efficiency)
-                    Spacer()
-                    Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
-                }
-                Text("Connect the C2 Pro’s PC port with a USB data cable, then choose Check slots.").foregroundStyle(.secondary)
-                HStack{
-                    if busy{ProgressView().controlSize(.small)}
-                    Text(String(cString:c2info(3))).foregroundStyle(.secondary)
-                }
-                ForEach(0..<2,id:\.self){i in
-                    let slot=Int32(i)
-                    let count=c2device(slot,0)
-                    let period=c2device(slot,1)
-                    Group {
-                        HStack{
-                            VStack(alignment:.leading,spacing:8){
-                                Text("Slot \(i+1)").font(.headline)
-                                if count>0{
-                                    Text(String(format:"Meter totals    %.6f Wh   ·   %.3f mAh",c2device(slot,2),c2device(slot,3))).font(.title2.bold())
-                                    Text(Int(count).formatted()+" samples   ·   "+duration((count-1)*period)+String(format:"   ·   %.3g SPS",1000/max(1,period)))
-                                    if c2flag(21)==slot+1{Label("Already imported · Verified",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)}
-                                }else{Label(c2usb()==0 ? "Connect the meter via USB" : busy ? "Checking…" : "No recording listed",systemImage:"tray").foregroundStyle(.secondary)}
-                            }.monospacedDigit()
-                            Spacer()
-                            if count>0{
-                                Button("Save CSV…"){c2action(12+2*slot)}
-                                Button("Import & Open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
+                    HStack {
+                        Label(c2usb()==0 ? "C2 Pro disconnected":"C2 Pro · USB",systemImage:"cable.connector")
+                            .foregroundStyle(c2usb()==0 ? Color.secondary:Ink.efficiency)
+                        Spacer()
+                        Button(busy ? "Cancel":"Check slots"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent)
+                    }
+                    HStack{
+                        if busy{ProgressView().controlSize(.small)}
+                        Text(String(cString:c2info(3))).foregroundStyle(.secondary)
+                    }
+                    if c2device(0,0)>0 || c2device(1,0)>0 {
+                        ForEach(0..<2,id:\.self){i in
+                            let slot=Int32(i)
+                            let count=c2device(slot,0)
+                            let period=c2device(slot,1)
+                            Group {
+                                HStack{
+                                    VStack(alignment:.leading,spacing:8){
+                                        Text("Slot \(i+1)").font(.headline)
+                                        if count>0{
+                                            Text(String(format:"Meter totals    %.6f Wh   ·   %.3f mAh",c2device(slot,2),c2device(slot,3))).font(.title2.bold())
+                                            Text(Int(count).formatted()+" samples   ·   "+duration((count-1)*period)+String(format:"   ·   %.3g SPS",1000/max(1,period)))
+                                            if c2flag(21)==slot+1{Label("Already imported · Verified",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)}
+                                        }else{Label(c2usb()==0 ? "Connect the meter via USB" : busy ? "Checking…" : "No recording listed",systemImage:"tray").foregroundStyle(.secondary)}
+                                    }.monospacedDigit()
+                                    Spacer()
+                                    if count>0{
+                                        Button("Save CSV…"){c2action(12+2*slot)}
+                                        Button("Import & Open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
+                                    }
+                                }.card(tint:count>0 ? aqua:.clear).disabled(busy)
                             }
-                        }.card(tint:count>0 ? aqua:.clear).disabled(busy)
+                        }
+                        Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
                     }
                 }
-                Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
-                }
-                if km.routes.isEmpty{KMPanel()}
                 Spacer()
             }.padding(12)
         }

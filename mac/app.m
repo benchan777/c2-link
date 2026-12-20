@@ -93,12 +93,13 @@ static void navigate(int i){if(i==2)flushSnapshot();loadToken++;page=i;}
 static void watch(void){
  if(!modal)pollGraph();
  double t=now();
- if(!usbBusy&&!modal&&t-lastWatch>2&&(!off(@"USBManual")||page==1)){
+ // Passive registry lookup keeps Monitor current. USBManual still gates slot commands.
+ if(!usbBusy&&!modal&&t-lastWatch>2){
   lastWatch=t;uint64_t found=connectedUSB();
   if(usbID!=found){
    usbID=found;verifiedSlot=0;memset(shown,0,sizeof shown);
    if(found&&!off(@"USBManual")&&page!=4)usbBegin(USB_LIST);
-   else put(&usbStatus,found?@"Meter detected. Choose Check slots.":@"Connect the C2 Pro’s PC port with a USB data cable.");
+   else put(&usbStatus,found?@"Choose Check slots to look for saved recordings.":@"Connect the C2 Pro’s PC port with a USB data cable.");
 
   }
  }
@@ -132,7 +133,7 @@ static C2Controller *controller;
  prepareRecovery();
  namesList=[NSMutableArray new];
  put(&status,@"Waiting for Bluetooth…");
- put(&usbStatus,@"Connect the meter’s PC port with a USB data cable.");
+ put(&usbStatus,@"Connect the C2 Pro’s PC port with a USB data cable.");
  NSInteger saved=[[NSUserDefaults standardUserDefaults]integerForKey:@"C2RateIndex"]-1;
  rateIndex=saved>=0&&saved<5?(int)saved:2;
  devices=[NSMutableArray new];notify=[NSMutableArray new];

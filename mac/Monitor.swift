@@ -649,19 +649,26 @@ struct MonitorPage:View{
                                 if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}
                             }.card(verticalPadding:12)
                         }
-                        let importOnly = !km.routes.isEmpty && !flag(13) && !flag(2) && !flag(12) && !flag(19) && !recording && !flag(6) && c2plotCount()==0
-                        if importOnly {
-                            VStack(alignment:.leading,spacing:12){
-                                Label("POWER-Z KM003C · USB connected",systemImage:"cable.connector")
-                                    .font(.headline).foregroundStyle(Ink.efficiency)
+                        let meters=MeterPresentation(c2:c2usb() != 0,km:!km.routes.isEmpty)
+                        if meters.showImports(bluetoothBusy:flag(13) || flag(2) || flag(12) || flag(19),
+                                              hasSession:recording || flag(6) || c2plotCount()>0) {
+                            ForEach(meters.connected,id:\.self){meter in
+                                HStack(spacing:12){
+                                    Label(meter.rawValue+" · USB connected",systemImage:"cable.connector")
+                                        .font(.headline).foregroundStyle(Ink.efficiency)
+                                    Spacer()
+                                    Button("Import recordings…",systemImage:"square.and.arrow.down"){
+                                        desk.openImport(meter)
+                                    }.buttonStyle(.borderedProminent)
+                                    .accessibilityLabel("Import recordings from "+meter.rawValue)
+                                }.card(tint:aqua)
+                            }
+                            HStack{
                                 Text("Import saved recordings to view graphs and export data. The originals stay on the meter.")
-                                HStack{
-                                    Button("Import meter recordings…",systemImage:"square.and.arrow.down"){desk.go(1)}
-                                        .buttonStyle(.borderedProminent)
-                                    Button("View recordings"){desk.go(2)}
-                                }
-                            }.frame(maxWidth:.infinity,alignment:.leading).card(tint:aqua)
-                            if c2usb() != 0 {instrument}
+                                    .foregroundStyle(TileInk.secondary)
+                                Spacer()
+                                Button("View recordings"){desk.go(2)}
+                            }
                             HStack{
                                 Label("Live monitoring requires a C2 Pro over Bluetooth.",systemImage:"waveform.path.ecg")
                                 Spacer()

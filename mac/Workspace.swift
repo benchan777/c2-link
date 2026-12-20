@@ -49,6 +49,11 @@ private struct MenuReading:View {
 @MainActor final class Desk:ObservableObject {
     @Published var page:Int32=0
     var storageOrigin:Int32=0
+    private(set) var importMeter:ImportMeter?
+    func openImport(_ meter:ImportMeter){
+        importMeter=meter
+        go(1)
+    }
     var primaryPage:Int32{page==1 ? storageOrigin:page}
     @Published var status="Offline"
     let power=PowerLabel()
@@ -89,7 +94,7 @@ private struct MenuReading:View {
                 if self?.pending[key] === file {self?.pending[key]=nil}
             }
         }
-        if page != p {if p==1{storageOrigin=page};page=p}
+        if page != p {if p==1{storageOrigin=page}else{importMeter=nil};page=p}
         if status != text{status=text}
         if usb != found{usb=found}
         if opening != flag(11){opening=flag(11)}
@@ -192,6 +197,7 @@ struct Workspace:View{
             let saved=UserDefaults.standard.string(forKey:"LastWorkingMeter") != nil
             let linked=flag(2),scanning=flag(12),live=flag(13)
             let hasUSB = !km.routes.isEmpty || desk.usb
+            let bluetooth=MeterPresentation(c2:desk.usb,km:!km.routes.isEmpty).bluetoothLabel(info(20))
             HStack(spacing:10){
                 if hasUSB{
                     let usbName=km.routes.isEmpty ? "C2 USB" : desk.usb ? "C2 + KM USB":"KM003C USB"
@@ -204,8 +210,8 @@ struct Workspace:View{
                 }
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+info(20) : info(20)).lineLimit(1).fixedSize()
+                        Circle().fill(bluetooth=="Failed" ? Color.red:live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Text(hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
@@ -254,7 +260,7 @@ struct Workspace:View{
     var body:some View{
         Group{
             switch desk.page{
-            case 1:ScrollView{DevicePage{desk.go(desk.storageOrigin)}}
+            case 1:ScrollView{DevicePage(requested:desk.importMeter){desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:ScrollView{Preferences()}.scrollPosition($settingsPosition)
             case 4:ScrollView{Diagnostics().padding(12)}
