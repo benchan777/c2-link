@@ -435,7 +435,29 @@ class HomeTest {
         assertEquals(190,monitorPlotHeight(840,false,true,true,true))
         assertEquals(300,monitorPlotHeight(840,false,false,true,true))
     }
+    @Test @Config(qualifiers="w360dp-h780dp-night-xhdpi")
+    fun kmUsbMonitor(){
+        tap("Monitor")
+        ui.runOnIdle{
+            val model=androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java]
+            model.devices=listOf(org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice::class.java))
+        }
+        await("POWER-Z KM003C · USB connected")
+        ui.onNodeWithText("Session energy").assertDoesNotExist()
+        ui.onNodeWithText("Scan C2 Pro").assertExists()
+        ui.onNodeWithText("Import recordings").assertIsDisplayed()
+        capture("km231")
+        tap("View recordings")
+        ui.onNodeWithText("Recordings").assertIsSelected()
+        tap("Monitor")
+        tap("Import recordings")
+        await("Import meter recordings")
+    }
+
     @Test fun kmLocalViewer(){
+        assertTrue(possibleConversion(21.493610-0.018773,4309.956-14.988))
+        assertFalse(possibleConversion(21.474837,0.0))
+        assertFalse(possibleConversion(7.5,1500.0))
         val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
         val dir=f.kmFolder
         check(dir.mkdirs())
@@ -454,6 +476,13 @@ class HomeTest {
                 assertEquals(10000L,series.end)
                 assertEquals("$energy Wh",series.wh(1))
             }
+            val trace=Series.load(f,ui.activity.cacheDir,f.length())
+            val limits=DoubleArray(12){Double.NaN}.apply{this[4]=6.0;this[7]=0.003}
+            val clipped=Focus.Frame(trace,12,0.0,10000.0,0,limits,6)
+            assertEquals(2,clipped.clipped)
+            assertEquals(2,clipped.below[2])
+            assertEquals(1,clipped.above[3])
+            assertEquals(0,Focus.Frame(trace,12,0.0,10000.0,1,limits,6).clipped)
             tap("Recordings")
             await("5.00 W charging session")
             capture("library228")
@@ -471,6 +500,11 @@ class HomeTest {
             await("5.00 W charging session")
             ui.onNodeWithContentDescription("Inspect graph").performClick()
             await("KM003C · 5.00 W charging session")
+            assertEquals(0.0042,processedWh(f)!!,0.0000001)
+            tap("1 counter event")
+            await("KM003C counter changes")
+            ui.onNodeWithText("Meter · 0.000000 → 0.001400").assertExists()
+            tap("Go to sample")
             ui.onNodeWithText("Imported ",substring=true).assertExists()
             ui.onNodeWithContentDescription("Viewer options").performClick()
             tap("Show original magnitudes")

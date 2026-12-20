@@ -108,6 +108,7 @@ final class Focus {
   }
  }
  static class Frame{
+  final int[] below=new int[6],above=new int[6];
   final Axis[] axes=new Axis[6];int clipped;boolean active,present;
   final int l,r,mask;final double left,span;
   Frame(Series s,int mask,double left,double span,int mode,double[] limits,int div){
@@ -117,7 +118,12 @@ final class Focus {
    for(int k=0;k<6;k++)if((mask&(1<<k))!=0){
     Axis a=axes[k]=new Axis(s,k,l,r,mode,limits,buf,div,mask);
     active|=a.active;present|=a.present;
-    if(mode==0)for(int i=l;i<r;i++)if(a.side(s.value(i,k))!=0)outside.set(i-l);
+    if(mode==0)for(int i=l;i<r;i++){
+     int side=a.side(s.value(i,k));
+     if(side==0)continue;
+     if(side<0)below[k]++;else above[k]++;
+     outside.set(i-l);
+    }
    }
    clipped=outside.cardinality();
   }

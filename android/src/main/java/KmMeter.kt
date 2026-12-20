@@ -44,6 +44,17 @@ internal class KmProgress {
         return !cancelled
     }
 }
+// Only read the last complete row of an already imported, immutable KM CSV.
+internal fun processedWh(file:File):Double? = try{
+    RandomAccessFile(file,"r").use{input->
+        input.seek((input.length()-512).coerceAtLeast(0))
+        val bytes=ByteArray((input.length()-input.filePointer).toInt().coerceIn(0,512))
+        input.readFully(bytes)
+        val fields=bytes.decodeToString().trimEnd().substringAfterLast('\n').split(',')
+        fields.takeIf{it.size==7}?.get(4)?.toDoubleOrNull()?.takeIf{it.isFinite()}
+    }
+}catch(_:IOException){null}
+
 internal data class KmEntry(val key:String,val name:String,val n:Int,val ms:Long,val energy:Double)
 internal fun kmDevices(context:Context):List<UsbDevice> = runCatching {
     context.getSystemService(UsbManager::class.java).deviceList.values.filter{
@@ -305,6 +316,9 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                 m.last?.takeIf{it.exists()}?.let{last->TextButton({h.routes.graph(last)}){Text(if(last.jsonOnly)"Export JSON" else "Open graph")}}
             }
             LazyColumn(Modifier.weight(1f),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)){
+                if(entries.isNotEmpty())item{
+                    Small("Meter shows the final reading. Processed includes counter recovery after import. Open the graph to inspect counter changes.")
+                }
                 items(entries){e->
                     val saved=remember(e,m.version,Synology.last){m.saved(e)}
                     val checked=e.key in selected
@@ -321,7 +335,14 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                             Column(Modifier.weight(1f)){
                                 Text((if(saved!=null)"✓ Imported · " else "")+e.name,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 Text("%,d samples · %ds · %s".format(e.n,e.ms/1000,if(e.ms>0)Engine.duration((e.n-1)*e.ms) else "JSON only"),style=MaterialTheme.typography.bodySmall)
-                                Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelSmall)
+                                Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelMedium)
+                                if(saved!=null && e.ms>0){
+                                    val wh by produceState<Double?>(null,saved,m.version){
+                                        value=null
+                                        value=withContext(Dispatchers.IO){processedWh(saved)}
+                                    }
+                                    Text(wh?.let{"Processed · %.6f Wh".format(it)}?:"Processed · —",style=MaterialTheme.typography.labelMedium)
+                                }
                             }
                             if(selected.isEmpty())FilledTonalButton({if(saved==null)m.read(listOf(e)) else h.routes.graph(saved)},enabled=!busy){Text(if(saved!=null)"Open" else "Import")}
                         }

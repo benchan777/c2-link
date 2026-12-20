@@ -204,7 +204,7 @@ fun mount(h:Home){
                  Text("C2 Link",fontWeight=FontWeight.Bold,maxLines=1)
                  if(km.devices.isNotEmpty())Text("KM003C · USB",style=MaterialTheme.typography.labelSmall,color=voltageInk(),maxLines=1)
               }},
-              actions={ConnectionActions(h,ui)})
+              actions={ConnectionActions(h,ui,km.devices.isNotEmpty())})
             Row(Modifier.widthIn(max=840.dp).fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
               listOf("Monitor","Recordings").forEachIndexed{i,label->
                 val selected=i==page
@@ -230,14 +230,14 @@ fun mount(h:Home){
  }
 }
 
-@Composable private fun ConnectionActions(h:Home,ui:MonitorState){
+@Composable private fun ConnectionActions(h:Home,ui:MonitorState,usb:Boolean){
  var expanded by remember{mutableStateOf(false)}
  if(ui.chip.isEmpty()){
    val address=h.prefs.getString("last","").orEmpty()
    if(address.isNotEmpty()&&h.s?.running==false&&ui.connect=="Scan"){
      TextButton({if(h.allowed())h.start(address) else h.permissions()}){Text("Reconnect")}
    }
-   TextButton({page=0;h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(ui.connect)}
+   TextButton({page=0;h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(if(usb && ui.connect=="Scan")"Scan C2 Pro" else ui.connect)}
    return
  }
  val wide=LocalConfiguration.current.screenWidthDp>=390 && LocalDensity.current.fontScale<=1.2f
@@ -247,14 +247,15 @@ fun mount(h:Home){
      Spacer(Modifier.width(8.dp))
      Box{
        Text("Connected",Modifier.alpha(0f).clearAndSetSemantics{})
-       Text(ui.chip)
+       Text(if(usb)"BT · "+ui.chip else ui.chip)
      }
-     if(wide&&ui.signal.contains("dBm"))Reading(ui.signal.substringBefore(" ·"),Modifier.width(scaled(56)))
+     if(wide&&!usb&&ui.signal.contains("dBm"))Reading(ui.signal.substringBefore(" ·"),Modifier.width(scaled(56)))
      Icon(Icons.Default.KeyboardArrowDown,null)
    }
    DropdownMenu(expanded,onDismissRequest={expanded=false}){
      Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
-       Text("Alientek C2 Pro",style=MaterialTheme.typography.titleMedium)
+       Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
+       if(usb)Small("KM003C USB import is independent of Bluetooth.")
        h.s?.let{s->
          if(s.rssi in -126..-81)Small("Weak Bluetooth signal")
          Small("Reply "+(if(s.replyMs<0)"—" else s.replyMs.toString()+" ms")+" · "+s.pollRetries+" retries")
@@ -286,7 +287,22 @@ fun mount(h:Home){
  val origin=remember(engine,ui.count){System.currentTimeMillis()-(engine?.all?.elapsed?:0L)}
  val live=ui.readings[2]!="—"
  Column(Modifier.verticalScroll(rememberScrollState()).padding(start=14.dp,end=14.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   if(ui.warning.isNotBlank())Text(ui.warning,color=MaterialTheme.colorScheme.error)
+   val importOnly=usb && ui.chip.isEmpty() && !live && points.isEmpty() && ui.count==0 && !ui.recording && !ui.failed
+   if(importOnly){
+     Panel{
+       Text("POWER-Z KM003C · USB connected",style=MaterialTheme.typography.titleMedium,color=voltageInk())
+       Text("Import saved recordings to view graphs and export data. Originals stay on the meter.")
+       Button({h.routes.show("KM003C")},full){Text("Import recordings")}
+       OutlinedButton({page=1},full){Text("View recordings")}
+     }
+     Panel{
+       Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
+       Small("Live monitoring requires a C2 Pro. You can import over USB without Bluetooth.")
+       if(ui.warning.isNotBlank())Small(ui.warning)
+     }
+     return@Column
+   }
+   if(ui.warning.isNotBlank())Text((if(usb)"C2 Pro · Bluetooth · " else "")+ui.warning,color=MaterialTheme.colorScheme.error)
    Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
      @Composable fun primary(modifier:Modifier){
        Column(modifier){

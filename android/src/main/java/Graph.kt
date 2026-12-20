@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -317,7 +319,28 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }
     }
     if(!nav)Box(Modifier.onSizeChanged{noticeHeight(it.height)}){model?.frame?.let{f->
-        if(!f.present||f.clipped>0)Text(if(!f.present) (if(f.l==f.r)"No samples in range · Show power" else if(mask==32)"Resistance unavailable · Show power" else "No readings in range · Show power") else "${f.clipped} outside scale · Fit all",modifier=Modifier.clickable{fit(!f.present)},color=outputInk(),fontSize=12.sp)
+        if(!f.present){
+            TextButton({fit(true)}){
+                Text(when{f.l==f.r->"No samples in range";mask==32->"Resistance unavailable";else->"No readings in range"}+" · Show power")
+            }
+        }else if(f.clipped>0){
+            var explain by remember{mutableStateOf(false)}
+            Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton({explain=true}){
+                    Icon(Icons.Default.Info,null,Modifier.size(16.dp))
+                    Text(" ${f.clipped} off scale")
+                }
+                TextButton({fit(false)}){Text("Fit all")}
+            }
+            if(explain)AlertDialog(onDismissRequest={explain=false},title={Text("Samples outside the scale")},
+                text={Column(Modifier.verticalScroll(rememberScrollState())){
+                    Text("Only the vertical view is clipped. Measurements and totals are unchanged.")
+                    for(k in f.axes.indices)if(f.below[k]+f.above[k]>0){
+                        Text("${Focus.names[k]} · ${f.below[k]} below · ${f.above[k]} above",Modifier.padding(top=8.dp))
+                    }
+                }},confirmButton={TextButton({explain=false;fit(false)}){Text("Fit all")}},
+                dismissButton={TextButton({explain=false}){Text("Close")}})
+        }
     }}
 }
 
@@ -372,6 +395,47 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }
     }
+}
+
+// Presentation only. Compare adjacent original magnitudes to within one source unit.
+internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
+    abs(whDrop-21.47483648)<=0.000001 && abs(mahDrop-4294.967296)<=0.001
+
+@Composable private fun CounterChanges(raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,jump:(Int)->Unit){
+    val changes=remember(raw,processed,events,uncertain){
+        (events+uncertain).filter{it in 1 until min(raw.size,processed.size)}.sorted()
+    }
+    if(changes.isEmpty())return
+    var open by remember{mutableStateOf(false)}
+    TextButton({open=true},contentPadding=PaddingValues(horizontal=8.dp)){
+        Text(if(changes.size==1)"1 counter event" else "${changes.size} counter events")
+        if(uncertain.isNotEmpty())Text(" · ${uncertain.size} uncertain")
+        Icon(Icons.Default.KeyboardArrowDown,null)
+    }
+    if(open)AlertDialog(onDismissRequest={open=false},title={Text("KM003C counter changes")},
+        text={
+            LazyColumn(Modifier.heightIn(max=420.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                item{
+                    Text("Meter values are original magnitudes. Processed values track cumulative changes. Visible energy subtracts the first reading in the range.")
+                    Text("Processed total · "+processed.wh(processed.size-1),fontWeight=FontWeight.Bold)
+                }
+                items(changes){i->
+                    HorizontalDivider()
+                    Text(time(raw.raw(i))+" · Sample "+(i+1),fontWeight=FontWeight.Bold)
+                    if(i in uncertain)Text("Uncertain counter change",color=currentInk())
+                    if(possibleConversion(raw.value(i-1,3)-raw.value(i,3),raw.value(i-1,4)-raw.value(i,4))){
+                        Text("Possible counter conversion issue. Both counters dropped by characteristic amounts. A reset is unconfirmed.",color=currentInk())
+                    }
+                    for(k in 3..4){
+                        Text(Focus.names[k]+" ("+Focus.units[k]+")",fontWeight=FontWeight.Bold)
+                        val fmt=if(k==3)"%.6f → %.6f" else "%.3f → %.3f"
+                        Text("Meter · "+Engine.fmt(fmt,raw.value(i-1,k),raw.value(i,k)))
+                        Text("Processed · "+Engine.fmt(fmt,processed.value(i-1,k),processed.value(i,k)))
+                    }
+                    TextButton({open=false;jump(i)}){Text("Go to sample")}
+                }
+            }
+        },confirmButton={TextButton({open=false}){Text("Close")}})
 }
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
@@ -506,7 +570,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             }
         }
     }
-    if(alternate!=null && events.isNotEmpty())Text(if(index in uncertain)"Uncertain counter change" else if(index in events)"Counter event" else "${events.size} counter events · ${uncertain.size} uncertain",style=MaterialTheme.typography.labelSmall)
+    if(alternate!=null)CounterChanges(alternate,processed,events,uncertain,::step)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
     if(active)Line{
@@ -584,7 +648,9 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
                 DropdownMenu(menu,{menu=false}){
                     Focus.modes.forEachIndexed{i,label->
-                        DropdownMenuItem(text={Text(label)},onClick={mode=i;menu=false})
+                        DropdownMenuItem(text={Text(label+" · "+listOf("Typical values","Include outliers","Include zero")[i])},onClick={
+                            mode=i;menu=false
+                        })
                     }
                     DropdownMenuItem({Text("Edit limits…")},{menu=false;settings=true})
                 }
@@ -597,7 +663,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
                 IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else pale.copy(alpha=.6f))}
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
-                TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text("Reset",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.55f))}
+                TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text(if(compact)"Reset" else "Reset zoom",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.55f))}
             }
         }
         }
