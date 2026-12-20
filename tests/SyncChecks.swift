@@ -15,6 +15,14 @@ final class Fixture: SyncFolder {
 }
 @MainActor final class Replica:LocalLibrary {
     var sample:Session?
+    var imported=false
+    func freshImport(_ id:UUID)->Bool {imported && sample?.id==id}
+    func bindImport(_ id:UUID,to replacement:UUID)throws {
+        let old=sample!
+        precondition(old.id==id)
+        sample=Session(id:replacement,usb:old.usb,time:old.time,csv:old.csv)
+        imported=false
+    }
     var label=""
     var active=false
     var info:CaptureOrigin?
@@ -94,6 +102,25 @@ final class Fixture: SyncFolder {
             precondition(b.sample != nil)
             b.active=false;try await second.run(folder,b)
             precondition(b.sample==nil)
+            let restored=try Wire.restored(uuid,1)
+            precondition(restored.uuidString.lowercased()=="00011cc6-a4ac-6ad0-e344-2c5cab1dbc16")
+            for generation in 1...2 {
+                if generation==2 {first.save("delete."+restored.uuidString.lowercased(),"pending")}
+                a.sample=Session(id:uuid,usb:false,time:0,csv:body)
+                a.imported=true
+                if generation==1 {
+                    let tomb="c2link-v1-"+key+".deleted"
+                    let valid=folder.files[tomb]!
+                    folder.files[tomb]=Data()
+                    do {try await first.run(folder,a);fatalError("Invalid deletion accepted")} catch {}
+                    precondition(a.imported && a.sample?.id==uuid)
+                    folder.files[tomb]=valid
+                }
+                try await first.run(folder,a);try await second.run(folder,b)
+                let expected=try Wire.restored(uuid,generation)
+                precondition(a.sample?.id==expected && b.sample?.id==expected && b.sample?.csv==body)
+                precondition(folder.files.keys.filter{$0.hasSuffix(".rkm")}.count==1)
+            }
         }
         let csv=Data((Wire.header+"\r\n5,1,5,5,0,0,0\r\n5,1,5,5,0.001389,0.000278,1000\r\n").utf8)
         let id=try Wire.validate(csv,usb:true)!
@@ -140,6 +167,18 @@ final class Fixture: SyncFolder {
         _=try await first.cleanup(folder)
         try await second.run(folder,b)
         precondition(b.sample==nil && folder.files.count==1)
+        let restored=try Wire.restored(id,1)
+        precondition(restored.uuidString.lowercased()=="00010075-0cc3-c47e-cc23-5179230fe83c")
+        for (client,ledger) in [(a,first),(b,second)] {
+            client.sample=Session(id:id,usb:true,time:0,csv:csv)
+            client.imported=true
+            try await ledger.run(folder,client)
+            precondition(client.sample?.id==restored)
+        }
+        precondition(folder.files.keys.filter{$0.hasSuffix(".rusb")}.count==1)
+        let peer=Replica()
+        try await SyncLedger("peer",prefs:prefs).run(folder,peer)
+        precondition(peer.sample?.id==restored && peer.sample?.csv==csv)
         print("Swift sync fixture passed")
     }
 }

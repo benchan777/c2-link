@@ -29,10 +29,17 @@ import Foundation
             var id=Self.id(p).flatMap{UUID(uuidString:$0)}
             if id==nil || prefs.string(forKey:k+".stamp") != stamp {
                 let usb=URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") || prefs.bool(forKey:"C2USB."+p)
+                let prior=id
                 id=try await Task.detached(priority:.utility){ () throws -> UUID? in
-                    if KMStore.owns(p){return try Wire.kmID(KMStore.archive(p))}
+                    if KMStore.owns(p){
+                        let base=try Wire.kmID(KMStore.archive(p))
+                        if let prior,Wire.matches(base,prior){return prior}
+                        return base
+                    }
                     if !usb{return UUID()}
-                    return try Wire.validate(Data(contentsOf:URL(fileURLWithPath:p)),usb:true)
+                    let base=try Wire.validate(Data(contentsOf:URL(fileURLWithPath:p)),usb:true)
+                    if let prior,let base,Wire.matches(base,prior){return prior}
+                    return base
                 }.value
                 guard recent.contains(p),!Self.active(p),let id else{continue}
                 prefs.set(id.uuidString.lowercased(),forKey:k)
@@ -44,6 +51,21 @@ import Foundation
             paths[id]=p
             history.append(SessionHeader(id:id,revision:stamp))
         }
+    }
+    func freshImport(_ id:UUID)->Bool {
+        guard let path=paths[id],let stamp=prefs.string(forKey:Self.key(path)+".import") else{return false}
+        return stamp==prefs.string(forKey:Self.key(path)+".stamp")
+    }
+    func bindImport(_ id:UUID,to replacement:UUID)throws {
+        guard let path=paths[id],let index=history.firstIndex(where:{$0.id==id}),
+              recent.contains(path),!locked(id),Self.stamp(path)==history[index].revision,
+              id==replacement || paths[replacement]==nil else{throw SyncFailure("Import changed during sync. Retry.")}
+        let key=Self.key(path)
+        prefs.set(replacement.uuidString.lowercased(),forKey:key)
+        prefs.removeObject(forKey:key+".import")
+        paths.removeValue(forKey:id)
+        paths[replacement]=path
+        history[index]=SessionHeader(id:replacement,revision:history[index].revision)
     }
     func locked(_ id:UUID)->Bool {
         guard let p=paths[id] else{
@@ -68,7 +90,7 @@ import Foundation
     }
     func install(_ s:Session) async throws {
         let url=try await Task.detached(priority:.utility){
-            if s.km {return try KMStore.restore(s.csv)}
+            if s.km {return try KMStore.restore(s.csv,expected:s.id)}
             let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Synced")
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let target=dir.appendingPathComponent(s.id.uuidString+".csv")
@@ -82,6 +104,7 @@ import Foundation
         }.value
         let p=url.path,k=Self.key(p)
         guard let stamp=Self.stamp(p) else{throw SyncFailure("Could not install recording.")}
+        prefs.removeObject(forKey:k+".import")
         prefs.set(s.id.uuidString.lowercased(),forKey:k)
         prefs.set(stamp,forKey:k+".stamp")
         prefs.set(s.usb,forKey:k+".usb")

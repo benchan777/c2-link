@@ -20,7 +20,9 @@ internal object KmStore {
     }
     fun packet(f:File):ByteArray{
         val b=File(f.kmFolder,"wire").readBytes()
-        require(f.name=="C2-Sync-${id(b)}.csv" && File(f.kmFolder,"csv.sha").readText()==f.readBytes().digest())
+        val base=id(b)
+        val name=f.name.removePrefix("C2-Sync-").removeSuffix(".csv")
+        require((name=="$base-import" || UsbIdentity.matches(base,name)) && File(f.kmFolder,"csv.sha").readText()==f.readBytes().digest())
         return b
     }
     fun restore(bytes:ByteArray,legacy:Boolean=false):JSONObject{
@@ -36,12 +38,18 @@ internal object KmStore {
 
     // Finish the immutable companion first. The CSV rename publishes the row.
     @Synchronized fun install(dir:File,prefs:SharedPreferences,data:JSONObject,expected:String?=null,
-                              date:Long=0,allowed:()->Boolean={true}):File {
+                              date:Long=0,hardware:Boolean=false,allowed:()->Boolean={true}):File {
         val wire=unpack(data.getString("wire"))
-        val id=id(wire)
-        require(expected==null || expected==id)
-        val f=File(dir,"C2-Sync-$id.csv")
+        val base=id(wire)
+        val id=expected?:base
+        require(UsbIdentity.matches(base,id))
         val key=data.getString("key")
+        if(hardware){
+            val existing=prefs.getString("km.entry:$key",null)?.let{File(dir,it)}
+            if(existing!=null && existing.isFile && existing.isKm && packet(existing).contentEquals(wire))return existing
+        }
+        // A local import must never occupy a tombstoned UUID's download path.
+        val f=File(dir,if(hardware)"C2-Sync-$base-import.csv" else "C2-Sync-$id.csv")
         val name=String(wire,6,16,Charsets.UTF_8).substringBefore('\u0000')
         val temp=File(dir,".km-"+UUID.randomUUID())
         val pending=File.createTempFile("km-",".part",dir)
@@ -64,7 +72,7 @@ internal object KmStore {
                 check(pending.renameTo(f))
             }
             val pref="sync:"+f.name
-            check(prefs.edit().putString(pref,id).putString("stamp:$pref",f.revision())
+            check(prefs.edit().putString("imported:$pref",if(hardware)f.revision() else null).putString(pref,id).putString("stamp:$pref",f.revision())
                 .putBoolean("usb:$pref",false).putString("km.name:"+f.name,name)
                 .putString("km.entry:$key",f.name).commit())
             return f

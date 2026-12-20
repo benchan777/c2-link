@@ -36,19 +36,31 @@ A connected client with no pending work checks a small revision marker. An uncha
 - Anyone who can write the folder can change recordings and propagate deletions. Restrict access and maintain separate backups. HTTPS protects transfers. Recordings on the NAS are readable by anyone with folder access. Hashes detect corruption and do not authenticate a writer.
 - Credentials and any trusted-device token use Mac Keychain or AES-GCM with Android Keystore. The OTP is used for the current sign-in. A device without DSM trusted-device support may require a fresh code. Use the sign-in controls to refresh access.
 
+## Reimporting a deleted recording
+
+Update all synced devices to 2.32 or later. To bring back a deleted recording, use **USB Import** on one device and choose the original KM003C file or C2 Pro slot again. Sync will share the restored copy. This also works if the deletion is still queued or has been consolidated by **Clean up NAS metadata**. A device that was offline still drops its stale copy. If an earlier version already removed your reimport, import it again after updating.
+
 ## Interchange
 
 ### POWER-Z KM003C
 
 Version 2.18 includes KM003C imports from 2.17 and later in the same optional sync as C2 Pro recordings. Update both clients. With automatic sync enabled these recordings are eligible on the next pass. A synced deletion removes the library entry on other devices. It leaves meter memory intact. Favorites and notes stay local.
 
-Each KM003C object uses `c2link-v1-<uuid>-<sha256>.km` at the root. The archive contains ASCII `C2KM1`, LF, the 48-byte catalog entry including the meter filename and totals, then the original 16-byte signed samples. The UUID is the first 16 bytes of SHA-256 of the entire archive. Two imports with identical metadata and samples have the same ID regardless of device or import time. Clients verify the checksum, ID and sample count and reconstruct both graph views and exports locally. The displayed import time can differ between devices.
+An original KM003C object uses `c2link-v1-<uuid>-<sha256>.km` at the root. The archive contains ASCII `C2KM1`, LF, the 48-byte catalog entry including the meter filename and totals, then the original 16-byte signed samples. The UUID is the first 16 bytes of SHA-256 of the entire archive. Two imports with identical metadata and samples have the same ID regardless of device or import time. Clients verify the checksum, ID and sample count and reconstruct both graph views and exports locally. The displayed import time can differ between devices.
 
 ### C2 Pro
 
-Each C2 Pro root object uses `c2link-v1-<uuid>-<sha256>.bin`. Its content is a UTF-8 header line `C2LINK1 capture <file-modification-time-ms>` or `C2LINK1 usb 0`, LF, then the original CSV. This preserves Wh, Ah, elapsed milliseconds and sample precision without reintegration. USB has no trusted wall clock, so the receiving device may show the import date. Separate meter display totals are local metadata.
+An original C2 Pro root object uses `c2link-v1-<uuid>-<sha256>.bin`. Its content is a UTF-8 header line `C2LINK1 capture <file-modification-time-ms>` or `C2LINK1 usb 0`, LF, then the original CSV. This preserves Wh, Ah, elapsed milliseconds and sample precision without reintegration. USB has no trusted wall clock, so the receiving device may show the import date. Separate meter display totals are local metadata.
 
 Captured files have persistent random IDs. For onboard imports, SHA-256 covers `C2USB1` and each line of integer nanovolts, nanoamps and elapsed milliseconds separated by commas, with LF after each line. The first 16 digest bytes form the UUID. This ignores slot, file name and import time. Two different USB runs with exactly the same measured sequence and timing cannot be distinguished. Keep a separate CSV if that distinction matters. An ordinary live recording with the same readings has a different identity.
+
+### Restored USB recordings
+
+Only a fresh meter import can advance past a deleted ID. On reconciliation, both clients start with the original capture UUID and skip consecutive IDs covered by local deletion intent, verified deletion markers or verified indexes. They use the first surviving ID, so separate restores of the same capture with the same deletion history converge. The original deletion history remains in place.
+
+For generation 1 through 65535, concatenate the four-digit lowercase hexadecimal generation and the first 28 hex digits of SHA-256 of UTF-8 `C2Restore1 <lowercase-capture-uuid> <decimal-generation>` with no trailing newline. Format those 32 digits as a UUID. Restored files use the same payload with extension `.rkm` for KM003C or `.rusb` for C2 Pro. Older clients skip these recordings. Readers verify the ID against the payload and generation.
+
+### Metadata
 
 The `C2 Link Metadata` directory holds immutable titles, deletion markers and deletion indexes plus a replaceable revision hint. New objects are read back before acknowledgement. A fresh connection performs a full comparison and repairs a missing hint. Published recording conflicts stop the operation and preserve both versions. Local download files are staged before becoming visible.
 

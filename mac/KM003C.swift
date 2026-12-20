@@ -115,17 +115,20 @@ enum KMStore {
         for i in stride(from:0,to:bytes.count,by:2){result.append(try nibble(bytes[i])*16+nibble(bytes[i+1]))}
         return result
     }
-    static func restore(_ bytes:Data,legacy:Bool=false)throws->URL{
+    static func restore(_ bytes:Data,legacy:Bool=false,expected:UUID?=nil)throws->URL{
         let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:url)}
         try bytes.write(to:url,options:.withoutOverwriting)
         let data=try KMWorker().run([legacy ? "--upgrade-km":"--restore-km",url.path])
-        return try install(data)
+        return try install(data,expected:expected)
     }
-    static func install(_ data:Data)throws->URL{
+    static func install(_ data:Data,expected:UUID?=nil)throws->URL{
         let f=try JSONDecoder().decode(KMFile.self,from:data)
         let binary=try unpack(f.wire)
-        let id=try Wire.kmID(binary).uuidString.lowercased()
+        let base=try Wire.kmID(binary)
+        let identity=expected ?? base
+        try checkedSync(Wire.matches(base,identity))
+        let id=identity.uuidString.lowercased()
         let url=library.appendingPathComponent("KM-"+id+".csv")
         let fm=FileManager.default
         try fm.createDirectory(at:library,withIntermediateDirectories:true)
@@ -142,9 +145,11 @@ enum KMStore {
         prefs.set(url.path,forKey:"km.entry."+f.key)
         return url
     }
-    @MainActor static func register(_ url:URL) {
+    @MainActor static func register(_ url:URL,hardware:Bool=false) {
         let store=CsvStore(),path=url.path
+        if store.recent.contains(path){return}
         let key=CsvStore.key(path)
+        store.prefs.set(hardware ? CsvStore.stamp(path):nil,forKey:key+".import")
         store.prefs.set(String(url.deletingPathExtension().lastPathComponent.dropFirst(3)),forKey:key)
         store.prefs.set(CsvStore.stamp(path),forKey:key+".stamp")
         if !store.recent.contains(path){store.recent=[path]+store.recent}
@@ -269,7 +274,7 @@ enum KMStore {
                         guard try JSONDecoder().decode(KMFile.self,from:data).key==entry.key,!w.cancelled else{throw KMFailure.changed}
                         return try KMStore.install(data)
                     }.value
-                    KMStore.register(url);last=url.path;success+=1
+                    KMStore.register(url,hardware:true);last=url.path;success+=1
                     let elapsed=max(0.001,-began.timeIntervalSinceNow)
                     record(String(format:"Verified %d samples · %.2f s · %.1f KB/s",entry.sample_count,elapsed,Double(entry.sample_count)*0.016/elapsed))
                 }catch{

@@ -33,9 +33,16 @@ class SyncTest {
         var active=false
         val store=CsvStore(context.getDir(key,0),prefs){active}
         val sync=RecordingSync(store,ledger)
-        fun seed(){
+        fun seed(hardware:Boolean=false){
             val f=File(store.dir,"C2-Recording-1.csv")
             f.writeBytes(csv)
+            if(hardware){
+                // Monitor records the capture ID and revision for every new USB save.
+                val key="sync:"+f.name
+                prefs.edit().putString(key,CsvWire.validate(csv,true))
+                    .putString("stamp:$key",f.revision()).putBoolean("usb:$key",true)
+                    .putString("imported:$key",f.revision()).commit()
+            }
             prefs.edit().putString("meter:"+f.name,"usb").commit()
         }
     }
@@ -102,6 +109,29 @@ class SyncTest {
         val local=b.store.file(uuid)
         assertTrue(a.sync.deleteLocal(uuid));a.sync.run(folder);b.sync.run(folder)
         assertFalse(local.exists() || local.kmFolder.exists())
+        val restored="00011cc6-a4ac-6ad0-e344-2c5cab1dbc16"
+        for(client in listOf(a,b)){
+            val saved=KmStore.install(client.store.dir,client.prefs,data,hardware=true)
+            if(client==a){
+                val tomb=folder.blobs.keys.single{it.endsWith(".deleted")}
+                val valid=folder.blobs.getValue(tomb)
+                folder.blobs[tomb]=byteArrayOf()
+                assertTrue(runCatching{client.sync.run(folder)}.isFailure)
+                assertTrue(saved.exists() && client.store.freshImport(uuid))
+                folder.blobs[tomb]=valid
+            }
+            client.sync.run(folder)
+            assertEquals(saved,client.store.file(restored))
+            assertEquals(saved,KmStore.install(client.store.dir,client.prefs,data,hardware=true))
+            assertFalse(client.store.freshImport(restored))
+            client.sync.run(folder)
+        }
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".rkm")})
+        assertTrue(a.sync.deleteLocal(restored))
+        KmStore.install(a.store.dir,a.prefs,data,hardware=true)
+        a.sync.run(folder)
+        assertTrue(a.store.file(UsbIdentity.restored(uuid,2)).exists())
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".rkm")})
     }
     @Test fun golden(){
         assertEquals(id,CsvWire.validate(csv,true))
@@ -138,6 +168,16 @@ class SyncTest {
         a.sync.cleanup(folder);assertTrue(folder.blobs.keys.single().endsWith(".idx"))
         b.sync.run(folder);c.sync.run(folder)
         assertFalse(b.store.file(id).exists());assertFalse(c.store.file(id).exists())
+        val restored="00010075-0cc3-c47e-cc23-5179230fe83c"
+        b.seed(true);b.sync.run(folder)
+        c.seed(true);c.sync.run(folder)
+        a.sync.run(folder)
+        for(client in listOf(a,b,c))assertArrayEquals(csv,client.store.file(restored).readBytes())
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".rusb")})
+        assertTrue(b.sync.deleteLocal(restored))
+        b.seed(true);b.sync.run(folder);a.sync.run(folder)
+        assertFalse(a.store.file(restored).exists())
+        assertArrayEquals(csv,a.store.file(UsbIdentity.restored(id,2)).readBytes())
     }
     @Test fun legacyCaptureGetsOriginalTimeAndBluetoothSource(){
         val a=Client("original");val b=Client("replica");val folder=Folder()

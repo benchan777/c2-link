@@ -94,8 +94,10 @@ public class Monitor extends Service {
      try(Writer w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp),"UTF-8"))){
       totals=transfer.write(w);
      }
+     String baseId=null;
      if(tmp.length()<=16L*1024*1024){
       String id=CsvWire.INSTANCE.validate(java.nio.file.Files.readAllBytes(tmp.toPath()),true);
+      baseId=id;
       String match=prefs.getString("usbMatch:"+id,"");
       if(!match.isEmpty()&&new File(dir,match).isFile()){
        prefs.edit().putString(key,match).putString("meter:"+match,meter).apply();
@@ -106,7 +108,13 @@ public class Monitor extends Service {
      File dest=new File(dir,"C2-Recording-"+stamp+".csv");
      if(dest.exists()||!tmp.renameTo(dest))throw new IOException();
      String label=transfer.slot.name()+" · "+source;
-     prefs.edit().putString(key,dest.getName()).putString("meter:"+dest.getName(),meter).putString("label:"+dest.getName(),label).apply();
+     SharedPreferences.Editor edit=prefs.edit().putString(key,dest.getName()).putString("meter:"+dest.getName(),meter).putString("label:"+dest.getName(),label);
+     if(baseId!=null){
+      String sync="sync:"+dest.getName(),revision=dest.length()+"-"+dest.lastModified();
+      edit.putString(sync,baseId).putString("stamp:"+sync,revision).putBoolean("usb:"+sync,true)
+          .putString("imported:"+sync,revision).putString("usbMatch:"+baseId,dest.getName());
+     }
+     edit.apply();
      Synology.INSTANCE.committed();
      result=label+fmt(" saved in History. Estimated %.6f Wh from %,d samples.",totals.wh,totals.count);
     }

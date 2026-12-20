@@ -37,6 +37,24 @@ struct Session { let id:UUID; let usb:Bool; let time:Int64; let csv:Data
     var km:Bool {csv.starts(with:Wire.kmHeader)}
 }
 enum Wire {
+    // Generation zero is the legacy content UUID. Four hex digits encode the
+    // restore generation so a peer can verify the other 112 bits in one hash.
+    static func restored(_ base:UUID,_ generation:Int)throws->UUID {
+        try checkedSync((1...65535).contains(generation),"Too many restores of this recording.")
+        let seed="C2Restore1 "+base.uuidString.lowercased()+" "+String(generation)
+        let hex=Array(String(format:"%04x",generation)+Data(seed.utf8).fingerprint.prefix(28))
+        return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(hex[$0])}.joined(separator:"-"))!
+    }
+    static func matches(_ base:UUID,_ id:UUID)->Bool {
+        if base==id{return true}
+        guard let n=Int(id.uuidString.prefix(4),radix:16) else{return false}
+        return (try? restored(base,n))==id
+    }
+    static func suffix(_ s:Session)throws->String {
+        if s.km{return try kmID(s.csv)==s.id ? ".km":".rkm"}
+        if s.usb,try validate(s.csv,usb:true) != s.id{return ".rusb"}
+        return ".bin"
+    }
     static let kmHeader=Data("C2KM1\n".utf8)
     static func kmID(_ body:Data)throws -> UUID {
         try checkedSync(body.starts(with:kmHeader) && body.count>=70)
@@ -77,16 +95,16 @@ enum Wire {
         return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(hex[$0])}.joined(separator:"-"))
     }
     static func encode(_ s:Session)throws -> Data {
-        if s.km {try checkedSync(try kmID(s.csv)==s.id);return s.csv}
+        if s.km {try checkedSync(try matches(kmID(s.csv),s.id));return s.csv}
         let id=try validate(s.csv,usb:s.usb)
-        try checkedSync(!s.usb || id==s.id)
+        try checkedSync(!s.usb || id.map{matches($0,s.id)}==true)
         let data=Data("C2LINK1 \(s.usb ? "usb" : "capture") \(s.usb ? 0:s.time)\n".utf8)+s.csv
         try checkedSync(data.count<=limit,"Recording exceeds the 16 MiB sync limit.")
         return data
     }
     static func decode(_ bytes:Data,id:UUID)throws -> Session {
         if bytes.starts(with:kmHeader){
-            try checkedSync(try kmID(bytes)==id)
+            try checkedSync(try matches(kmID(bytes),id))
             return Session(id:id,usb:false,time:0,csv:bytes)
         }
         guard let n=bytes.firstIndex(of:10),n<64,bytes.count<=limit else{throw SyncFailure("Invalid C2 Link recording.")}

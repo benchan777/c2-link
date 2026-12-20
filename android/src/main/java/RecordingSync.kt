@@ -31,8 +31,10 @@ private val indexName = Regex("c2link-deletions-v1-[0-9a-f]{64}[.]idx")
 private const val PREFIX = "c2link-v1-"
 private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 private val managed =
-    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|km|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
+    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
 
+private fun String.recordingData()=endsWith(".km") || endsWith(".bin") || endsWith(".rkm") || endsWith(".rusb")
+private fun String.kmData()=endsWith(".km") || endsWith(".rkm")
 private fun String.hashPart() = substringAfterLast('-').substringBefore('.')
 
 private fun marker(id: String) = "C2 Link deletion v1 $id".toByteArray()
@@ -166,7 +168,7 @@ internal class RecordingSync(
 
     // Keep recordings in the root and route only recognized helpers into metadata.
     private class LibraryFolder(val store: SyncFolder) : SyncFolder {
-        fun helper(n: String) = indexName.matches(n) || (managed.matches(n) && !n.endsWith(".bin") && !n.endsWith(".km"))
+        fun helper(n: String) = indexName.matches(n) || (managed.matches(n) && !n.recordingData())
 
         fun path(n: String) = if (helper(n)) "$METADATA_DIR/$n" else n
 
@@ -212,7 +214,7 @@ internal class RecordingSync(
         val stale = mutableListOf<String>()
         var titleBytes = 0L
         for ((id, files) in groups) {
-            if (id in archived || id in markers || files.count { it.endsWith(".bin") || it.endsWith(".km") } != 1) continue
+            if (id in archived || id in markers || files.count { it.recordingData() } != 1) continue
             val titles = files.filter { it.endsWith(".name") }
             if (titles.size < 2) continue
             val winner = titles.max()
@@ -261,8 +263,32 @@ internal class RecordingSync(
             ledger.all.keys.filter { it.startsWith("delete.") }.map { it.substringAfter('.') }
         val candidates = candidates()
         val local = main { complete(candidates) }
+        // Resolve explicit meter imports once against the verified destination
+        // history. Ordinary cached copies and NAS downloads never advance.
+        for(base in local.toList()){
+            if(!app.freshImport(base))continue
+            var next=base
+            var generation=0
+            while(true){
+                checkActive()
+                val tomb="$PREFIX$next.deleted"
+                if(tomb in groups[next].orEmpty())remote.checked(tomb)
+                else if(next !in archived && !deleted(next))break
+                next=UsbIdentity.restored(base,++generation)
+            }
+            checkActive()
+            check(!main{locked(base)})
+            app.bindImport(base,next)
+            if(next!=base){
+                local.remove(base)
+                local.add(next)
+                if(ledger.contains("dirty.$base"))rename(next)
+            }
+        }
         val time = clock()
-        for (id in (deletes + groups.keys + local).distinct()) {
+        val all=(deletes + groups.keys + local).distinct()
+        val (removed,remaining)=all.partition{it in archived || deleted(it) || "$PREFIX$it.deleted" in groups[it].orEmpty()}
+        for (id in removed+remaining) {
             if (
                 id in archived &&
                     id !in groups &&
@@ -330,7 +356,7 @@ internal class RecordingSync(
                 ledger.edit().putBoolean("delete.$id", true).apply()
                 continue
             }
-            val recordings = names.filter { it.endsWith(".bin") || it.endsWith(".km") }
+            val recordings = names.filter { it.recordingData() }
             if (recordings.size > 1)
                 throw NasError("Conflicting copies of one recording. Both preserved.")
             val remoteData = recordings.singleOrNull()
@@ -340,11 +366,11 @@ internal class RecordingSync(
                     if (f.length() > MAX_SYNC_BYTES)
                         throw NasError("A recording exceeds the 16 MiB sync limit.")
                     val stamp=app.stamp(f)
-                    val bytes = app.encode(id,f)
+                    val (bytes,extension) = app.encode(id,f)
                     if(app.stamp(f)!=stamp || main{locked(id)}) continue
-                    val key = "$PREFIX$id-${bytes.digest()}" + if(f.isKm)".km" else ".bin"
+                    val key = "$PREFIX$id-${bytes.digest()}" + extension
                     if (remoteData != null) {
-                        verify(f.isKm==remoteData.endsWith(".km"))
+                        verify(remoteData.endsWith(extension))
                         verify(CsvWire.equivalent(id,bytes,remote.checked(remoteData)))
                     } else if (!deleted(id)) { remote.publish(key, bytes); uploads++ }
                     if (!deleted(id)) ledger.edit().putString("data.$id", remoteData ?: key).putString("stamp.$id",stamp).apply()
@@ -352,12 +378,14 @@ internal class RecordingSync(
             } else if (remoteData != null) {
                 val bytes = remote.checked(remoteData)
                 checkActive()
-                if(remoteData.endsWith(".km")){
+                if(remoteData.kmData()){
+                    verify(remoteData.endsWith(if(KmStore.id(bytes)==id)".km" else ".rkm"))
                     app.installKm(id,bytes){checkActive();main{!locked(id) && !deleted(id)}}
                     downloads++
                     ledger.edit().putString("data.$id",remoteData).putString("stamp.$id",app.stamp(f)).apply()
                 }else{
                 val decoded=CsvWire.decode(id,bytes)
+                verify(remoteData.endsWith(decoded.extension(id)))
                 val tmp=File.createTempFile("sync-",".part",f.parentFile)
                 try {
                     FileOutputStream(tmp).use{ it.write(decoded.csv); it.fd.sync() }

@@ -5,11 +5,21 @@ import CryptoKit
 public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->UnsafeMutableRawPointer?{
     do {
         let data=Data(bytes:bytes,count:Int(length))
+        func imported(_ path:String)->UnsafeMutableRawPointer {
+            let prefs=UserDefaults.standard
+            if !(prefs.stringArray(forKey:"C2RecentCSV") ?? []).contains(path){
+                let key="c2sync.file."+Data(path.utf8).fingerprint
+                // Force a content scan even when the Mac retained the old CSV.
+                prefs.removeObject(forKey:key)
+                prefs.set(CsvStore.stamp(path),forKey:key+".import")
+            }
+            return Unmanaged.passRetained(path as NSString).toOpaque()
+        }
         let hash=SHA256.hash(data:data).prefix(12).map{String(format:"%02x",$0)}.joined()
         if let existing=UserDefaults.standard.string(forKey:"c2sync.usb."+hash),
            FileManager.default.fileExists(atPath:existing),
            (try? Data(contentsOf:URL(fileURLWithPath:existing)))==data {
-            return Unmanaged.passRetained(existing as NSString).toOpaque()
+            return imported(existing)
         }
         let folder=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Recordings")
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
@@ -17,7 +27,8 @@ public func archiveSlot(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32)->Un
         if FileManager.default.fileExists(atPath:url.path){
             guard try Data(contentsOf:url)==data else{return nil}
         }else{try data.write(to:url,options:.atomic)}
-        return Unmanaged.passRetained(url.path as NSString).toOpaque()
+        UserDefaults.standard.set(url.path,forKey:"c2sync.usb."+hash)
+        return imported(url.path)
     }catch{return nil}
 }
 

@@ -7,7 +7,25 @@ import java.security.MessageDigest
 import kotlin.math.roundToLong
 import kotlinx.coroutines.*
 
-internal data class Packet(val usb:Boolean,val time:Long,val csv:ByteArray)
+internal data class Packet(val usb:Boolean,val time:Long,val csv:ByteArray){
+    val captureId by lazy { CsvWire.validate(csv,usb) }
+    fun extension(id:String)=if(usb && captureId!=id)".rusb" else ".bin"
+}
+// Generation zero keeps the original content ID. Verify restored IDs from
+// the content and their four-digit generation, independently of local state.
+internal object UsbIdentity {
+    fun restored(base:String,generation:Int):String{
+        require(generation in 1..65535)
+        val hex=generation.toString(16).padStart(4,'0')+"C2Restore1 $base $generation".toByteArray().digest().take(28)
+        return "${hex.take(8)}-${hex.substring(8,12)}-${hex.substring(12,16)}-${hex.substring(16,20)}-${hex.substring(20)}"
+    }
+    fun matches(base:String,id:String):Boolean{
+        if(id==base)return true
+        val n=id.take(4).toIntOrNull(16)?:return false
+        return n>0 && restored(base,n)==id
+    }
+}
+
 internal object CsvWire {
     fun validate(csv:ByteArray,usb:Boolean):String? {
         require(csv.size<=MAX_SYNC_BYTES)
@@ -41,8 +59,8 @@ internal object CsvWire {
         return listOf(h.take(8),h.substring(8,12),h.substring(12,16),h.substring(16,20),h.substring(20,32)).joinToString("-")
     }
     fun encode(id:String,p:Packet):ByteArray {
-        val key=validate(p.csv,p.usb)
-        require(!p.usb || key==id)
+        val key=p.captureId
+        require(!p.usb || UsbIdentity.matches(key!!,id))
         val header=if(p.usb)"C2LINK1 usb 0\n" else "C2LINK1 capture ${p.time}\n"
         return (header.toByteArray()+p.csv).also{require(it.size<=MAX_SYNC_BYTES)}
     }
@@ -81,7 +99,8 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
             if(id==null || prefs.getString("stamp:$key",null)!=stamp){
                 val usb=prefs.contains("meter:"+f.name) || prefs.getBoolean("usb:$key",false)
                 if(usb && f.length()>MAX_SYNC_BYTES)throw NasError("USB recording exceeds 16 MiB.")
-                id=if(f.isKm)KmStore.id(KmStore.packet(f)) else if(usb)CsvWire.validate(f.readBytes(),true)!! else UUID.randomUUID().toString()
+                val base=if(f.isKm)KmStore.id(KmStore.packet(f)) else if(usb)CsvWire.validate(f.readBytes(),true) else null
+                id=if(base==null)UUID.randomUUID().toString() else id?.takeIf{UsbIdentity.matches(base,it)}?:base
                 check(prefs.edit().putString(key,id).putString("stamp:$key",stamp).putBoolean("usb:$key",usb)
                     .putLong("time:$key",f.lastModified()).commit())
             }
@@ -91,10 +110,30 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
         }
         return files.keys.toSet()
     }
-    fun encode(id:String,f:File):ByteArray {
+    fun freshImport(id:String):Boolean {
+        val f=files[id]?:return false
         val key="sync:"+f.name
-        if(f.isKm)return KmStore.packet(f).also{require(KmStore.id(it)==id)}
-        return CsvWire.encode(id,Packet(prefs.getBoolean("usb:$key",false),prefs.getLong("time:$key",0),f.readBytes()))
+        return prefs.getString("imported:$key",null)==stamp(f) &&
+            prefs.getString(key,null)==id && (f.isKm || prefs.getBoolean("usb:$key",false))
+    }
+    fun bindImport(id:String,next:String){
+        val f=files.getValue(id)
+        val key="sync:"+f.name
+        check(freshImport(id) && (next==id || next !in files))
+        check(prefs.edit().putString(key,next).remove("imported:$key").commit())
+        files.remove(id)
+        files[next]=f
+    }
+    fun encode(id:String,f:File):Pair<ByteArray,String> {
+        val key="sync:"+f.name
+        if(f.isKm){
+            val bytes=KmStore.packet(f)
+            val base=KmStore.id(bytes)
+            require(UsbIdentity.matches(base,id))
+            return bytes to (if(base==id)".km" else ".rkm")
+        }
+        val packet=Packet(prefs.getBoolean("usb:$key",false),prefs.getLong("time:$key",0),f.readBytes())
+        return CsvWire.encode(id,packet) to packet.extension(id)
     }
     fun install(id:String,tmp:File,p:Packet){
         val f=file(id)
@@ -103,11 +142,14 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
         check(prefs.edit().putString(key,id).putBoolean("usb:$key",p.usb).putLong("time:$key",p.time)
             .putString("stamp:$key",stamp(tmp)).commit())
         check(!f.exists() && tmp.renameTo(f))
-        if(p.usb)prefs.edit().putString("usbMatch:$id",f.name).apply()
+        if(p.usb){
+            val base=p.captureId!!
+            prefs.edit().putString("usbMatch:$base",f.name).apply()
+        }
         files[id]=f
     }
     fun installKm(id:String,bytes:ByteArray,allowed:()->Boolean){
-        require(KmStore.id(bytes)==id)
+        require(UsbIdentity.matches(KmStore.id(bytes),id))
         val data=KmStore.restore(bytes)
         files[id]=KmStore.install(dir,prefs,data,id,allowed=allowed)
     }

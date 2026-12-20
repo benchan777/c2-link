@@ -20,7 +20,7 @@ private func recordingID(_ name: String) -> String? {
   guard validID(id) else { return nil }
   let suffix = String(name.dropFirst(prefix.count + 36))
   return suffix.range(
-    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|km|origin)))$",
+    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin)))$",
     options: .regularExpression) != nil ? id : nil
 }
 func legacyHelper(_ name: String) -> Bool {
@@ -29,6 +29,9 @@ func legacyHelper(_ name: String) -> Bool {
 }
 private func isIndex(_ s: String) -> Bool {
   s.range(of: "^c2link-deletions-v1-[0-9a-f]{64}[.]idx$", options: .regularExpression) != nil
+}
+private func recordingData(_ name:String)->Bool {
+  name.hasSuffix(".bin") || name.hasSuffix(".km") || name.hasSuffix(".rkm") || name.hasSuffix(".rusb")
 }
 private func groupedRecordings(_ names:Set<String>) -> [String:[String]] {
   var groups = [String:[String]]()
@@ -122,6 +125,8 @@ extension SyncFolder {
 
 @MainActor protocol LocalLibrary: AnyObject {
   var history: [SessionHeader] { get }
+  func freshImport(_ id:UUID)->Bool
+  func bindImport(_ id:UUID,to replacement:UUID)throws
   func locked(_ id: UUID) -> Bool
   func load(_ id: UUID) async throws -> Session
   func install(_ s: Session) async throws
@@ -185,7 +190,7 @@ struct SyncLedger {
   func matchesRemote(_ header:SessionHeader) -> Bool {
     let id = header.id.uuidString.lowercased()
     return !header.revision.isEmpty && !deleted(id) && !pending(header)
-      && (value("key." + id).hasSuffix(".bin") || value("key." + id).hasSuffix(".km"))
+      && recordingData(value("key." + id))
   }
   func pending(_ header:SessionHeader) -> Bool {
     let id = header.id.uuidString.lowercased()
@@ -203,10 +208,31 @@ struct SyncLedger {
     try Task.checkCancellation()
     let (archived, _) = try await history(remote, indexes)
     var eligible = Set<String>()
+    // Only a new hardware import may advance past a deletion. Existing files,
+    // downloads and stale replicas still take the ordinary deletion path.
+    for header in local.history where local.freshImport(header.id) && !local.locked(header.id) {
+      let base=header.id
+      var next=base, generation=0
+      while true {
+        let key=next.uuidString.lowercased()
+        let markerName=prefix+key+".deleted"
+        if groups[key]?.contains(markerName)==true {
+          _ = try await remote.verified(markerName)
+        } else if !archived.contains(key) && !deleted(key) { break }
+        generation+=1
+        next=try Wire.restored(base,generation)
+      }
+      try Task.checkCancellation()
+      guard local.freshImport(base),!local.locked(base) else{throw SyncFailure("Import changed during sync. Retry.")}
+      try local.bindImport(base,to:next)
+      if next != base && number("dirty."+base.uuidString.lowercased())>0 {renamed(next.uuidString.lowercased())}
+    }
     let headers = Dictionary(
       uniqueKeysWithValues: local.history.map { ($0.id.uuidString.lowercased(), $0) })
     // A no-op comparison must not redraw every visible badge for each file.
-    for (index,id) in Set(headers.keys).union(groups.keys).union(ids("delete.")).enumerated() {
+    let all=Set(headers.keys).union(groups.keys).union(ids("delete."))
+    let removals=all.filter{archived.contains($0) || deleted($0) || groups[$0]?.contains(prefix+$0+".deleted")==true}
+    for (index,id) in (Array(removals)+all.subtracting(removals)).enumerated() {
       if index > 0 && index.isMultiple(of:32) { await Task.yield() }
       try Task.checkCancellation()
       guard let uuid = UUID(uuidString: id) else { continue }
@@ -245,7 +271,7 @@ struct SyncLedger {
         }
         continue
       }
-      let bins = files.filter { $0.hasSuffix(".bin") || $0.hasSuffix(".km") }
+      let bins = files.filter(recordingData)
       if bins.count >= 2 { progress(uuid) }
       try checkedSync(bins.count < 2, "Conflicting recording copies. Both were preserved.")
       let bin = bins.first
@@ -254,10 +280,11 @@ struct SyncLedger {
         if bin == nil || value("key." + id) != bin || value("revision." + id) != revision {
           progress(uuid)
           let s = try await local.load(uuid)
-          let bytes = try await Task.detached(priority: .utility) { try Wire.encode(s) }.value
+          let (bytes,suffix) = try await Task.detached(priority: .utility) { (try Wire.encode(s),try Wire.suffix(s)) }.value
           let digest = await Task.detached(priority:.utility){bytes.fingerprint}.value
-          let key = base + "-" + digest + (s.km ? ".km" : ".bin")
+          let key = base + "-" + digest + suffix
           if let bin {
+            try checkedSync(bin.hasSuffix(suffix))
             let copy = try await remote.verified(bin)
             if copy != bytes {
               let same = try await Task.detached(priority:.utility) {
@@ -278,9 +305,13 @@ struct SyncLedger {
         progress(uuid)
         transfer(false,false)
         let bytes = try await remote.verified(bin)
-        let s = try await Task.detached(priority: .utility) { try Wire.decode(bytes, id: uuid) }
+        let s = try await Task.detached(priority: .utility) {
+          let decoded=try Wire.decode(bytes,id:uuid)
+          try checkedSync(try bin.hasSuffix(Wire.suffix(decoded)))
+          return decoded
+        }
           .value
-        try checkedSync(s.km == bin.hasSuffix(".km"))
+
         guard !deleted(id), !local.locked(uuid) else { continue }
         try await local.install(s)
         transfer(false,true)
@@ -399,7 +430,7 @@ struct SyncLedger {
         markers.insert(id)
         continue
       }
-      guard !archived.contains(id), files.filter({ $0.hasSuffix(".bin") || $0.hasSuffix(".km") }).count == 1 else { continue }
+      guard !archived.contains(id), files.filter(recordingData).count == 1 else { continue }
       let titles = files.filter { $0.hasSuffix(".name") }
       guard titles.count > 1, let winner = titles.max() else { continue }
       // Keep the same revision/hash winner as sync, even for a cleared title.
