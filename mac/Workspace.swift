@@ -63,7 +63,12 @@ private struct MenuReading:View {
     @Published var problem=""
     var pending=[String:Snapshot]()
     var showGraph:((String)->Void)?
-    func showRecording(_ path:String){showGraph?(viewerKey(path))}
+    @Published var counterRequests=[String:Int]()
+    func showRecording(_ path:String,counter:Int?=nil){
+        let key=viewerKey(path)
+        counterRequests[key]=counter
+        showGraph?(key)
+    }
     var serial:Int32=0
     var alarm=false,lowAlarm=false
     func go(_ n:Int32){c2action(n);sync()}

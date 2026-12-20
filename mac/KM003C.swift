@@ -306,12 +306,15 @@ struct KMDiagnostics:View {
 }
 struct KMChart:View {
     let source:KMFile
+    let key:String
+    @ObservedObject var desk:Desk
     @State private var pair=[Snapshot]()
     @State private var failed=false
     var body:some View{
         VStack{
             if pair.count==2{
-                GraphViewer(file:pair[0],original:pair[1],events:Set(source.events),uncertain:Set(source.uncertain))
+                GraphViewer(file:pair[0],original:pair[1],events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
+                    get:{desk.counterRequests[key]},set:{desk.counterRequests[key]=$0}))
                     .toolbar{
                         ToolbarItem(placement:.primaryAction){
                             Menu("Export",systemImage:"square.and.arrow.up"){
@@ -338,8 +341,10 @@ private struct KMProcessedEnergy:View {
     let path:String?
     @State private var energy:Double?
     var body:some View {
-        Text(energy.map{num($0,6)+" Wh"} ?? "—")
-            .foregroundStyle(Ink.energy).frame(width:126,alignment:.trailing)
+        HStack(spacing:3){
+            if let path,energy != nil{KMCounterWarning(path:path)}
+            Text(energy.map{num($0,6)+" Wh"} ?? "—").lineLimit(1).minimumScaleFactor(0.85)
+        }.foregroundStyle(Ink.energy).frame(width:126,alignment:.trailing)
             .task(id:path){
                 energy=nil
                 guard let path,!UserDefaults.standard.bool(forKey:"km.untimed."+path) else{return}
@@ -438,5 +443,31 @@ struct KMPanel:View {
             }
         }.card(tint:aqua)
         .onChange(of:model.entries.map(\.key)){_,_ in selected=[]}
+    }
+}
+
+struct KMCounterWarning:View {
+    let path:String
+    @EnvironmentObject private var desk:Desk
+    @State private var notice:CounterNotice?
+    var body:some View {
+        Group {
+            if let notice {
+                let hint=notice.level.rawValue+(notice.sample.map{" · Inspect sample "+String($0+1)} ?? " · Open graph")
+                Button {
+                    desk.showRecording(path,counter:notice.sample)
+                }label:{
+                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(notice.level == .missing ? Color.red:Color.orange)
+                        .frame(width:18,height:16).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(hint).help(hint)
+            } else { Color.clear.frame(width:0,height:0) }
+        }.task(id:path){
+            notice=nil
+            let result=await Task.detached(priority:.utility){[path] () -> CounterNotice? in
+                guard let f=try? KMStore.snapshot(path) else{return nil}
+                return CounterNotice.read(f.original,f.events,f.uncertain)
+            }.value
+            if !Task.isCancelled{notice=result}
+        }
     }
 }

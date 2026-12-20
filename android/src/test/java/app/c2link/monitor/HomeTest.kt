@@ -454,6 +454,29 @@ class HomeTest {
         await("Import meter recordings")
     }
 
+    @Test fun counterWarningOpensAffectedSample(){
+        val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
+        val dir=f.kmFolder
+        check(dir.mkdirs())
+        try {
+            File(dir,"wire").writeBytes(ByteArray(70).apply{this[23]=1})
+            File(dir,"events").writeText("[1]")
+            File(dir,"uncertain").writeText("[]")
+            val start=Engine.HEADER+"5,1,5,5,21.493610,4.309956,0\r\n"
+            f.writeText(start+"5,1,5,5,21.512383,4.324944,1000\r\n")
+            File(dir,"Original.csv").writeText(start+"5,1,5,5,0.018773,0.014988,1000\r\n")
+            assertEquals(CounterLevel.Review,readCounterNotice(f)?.level)
+            tap("Recordings")
+            val warning=hasContentDescription("Review counter change · Open counter event")
+            ui.waitUntil(10000){ui.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty()}
+            ui.onNode(warning).performClick()
+            await("KM003C counter changes")
+            ui.onNodeWithText("Possible counter conversion issue",substring=true).assertExists()
+            tap("Go to sample")
+            await("Ref")
+        }finally{dir.deleteRecursively();f.delete()}
+    }
+
     @Test fun kmLocalViewer(){
         assertTrue(possibleConversion(21.493610-0.018773,4309.956-14.988))
         assertFalse(possibleConversion(21.474837,0.0))

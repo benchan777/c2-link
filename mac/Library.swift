@@ -552,24 +552,31 @@ struct Library:View {
     private func previewHelp(_ r:Recording)->String{
         [duration(r.seconds),num(r.peak,2)+" W peak",num(r.energy,6)+" Wh"].joined(separator:" · ")
     }
-    func summary(_ r:Recording,_ width:CGFloat,_ preview:CGFloat)->some View{
+    func summary(_ r:Recording,_ compact:Bool,_ preview:CGFloat)->some View{
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:8){
                 recordingHeading(r)
                 HStack(spacing:8){
                     sourceBadge(r)
-                    Text(recordingTime(r)).font(.callout).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(TileInk.secondary)
+                    Text(compact ? (r.estimated ? "≈ ":"")+r.date.formatted(date:.numeric,time:.shortened):recordingTime(r))
+                        .font(.callout).lineLimit(1).foregroundStyle(TileInk.secondary).help(recordingTime(r))
+                    if compact{Text(duration(r.seconds)).font(.callout).foregroundStyle(TileInk.secondary).fixedSize()}
                 }
                 recordingStats(r)
-            }.frame(minWidth:width,maxWidth:.infinity,alignment:.leading)
+            }.frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
             Button{
                 if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
                 else if editing==nil{openGraph(r)}
-            }label:{Sparkline(r:r).frame(minWidth:preview,idealWidth:preview,maxWidth:preview*1.8,minHeight:42,maxHeight:42).contentShape(Rectangle())}
+            }label:{Sparkline(r:r).frame(width:preview,height:42).contentShape(Rectangle())}
                 .buttonStyle(.plain).accessibilityLabel("Open graph")
                 .help(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
-                Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
+                HStack(spacing:3){
+                    if r.origin=="KM003C" && !UserDefaults.standard.bool(forKey:"km.untimed."+r.id){
+                        KMCounterWarning(path:r.id)
+                    }
+                    Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
+                }.frame(height:16)
                 Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(105)
             }
         }.contentShape(Rectangle())
@@ -598,7 +605,9 @@ struct Library:View {
         }
         Button("Show CSV in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.id)])}
     }
-    func row(_ r:Recording)->some View{
+    func row(_ r:Recording,width:CGFloat)->some View{
+        let compact=width<1030
+        let preview=compact ? min(180,max(110,width-740)):min(270,width-820)
         let untimed=r.origin=="KM003C" && UserDefaults.standard.bool(forKey:"km.untimed."+r.id)
         let open=expanded==r.id
         let selected=selection.contains(r.id)
@@ -606,15 +615,18 @@ struct Library:View {
             HStack(spacing:10){
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+title(r),isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
-                ViewThatFits(in:.horizontal){summary(r,300,150);summary(r,245,104);summary(r,210,64)}
+                summary(r,compact,preview)
                 if untimed{
-                    Button("Export JSON"){openGraph(r)}
+                    Button("Export JSON",systemImage:"square.and.arrow.up"){openGraph(r)}.labelStyle(.iconOnly).help("Export JSON")
                 }else{
                 Button("Open graph",systemImage:"chart.xyaxis.line"){openGraph(r)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
-                Button("CSV"){copyCSV(r)}.help("Save CSV copy")
+                if !compact{Button("CSV"){copyCSV(r)}.help("Save CSV copy")}
                 }
-                Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")
-                MoreActions(title:"More recording actions"){secondaryActions(r)}
+                if !compact{Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")}
+                MoreActions(title:"More recording actions"){
+                    if compact && !untimed{Button("Save CSV copy…"){copyCSV(r)}}
+                    secondaryActions(r)
+                }
             }.buttonStyle(.bordered)
             if open{
                 HStack{
@@ -654,9 +666,10 @@ struct Library:View {
                         if !Task.isCancelled && notice==message{notice=""}
                     }
             }
+            GeometryReader{bounds in
             ScrollViewReader{proxy in
                 ScrollView{
-                    LazyVStack(spacing:12){ForEach(displayed){r in row(r).id(r.id)}}.padding(.vertical,8)
+                    LazyVStack(spacing:12){ForEach(displayed){r in row(r,width:bounds.size.width).id(r.id)}}.padding(.vertical,8)
                 }.onChange(of:scrollTo){_,path in if let path{proxy.scrollTo(path);scrollTo=nil}}
                 .overlay{
                     if rows.isEmpty{ContentUnavailableView("No saved sessions",systemImage:"chart.xyaxis.line",description:Text("Open a CSV or import a USB recording."))}
@@ -666,6 +679,7 @@ struct Library:View {
                         }
                     }
                 }
+            }
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}

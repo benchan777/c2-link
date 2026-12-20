@@ -6,6 +6,8 @@ export CLANG_MODULE_CACHE_PATH="$tmp/cache" XDG_CACHE_HOME="$tmp/cache"
 trap 'rm -rf "$tmp"' EXIT
 if [[ -n ${SWIFT:-} ]]; then export PATH="$SWIFT/bin:$PATH"; fi
 python3 mac/linux/test_link_sdk.py
+swiftc -parse-as-library mac/CounterNotice.swift tests/CounterChecks.swift -o "$tmp/counters"
+"$tmp/counters"
 swiftc -parse-as-library mac/ReadingText.swift tests/ReadingTextChecks.swift -o "$tmp/reading"
 "$tmp/reading"
 swiftc -parse-as-library mac/ViewerData.swift tests/ViewerChecks.swift -o "$tmp/viewer"

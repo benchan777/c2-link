@@ -49,7 +49,8 @@ class Routes {
     var scan by mutableStateOf("")
     fun notice(s:String){message=s}
     fun show(s:String){title=s}
-    fun graph(f:File){if(f.jsonOnly){file(f);return};title="";graphPath=f.name}
+    var counterIndex:Int?=null
+    @JvmOverloads fun graph(f:File,sample:Int?=null){counterIndex=sample;if(f.jsonOnly){file(f);return};title="";graphPath=f.name}
     fun file(f:File){current=f;show("Recording")}
     fun scanStatus(s:String){scan=s}
     fun beginScan(){devices.clear();ranks.clear();scan="Scanning for C2 Pro…";show("Bluetooth")}

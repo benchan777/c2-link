@@ -398,12 +398,14 @@ struct GraphViewer:View {
         }
     }
     @State private var showCounters=false
+    @Binding private var counterRequest:Int?
+    private let counterNotice:CounterNotice?
     private func counterEvent(_ i:Int,_ raw:Snapshot)->some View{
         let wh=raw.at(i-1,3)-raw.at(i,3)
         let mah=raw.at(i-1,4)-raw.at(i,4)
         // Diagnostic only. A paired drop within one source unit of these
         // scaled boundaries resembles A16.d but cannot establish its cause.
-        let boundary=abs(wh-21.47483648)<=0.000001 && abs(mah-4294.967296)<=0.001
+        let boundary=CounterNotice.conversion(wh,mah)
         return VStack(alignment:.leading,spacing:5){
             HStack{
                 Text(clockText(raw.at(i,7))+" · Sample "+String(i+1)).bold()
@@ -426,6 +428,7 @@ struct GraphViewer:View {
         let indices=events.union(uncertain).filter{$0>0 && $0<min(raw.count,processed.count)}.sorted()
         return VStack(alignment:.leading,spacing:10){
             Text("KM003C counter changes").font(.headline)
+            if let counterNotice{Text(counterNotice.level.rawValue).bold()}
             Text("Meter values show original magnitudes. C2 Link tracks cumulative changes across interruptions. Full session subtracts the first reading from the last.").fixedSize(horizontal:false,vertical:true)
             Text("Processed energy   "+num(processed.at(processed.count-1,3),6)+" Wh").bold()
             Text("First reading   "+num(processed.at(0,3),6)+" Wh")
@@ -460,7 +463,13 @@ struct GraphViewer:View {
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false){
+    init(file:Snapshot,original:Snapshot?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
+        _counterRequest=counterRequest
+        counterNotice=original.flatMap{raw in
+            CounterNotice.assess(events,uncertain,count:min(raw.count,file.count)){i in
+                CounterNotice.conversion(raw.at(i-1,3)-raw.at(i,3),raw.at(i-1,4)-raw.at(i,4))
+            }
+        }
         self.live=live;_following=State(initialValue:live)
         self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
         _cursor=State(initialValue:live ? file.count-1:Int(c2peak(file.ptr)))
@@ -884,10 +893,12 @@ struct GraphViewer:View {
                     Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
                     if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}
                 }.frame(minWidth:165,alignment:.leading)
-                if let original,!events.isEmpty || !uncertain.isEmpty{
+                if let original,let counterNotice{
                     let count=events.union(uncertain).count
-                    Button(count==1 ? "1 counter event":"\(count) counter events",systemImage:"waveform.badge.magnifyingglass"){showCounters=true}
-                        .fixedSize().help("Compare original and processed values at each counter change")
+                    Button(count==1 ? "1 counter event":"\(count) counter events",systemImage:counterNotice.level == .tracked ? "checkmark.circle.fill":"exclamationmark.triangle.fill"){showCounters=true}
+                        .tint(counterNotice.level == .tracked ? Ink.efficiency : counterNotice.level == .review ? Color.orange : Color.red)
+                        .fixedSize().help(counterNotice.level.rawValue+" · Compare original and processed values")
+                        .accessibilityValue(counterNotice.level.rawValue)
                         .popover(isPresented:$showCounters){counterPanel(original)}
                 }
                 Spacer()
@@ -987,6 +998,10 @@ struct GraphViewer:View {
                 toggle(n-1)
             }
             return .handled
+        }.onChange(of:counterRequest,initial:true){_,sample in
+            guard let sample else{return}
+            choose(sample)
+            counterRequest=nil
         }.onAppear{
             focused=true
             if let savedPosition,let previous=try? JSONDecoder().decode(ViewerPosition.self,from:savedPosition),

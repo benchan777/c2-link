@@ -56,7 +56,7 @@ struct ViewerHost:View {
     var body:some View {
         VStack(spacing:0){
             if !message.isEmpty{Text(message).foregroundStyle(.orange)}
-            if let meter{KMChart(source:meter)}
+            if let meter{KMChart(source:meter,key:key,desk:desk)}
             else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live)}
             else if message.isEmpty{ProgressView()}
         }.frame(minWidth:760,minHeight:580).tint(aqua)

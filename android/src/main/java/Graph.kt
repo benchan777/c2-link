@@ -401,13 +401,26 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     abs(whDrop-21.47483648)<=0.000001 && abs(mahDrop-4294.967296)<=0.001
 
-@Composable private fun CounterChanges(raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,jump:(Int)->Unit){
+@Composable private fun CounterChanges(h:Home,raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,jump:(Int)->Unit){
     val changes=remember(raw,processed,events,uncertain){
         (events+uncertain).filter{it in 1 until min(raw.size,processed.size)}.sorted()
     }
-    if(changes.isEmpty())return
-    var open by remember{mutableStateOf(false)}
-    TextButton({open=true},contentPadding=PaddingValues(horizontal=8.dp)){
+    val notice=remember(raw,processed,events,uncertain){
+        counterNotice(events,uncertain,min(raw.size,processed.size)){i->
+            possibleConversion(raw.value(i-1,3)-raw.value(i,3),raw.value(i-1,4)-raw.value(i,4))
+        }
+    }?:return
+    var open by rememberSaveable{mutableStateOf(false)}
+    LaunchedEffect(raw){
+        h.routes.counterIndex?.let{
+            h.routes.counterIndex=null
+            if(it in changes)jump(it)
+            open=true
+        }
+    }
+    TextButton({open=true},colors=ButtonDefaults.textButtonColors(contentColor=notice.level.ink()),contentPadding=PaddingValues(horizontal=8.dp)){
+        Icon(if(notice.level==CounterLevel.Tracked)Icons.Default.CheckCircle else Icons.Default.Warning,notice.level.label,Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
         Text(if(changes.size==1)"1 counter event" else "${changes.size} counter events")
         if(uncertain.isNotEmpty())Text(" · ${uncertain.size} uncertain")
         Icon(Icons.Default.KeyboardArrowDown,null)
@@ -417,6 +430,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             LazyColumn(Modifier.heightIn(max=420.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{
                     Text("Meter values are original magnitudes. Processed values track cumulative changes. Visible energy subtracts the first reading in the range.")
+                    Text(notice.level.label,color=notice.level.ink())
                     Text("Processed total · "+processed.wh(processed.size-1),fontWeight=FontWeight.Bold)
                 }
                 items(changes){i->
@@ -570,7 +584,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             }
         }
     }
-    if(alternate!=null)CounterChanges(alternate,processed,events,uncertain,::step)
+    if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,::step)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
     if(active)Line{

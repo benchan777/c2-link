@@ -341,7 +341,10 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                                         value=null
                                         value=withContext(Dispatchers.IO){processedWh(saved)}
                                     }
-                                    Text(wh?.let{"Processed · %.6f Wh".format(it)}?:"Processed · —",style=MaterialTheme.typography.labelMedium)
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        if(selected.isEmpty())CounterWarning(h,saved,m.version)
+                                        Text(wh?.let{"Processed · %.6f Wh".format(it)}?:"Processed · —",style=MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                             if(selected.isEmpty())FilledTonalButton({if(saved==null)m.read(listOf(e)) else h.routes.graph(saved)},enabled=!busy){Text(if(saved!=null)"Open" else "Import")}

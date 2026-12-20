@@ -651,6 +651,7 @@ private fun entry(h:Home,f:File):Entry {
               }
             }
             if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
+            if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
             Column(horizontalAlignment=Alignment.End){
               Text(if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
               Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))
