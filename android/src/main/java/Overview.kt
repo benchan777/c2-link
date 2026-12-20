@@ -105,9 +105,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  if(live && points.isEmpty() && controls?.chip.isNullOrEmpty()){
     Column(full.heightIn(min=128.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
       if(usb){
-        Text("KM003C connected via USB",style=MaterialTheme.typography.titleSmall)
+        Text("USB meter connected",style=MaterialTheme.typography.titleSmall)
         Small("Live monitoring requires a C2 Pro.")
-        FilledTonalButton({h.routes.show("KM003C")}){Text("Import recordings")}
+        FilledTonalButton({h.routes.show("USB recordings")}){Text("Import recordings")}
       }else Small("Waiting for live readings")
     }
     return
@@ -126,7 +126,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   val span=max(1000.0,duration/zoom)
   val right=min(end,anchor?:end)
   val left=right-span
-  val visible=remember(snapshot,left,span){snapshot.filter{it.t>=left&&it.t<=right&&it.v[metric].isFinite()}}
+  val visible=remember(snapshot,left,span){visibleSamples(snapshot,left,right.toDouble(),metric)}
   val data by rememberUpdatedState(visible)
   val last by rememberUpdatedState(end)
   val currentDuration by rememberUpdatedState(duration)
@@ -353,4 +353,21 @@ internal fun axisTick(metric:Int,value:Double,extent:Double):String{
    cells("Measure",listOf("Min","Avg","Max"),MaterialTheme.colorScheme.onSurfaceVariant)
    stats.forEachIndexed{i,row->cells(metrics[i]+" ("+units[i]+")",row,colors[i])}
  }
+}
+
+// The preview is chronological. Skip samples outside the viewport, including when zoomed.
+internal fun visibleSamples(points:List<Engine.Point>,left:Double,right:Double,metric:Int):List<Engine.Point>{
+    var lo=0
+    var hi=points.size
+    while(lo<hi){
+        val mid=(lo+hi) ushr 1
+        if(points[mid].t<left)lo=mid+1 else hi=mid
+    }
+    val result=ArrayList<Engine.Point>()
+    for(i in lo until points.size){
+        val p=points[i]
+        if(p.t>right)break
+        if(p.v[metric].isFinite())result.add(p)
+    }
+    return result
 }

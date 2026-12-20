@@ -34,7 +34,15 @@ internal fun counterNotice(events:Set<Int>,uncertain:Set<Int>,size:Int,conversio
 }
 
 // Use the stored events. Small differences between meter and projected totals are normal.
+private data class NoticeResult(val notice:CounterNotice?)
+private val notices=android.util.LruCache<String,NoticeResult>(256)
 internal fun readCounterNotice(file:File):CounterNotice?{
+    val key=file.path+":"+file.revision()+listOf("events","uncertain","Original.csv").joinToString(":"){File(file.kmFolder,it).revision()}
+    notices.get(key)?.let{return it.notice}
+    return analyzeNotice(file).also{notices.put(key,NoticeResult(it))}
+}
+
+private fun analyzeNotice(file:File):CounterNotice?{
     fun marks(key:String):Set<Int>{
         val a=JSONArray(File(file.kmFolder,key).readText())
         return (0 until a.length()).map{a.getInt(it)}.toSet()

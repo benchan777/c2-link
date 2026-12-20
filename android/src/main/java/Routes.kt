@@ -72,6 +72,7 @@ class Routes {
     if(title=="Recording sync"){SyncSheet(h,::close);return}
     if(title=="Bluetooth diagnostics"){BluetoothReport(h,::close);return}
     if(title=="KM diagnostics"){KmDiagnostics(h,::close);return}
+    if(title=="C2 diagnostics"){Transfer(h,true,::close,true);return}
     if(title=="C2 slots"){Transfer(h,true,::close);return}
     if(title=="USB recordings" && !r.transferring && androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java].devices.isNotEmpty()){
         LaunchedEffect(h){r.show("KM003C")}
@@ -353,7 +354,8 @@ private fun parseSetting(i:Int,raw:String):Double?{
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun Transfer(h:Home,usb:Boolean,close:()->Unit){
+@Composable private fun Transfer(h:Home,usb:Boolean,close:()->Unit,diagnostics:Boolean=false){
+    val meters=remember{androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
     val reader=remember{if(usb)UsbRecords(h) else null}
     DisposableEffect(reader){reader?.show();onDispose{reader?.close()}}
     var tick by remember{mutableIntStateOf(0)}
@@ -371,15 +373,31 @@ private fun parseSetting(i:Int,raw:String):Double?{
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
             Text(if(usb)"Import meter recordings" else "Experimental slot retrieval",style=MaterialTheme.typography.headlineSmall)
             if(usb)MeterTabs(h,false,busy)
-            Text(if(usb)"Retrieve recordings saved locally on the C2 Pro. Connect its PC port via USB. Both originals stay on the meter. Existing imports open without a second copy." else "Experimental Bluetooth retrieval. Back up both slots over USB first.")
-            Button({if(usb)reader?.request(-1) else confirm=true},enabled=ready){Text("Check slots")}
-            Text(status)
+            val attached=meters.c2.isNotEmpty()
+            val checked=attached && reader?.list!=null && meters.c2.contains(reader.source)
+            if(usb){
+                val empty=checked && reader?.list?.found==0 && !busy
+                val message=when{
+                    busy->status
+                    !attached->"Connect the C2 Pro PC port with a USB data cable."
+                    empty->"Originals stay on the meter."
+                    status.startsWith("Connect the")||reader?.list!=null&&!checked->"Tap Check slots to read this meter."
+                    else->status
+                }
+                UsbHeader("Alientek C2 Pro",attached,message,empty){
+                    Button({reader?.request(-1)},enabled=ready){Text("Check slots")}
+                }
+            }else{
+                Text("Experimental Bluetooth retrieval. Back up both slots over USB first.")
+                Button({confirm=true},enabled=ready){Text("Check slots")}
+                Text(status)
+            }
             if(busy){
                 val progress=reader?.progress ?: test?.raw?.takeIf{it.isNotEmpty()}?.let{test.received.toFloat()/it.size} ?: -1f
                 if(progress<0)LinearProgressIndicator() else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)})
                 if(reader?.saving!=true && m?.saving!=true)TextButton({if(usb)reader?.cancel() else m?.cancelProbe()}){Text("Cancel transfer")}
             }
-            for(i in 0..1){
+            if(!usb || checked && (reader?.list?.found?:0)>0)for(i in 0..1){
                 val slot=if(usb)reader?.list?.slots?.get(i) else test?.slots?.get(i)
                 Card(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(16.dp)){
@@ -390,7 +408,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 }
             }
             TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
-            var showReport by rememberSaveable{mutableStateOf(false)}
+            var showReport by rememberSaveable{mutableStateOf(diagnostics)}
             TextButton({showReport=!showReport}){Text(if(showReport)"Hide diagnostics" else "Diagnostics")}
             if(showReport){
             Text(if(usb)"Reports include USB IDs and transfer timings. Sample values are omitted." else "Reports include phone details and raw Bluetooth data. Review before sharing.")

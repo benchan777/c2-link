@@ -177,13 +177,11 @@ fun mount(h:Home){
             }
             DrawerHeading("Hardware")
             DrawerGroup{
-            DrawerCard(expandedCard,"Import meter recordings",Icons.Default.Build,"Retrieve locally recorded data from meter storage",{h.routes.show("USB recordings")})
+            DrawerCard(expandedCard,"USB meters",Icons.Default.Build,"Import meter recordings and check USB diagnostics"){UsbRows(h,km,true)}
             }
             DrawerHeading("Help")
             DrawerGroup{
-            DrawerCard(expandedCard,"Diagnostics",Icons.Default.Info,"Bluetooth and USB reports"){
-              DrawerAction("C2 Pro USB diagnostics",Icons.Default.Build){h.routes.show("C2 slots")}
-              DrawerAction("KM003C diagnostics",Icons.Default.Build){h.routes.show("KM diagnostics")}
+            DrawerCard(expandedCard,"Diagnostics",Icons.Default.Info,"Bluetooth reports and checks"){
               DrawerAction("Bluetooth diagnostics",Icons.Default.Info){h.routes.show("Bluetooth diagnostics")}
               DrawerAction("Experimental slot retrieval",Icons.Default.Info){h.s?.let{h.routes.show("Bluetooth experiment")}}
             }
@@ -202,9 +200,9 @@ fun mount(h:Home){
             TopAppBar(expandedHeight=56.dp,navigationIcon={IconButton({scope.launch{drawer.open()}}){Icon(Icons.Default.Menu,"Settings")}},
               title={Column{
                  Text("C2 Link",fontWeight=FontWeight.Bold,maxLines=1)
-                 if(km.devices.isNotEmpty())Text("KM003C · USB",style=MaterialTheme.typography.labelSmall,color=voltageInk(),maxLines=1)
+                 if(km.hasUsb)UsbMenu(h,km)
               }},
-              actions={ConnectionActions(h,ui,km.devices.isNotEmpty())})
+              actions={ConnectionActions(h,ui,km.hasUsb)})
             Row(Modifier.widthIn(max=840.dp).fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp).background(c.surfaceContainerHigh,androidx.compose.foundation.shape.CircleShape),verticalAlignment=Alignment.CenterVertically){
               listOf("Monitor","Recordings").forEachIndexed{i,label->
                 val selected=i==page
@@ -219,7 +217,7 @@ fun mount(h:Home){
         }){pad->
           Box(Modifier.fillMaxSize().padding(pad).imePadding(),contentAlignment=Alignment.TopCenter){
             Column(Modifier.widthIn(max=840.dp).fillMaxSize()){
-              state.SaveableStateProvider(page){ if(page==0)MonitorPage(h,ui,km.devices.isNotEmpty()){
+              state.SaveableStateProvider(page){ if(page==0)MonitorPage(h,ui,km){
                  expandedCard.value="Recording activity";scope.launch{drawer.open()}
               } else Library(h) }
             }
@@ -235,7 +233,9 @@ fun mount(h:Home){
  if(ui.chip.isEmpty()){
    val address=h.prefs.getString("last","").orEmpty()
    if(address.isNotEmpty()&&h.s?.running==false&&ui.connect=="Scan"){
-     TextButton({if(h.allowed())h.start(address) else h.permissions()}){Text("Reconnect")}
+     if(usb){
+       IconButton({if(h.allowed())h.start(address) else h.permissions()}){Icon(Icons.Default.Refresh,"Reconnect C2 Pro over Bluetooth")}
+     }else TextButton({if(h.allowed())h.start(address) else h.permissions()}){Text("Reconnect")}
    }
    TextButton({page=0;h.s?.let{if(it.running)h.disconnect() else h.scan()}},enabled=ui.connectEnabled){Text(if(usb && ui.connect=="Scan")"Scan C2 Pro" else ui.connect)}
    return
@@ -255,7 +255,7 @@ fun mount(h:Home){
    DropdownMenu(expanded,onDismissRequest={expanded=false}){
      Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
        Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
-       if(usb)Small("KM003C USB import is independent of Bluetooth.")
+       if(usb)Small("USB imports work independently of Bluetooth.")
        h.s?.let{s->
          if(s.rssi in -126..-81)Small("Weak Bluetooth signal")
          Small("Reply "+(if(s.replyMs<0)"—" else s.replyMs.toString()+" ms")+" · "+s.pollRetries+" retries")
@@ -277,7 +277,8 @@ fun mount(h:Home){
  }
 }
 
-@Composable private fun MonitorPage(h:Home,ui:MonitorState,usb:Boolean,settings:()->Unit){
+@Composable private fun MonitorPage(h:Home,ui:MonitorState,km:KmModel,settings:()->Unit){
+ val usb=km.hasUsb
  val ink=listOf(voltageInk(),currentInk(),outputInk())
  var main by rememberSaveable{mutableIntStateOf(2)}
  var rememberDetails by rememberSaveable{mutableStateOf(h.prefs.getBoolean("showDetails",false))}
@@ -289,16 +290,26 @@ fun mount(h:Home){
  Column(Modifier.verticalScroll(rememberScrollState()).padding(start=14.dp,end=14.dp,top=4.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
    val importOnly=usb && ui.chip.isEmpty() && !live && points.isEmpty() && ui.count==0 && !ui.recording && !ui.failed
    if(importOnly){
-     Panel{
-       Text("POWER-Z KM003C · USB connected",style=MaterialTheme.typography.titleMedium,color=voltageInk())
-       Text("Import saved recordings to view graphs and export data. Originals stay on the meter.")
-       Button({h.routes.show("KM003C")},full){Text("Import recordings")}
-       OutlinedButton({page=1},full){Text("View recordings")}
+     for(isKm in listOf(false,true)){
+       if(if(isKm)km.devices.isEmpty() else km.c2.isEmpty())continue
+       Panel{
+         val name=if(isKm)"POWER-Z KM003C" else "Alientek C2 Pro"
+         Text("$name · USB connected",style=MaterialTheme.typography.titleMedium,color=voltageInk())
+         val count=if(isKm)km.catalog.count{it.n>0}.takeIf{km.catalogKnown&&km.devices.size==1} else km.c2Count
+         Small(if(count==null)"Originals stay on the meter." else usbStatus(count))
+         Button({h.routes.show(if(isKm)"KM003C" else "C2 slots")},full){Text("Import recordings")}
+       }
      }
+     OutlinedButton({page=1},full){Text("View recordings")}
      Panel{
        Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
-       Small("Live monitoring requires a C2 Pro. You can import over USB without Bluetooth.")
+       Small("Bluetooth is only needed for live monitoring. USB imports are available.")
        if(ui.warning.isNotBlank())Small(ui.warning)
+       if(ui.status.isNotBlank()){
+          var details by remember{mutableStateOf(false)}
+          TextButton({details=!details}){Text(if(details)"Hide Bluetooth details" else "Bluetooth details")}
+          if(details)Small(ui.status)
+       }
      }
      return@Column
    }
@@ -339,7 +350,7 @@ fun mount(h:Home){
      }
      Line{
        Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
-       TextButton({h.routes.show("USB recordings")},Modifier.semantics{contentDescription="Import meter recordings via USB"},contentPadding=PaddingValues(4.dp)){
+       TextButton({h.routes.show(if(km.c2.isNotEmpty())"C2 slots" else "USB recordings")},Modifier.semantics{contentDescription="Import meter recordings via USB"},contentPadding=PaddingValues(4.dp)){
          OriginIcon("USB · meter storage")
          Text(" USB Import",style=MaterialTheme.typography.labelMedium)
        }
@@ -437,13 +448,26 @@ private fun entry(h:Home,f:File):Entry {
  var order by rememberSaveable{mutableIntStateOf(0)}
  var stars by rememberSaveable{mutableStateOf(false)}
  var entries by remember{mutableStateOf(listOf<Entry>())}
- var marked by remember{mutableStateOf<Entry?>(null)}
+ var reference by rememberSaveable{mutableStateOf("")}
+ val marked=entries.firstOrNull{it.file.name==reference}
+ LaunchedEffect(marked,entries){if(marked==null&&entries.isNotEmpty())reference=""}
  var note by remember{mutableStateOf<Entry?>(null)}
  var version by remember{mutableIntStateOf(0)}
  LaunchedEffect(Unit){h.s?.checkpoint()}
  LaunchedEffect(version,h.routes.title,Synology.last){
+    var previous=emptyMap<File,Pair<String,Entry>>()
+    var pass=0
     while(true){
-      entries=withContext(Dispatchers.IO){Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.map{entry(h,it)}.orEmpty()}
+      val current=withContext(Dispatchers.IO){
+        val audit=pass++%6==0
+        Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.associateWith{file->
+          val revision=file.revision()
+          val cached=previous[file]?.takeIf{!audit&&it.first==revision}
+          cached ?: (revision to entry(h,file))
+        }.orEmpty()
+      }
+      if(current!=previous)entries=current.values.map{it.second}
+      previous=current
       delay(5000)
     }
  }
@@ -599,7 +623,7 @@ private fun entry(h:Home,f:File):Entry {
       }
      }
    }
-   marked?.let{a->TextButton({marked=null}){Text("Compare to "+a.name+"   ×")}}
+   marked?.let{a->Line{Text("Reference · "+a.name,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.labelLarge);TextButton({reference=""}){Text("Clear reference")}}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
      if(rows.isEmpty())item{Small("No matching recordings. Record a session or import from USB.")}
      items(rows,key={it.file.name}){e->
@@ -662,6 +686,10 @@ private fun entry(h:Home,f:File):Entry {
           }
           if(open){
             HorizontalDivider()
+            if(a!=null&&a.file!=f){
+              if(e.wh.isFinite()&&a.wh.isFinite())Small(Engine.fmt("Δ %+.6f Wh vs reference",e.wh-a.wh))
+              FilledTonalButton({manage="Compare" to listOf(a,e)}){Text("Compare with reference")}
+            }
             if(editing==f.name)Line{
                 OutlinedTextField(draft,{draft=it.take(64)},Modifier.weight(1f),singleLine=true,placeholder={Text("Default name")})
                 TextButton({editing=""}){Text("Cancel")}
@@ -682,7 +710,8 @@ private fun entry(h:Home,f:File):Entry {
                 DropdownMenu(menu,{menu=false}){
                   DropdownMenuItem({Text("Rename")},{menu=false;rename(f)})
                   DropdownMenuItem({Text("Edit notes")},{menu=false;note=e})
-                  DropdownMenuItem({Text(if(a==e)"Clear comparison" else "Compare")},{menu=false;marked=if(a==e)null else e})
+                  if(a!=null&&a.file!=f)DropdownMenuItem({Text("Compare with reference")},{menu=false;manage="Compare" to listOf(a,e)})
+                  if(a?.file!=f)DropdownMenuItem({Text("Set as reference")},{menu=false;reference=f.name})
                   if(!f.jsonOnly)DropdownMenuItem({Text("Share CSV")},{menu=false;h.shareCSV(f)})
                   if(f.isKm)KmExport(h,f,true)
                   if(!active&&!Synology.busy)DropdownMenuItem({Text("Delete",color=c.error)},{menu=false;h.routes.file(f);h.routes.show("Delete")})
@@ -691,9 +720,7 @@ private fun entry(h:Home,f:File):Entry {
             }
             if(f.isKm)Small(h.prefs.getString("km.name:"+f.name,"").orEmpty())
             if(!f.jsonOnly)RecordingPreview(h,f,e.bytes)
-            if(a!=null&&a!=e)Spark(e,a,power,blue,full.height(110.dp))
             Small(h.stamp(f))
-            if(a!=null&&a!=e)Small(Engine.fmt("Δ %+.6f Wh · blue reference · relative time",e.wh-a.wh))
             if(e.note.isNotBlank())Text(e.note)
             TextButton({expanded=""}){Icon(Icons.Default.KeyboardArrowUp,null);Text("Collapse recording")}
           }
@@ -894,6 +921,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
  AlertDialog(onDismissRequest={if(!busy)close()},title={Text(action)},text={
    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
     if(action=="Compare"){
+      if(items.size==2&&items.all{it.wh.isFinite()})Text(Engine.fmt("Δ %+.6f Wh vs first",items[1].wh-items[0].wh),style=MaterialTheme.typography.titleMedium)
       SettingSwitch("Align by elapsed time",elapsed){elapsed=it}
       Small(if(elapsed)"Elapsed · "+Engine.duration((longest*cursor).toLong())+" / "+Engine.duration(longest) else Engine.fmt("Progress · %.1f%%",cursor*100))
       Slider(cursor,{cursor=it})

@@ -255,7 +255,7 @@ struct Workspace:View{
                                 Text(info(22)).font(.callout).foregroundStyle(TileInk.secondary).monospacedDigit()
                                 Button("Refresh",systemImage:"arrow.clockwise"){c2action(117)}.disabled(!flag(17))
                             }
-                        }.padding(14).frame(width:270,alignment:.leading).background(surface)
+                        }.padding(14).frame(width:270,alignment:.leading)
                     }
                 }
                 if live && !compact{SignalMeter(db:Int(c2rssi()))}

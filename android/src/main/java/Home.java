@@ -53,7 +53,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  public void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putBoolean("km","KM003C".equals(routes.getTitle()));out.putString("graph",routes.getGraphPath());out.putString("report",pendingReport);out.putBoolean("tried",tried);if(saving!=null)out.putString("save",saving.getName());}
  protected void onNewIntent(Intent intent){super.onNewIntent(intent);if("app.c2link.monitor.SYNC_SETTINGS".equals(intent.getAction())){routes.setGraphPath("");routes.show("Recording sync");}if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())&&routes.getTitle().isEmpty())routes.show("KM003C");}
- protected void onStart(){super.onStart();Synology.INSTANCE.foreground(true);visible=true;update.run();}
+ protected void onStart(){super.onStart();new androidx.lifecycle.ViewModelProvider(this).get(KmModel.class).updateC2();Synology.INSTANCE.foreground(true);visible=true;update.run();}
  protected void onResume(){super.onResume();external=false;automatic();}
  boolean disconnectOnLeave(){
   return !external && !isChangingConfigurations() && !prefs.getBoolean("background",true);
@@ -70,7 +70,7 @@ public class Home extends androidx.activity.ComponentActivity {
   super.onStop();
  }
  protected void onDestroy(){unbindService(binding);super.onDestroy();}
- Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,300);}};
+ Runnable update=new Runnable(){public void run(){refresh();h.postDelayed(this,s!=null&&!s.running?1000:300);}};
  String totals(Totals t){return fmt("%.3f mAh     ·     %.6f Wh\n%s active   /   %s elapsed   ·   %d samples",t.mah,t.wh,duration(t.active),duration(t.elapsed),t.count);}
  void refresh(){
 

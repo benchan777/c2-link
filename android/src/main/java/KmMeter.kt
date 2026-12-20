@@ -69,6 +69,17 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     private var awaiting:UsbDevice?=null
     private var selected:UsbDevice?=null
     @Volatile private var generation=0
+    private fun c2Devices()=runCatching{
+        usb.deviceList.values.filter{UsbRecords.matches(it)}.map{it.deviceName}.sorted()
+    }.getOrDefault(emptyList())
+    var c2 by mutableStateOf(c2Devices())
+    var c2Count by mutableStateOf<Int?>(null)
+    internal var catalogKnown by mutableStateOf(false)
+    internal val hasUsb get()=c2.isNotEmpty()||devices.isNotEmpty()
+    fun updateC2(){
+        val next=c2Devices()
+        if(next!=c2){c2Count=null;c2=next}
+    }
     internal var devices by mutableStateOf(kmDevices(app))
     internal var catalog by mutableStateOf(emptyList<KmEntry>())
     internal var progress by mutableStateOf<KmProgress?>(null)
@@ -99,7 +110,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             }else{
                 val detached=i.action==UsbManager.ACTION_USB_DEVICE_DETACHED &&
                     i.getParcelableExtra(UsbManager.EXTRA_DEVICE,UsbDevice::class.java)?.deviceName==selected?.deviceName
-                if(detached){generation++;progress?.cancelled=true;selected=null;catalog=emptyList();awaiting=null;log("USB disconnected")}
+                if(detached){generation++;progress?.cancelled=true;selected=null;catalogKnown=false;catalog=emptyList();awaiting=null;log("USB disconnected")}
                 scan()
             }
         }
@@ -128,13 +139,14 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     }
     override fun onCleared(){generation++;progress?.cancelled=true;app.unregisterReceiver(receiver)}
     fun scan(){
+        updateC2()
         devices=kmDevices(app)
         val d=devices.singleOrNull()
         if(d!=null && selected==null && progress==null && usb.hasPermission(d))choose(d)
     }
     fun choose(d:UsbDevice){
         if(progress!=null || awaiting!=null || !attached(d))return
-        selected=d;catalog=emptyList();generation++
+        selected=d;catalogKnown=false;catalog=emptyList();generation++
         if(!usb.hasPermission(d)){
             awaiting=d
             try{
@@ -161,6 +173,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             var failed=0
             try{
                 if(selection==null){
+                    catalogKnown=false
                     log("Checking catalog")
                     val bytes=withContext(Dispatchers.IO){attempt(d,null,p,false)}
                     if(token!=generation || p.cancelled || !attached(d))throw IOException()
@@ -172,6 +185,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                             .order(java.nio.ByteOrder.LITTLE_ENDIAN).int
                         KmEntry(key,m.getString("name"),m.getInt("count"),m.getLong("ms"),kotlin.math.abs(energy.toDouble())/1e6)
                     }
+                    catalogKnown=true
                     log(if(catalog.isEmpty())"No recordings on meter" else "${catalog.size} recordings on meter")
                     return@launch
                 }
@@ -205,7 +219,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                         failed++
                         val tag=listOf("KM_TIMEOUT","KM_REFUSED","KM_STALE").firstOrNull{ex.message.orEmpty().contains(it)} ?: ex.javaClass.simpleName
                         log("Transfer failed · $tag")
-                        if(tag=="KM_STALE" || !attached(d)){catalog=emptyList();break}
+                        if(tag=="KM_STALE" || !attached(d)){catalogKnown=false;catalog=emptyList();break}
                     }
                 }
                 log((if(p.cancelled)"Cancelled · " else "")+"$imported imported · ${total-imported-failed} skipped · $failed failed"+if(failed>0)" · Refresh and reselect" else "")
@@ -271,10 +285,13 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     SettingsPage("Import meter recordings",close){
         Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
             MeterTabs(h,true,busy)
-            Line{
-                Text("KM003C · "+if(m.devices.isEmpty())"Disconnected" else "USB connected",Modifier.weight(1f))
-
+            val empty=m.catalogKnown && entries.isEmpty() && !busy
+            val message=when{
+                empty->"Originals stay on the meter."
+                m.devices.isNotEmpty() && m.status.startsWith("Connect the")->"Check recordings to read the meter."
+                else->m.status
             }
+            UsbHeader("POWER-Z KM003C",m.devices.isNotEmpty(),message,empty){
             if(!busy){
                 if(m.devices.isEmpty())TextButton({m.scan()}){Text("Scan USB")}
                 else m.devices.forEachIndexed{i,d->
@@ -283,7 +300,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                     }
                 }
             }
-            Text(m.status,style=MaterialTheme.typography.bodySmall)
+            }
             val p=m.progress
             if(p!=null){
                 var done by remember(p){mutableIntStateOf(0)}

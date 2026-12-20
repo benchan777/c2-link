@@ -477,6 +477,54 @@ class HomeTest {
         }finally{dir.deleteRecursively();f.delete()}
     }
 
+    @Test fun dualUsbMonitorAndMenu(){
+        tap("Monitor")
+        ui.runOnIdle{
+            val m=androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java]
+            m.c2=listOf("fixture")
+            m.c2Count=0
+            m.devices=listOf(org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice::class.java))
+        }
+        await("Alientek C2 Pro · USB connected")
+        await("POWER-Z KM003C · USB connected")
+        ui.onNodeWithText("Session energy").assertDoesNotExist()
+        ui.onAllNodesWithText("Import recordings").assertCountEquals(2)
+        tap("C2 + KM · USB ▾")
+        await("USB meters")
+        ui.onNodeWithText("Alientek C2 Pro").assertExists()
+        ui.onNodeWithText("POWER-Z KM003C").assertExists()
+        assertEquals("Connected",usbStatus(null))
+        assertEquals("Connected · 0 recordings",usbStatus(0))
+    }
+
+    @Test fun compareKeepsFirstReference(){
+        val h=ui.activity
+        listOf("Alpha","Beta").forEachIndexed{i,name->
+            val f=File(Exports.folder(h),"C2-Session-20261216-0${i+1}0000-000.csv")
+            f.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+            h.prefs.edit().putString("label:"+f.name,name).apply()
+        }
+        tap("Recordings")
+        await("Alpha")
+        tap("Alpha")
+        ui.onNodeWithContentDescription("Recording actions").performClick()
+        tap("Set as reference")
+        await("Reference · Alpha")
+        tap("Alpha")
+        tap("Beta")
+        tap("Compare with reference")
+        await("Align by elapsed time")
+        tap("Done")
+        ui.onNodeWithText("Reference · Alpha").assertExists()
+    }
+
+    @Test fun graphWindowIncludesEndpoints(){
+        val points=listOf(0L,10L,10L,20L,30L).map{Engine.Point(it,5.0,1.0,5.0,0.0,0.0,false)}
+        assertEquals(points.subList(1,4),visibleSamples(points,10.0,20.0,2))
+        assertTrue(visibleSamples(points,1.0,9.0,2).isEmpty())
+        assertTrue(visibleSamples(points,0.0,30.0,5).isEmpty())
+    }
+
     @Test fun kmLocalViewer(){
         assertTrue(possibleConversion(21.493610-0.018773,4309.956-14.988))
         assertFalse(possibleConversion(21.474837,0.0))

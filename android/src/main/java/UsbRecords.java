@@ -11,6 +11,8 @@ import static app.c2link.monitor.Engine.*;
 
 final class UsbRecords {
  final Home h;
+ final KmModel meters;
+ String source;
 
  final UsbManager manager;
  final String action="app.c2link.monitor.USB_"+java.util.UUID.randomUUID();
@@ -36,6 +38,7 @@ final class UsbRecords {
   }
  };
  UsbRecords(Home h){
+  meters=new androidx.lifecycle.ViewModelProvider(h).get(KmModel.class);
   this.h=h;manager=h.getSystemService(UsbManager.class);
  }
  void show(){
@@ -53,6 +56,8 @@ final class UsbRecords {
  void refresh(){h.routes.setTransferring(busy);}
  void finish(String message,UsbProtocol result){
   if(closed)return;
+  meters.updateC2();
+  meters.setC2Count(result!=null && meters.getC2().size()==1 && meters.getC2().contains(source)?result.found:null);
   busy=saving=false;list=result;status=message;refresh();
  }
  static boolean matches(UsbDevice d){
@@ -74,6 +79,7 @@ final class UsbRecords {
     target=d;
    }
    if(target==null){report+="No matching USB device.";finish("C2 Pro not found. Check the PC port, data cable and phone’s USB host mode.",null);return;}
+   source=target.getDeviceName();
    if(manager.hasPermission(target)){start(target);return;}
    status="Allow C2 Link to use the USB device.";
    waiting=target;

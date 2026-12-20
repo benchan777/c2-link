@@ -88,7 +88,9 @@ internal object Synology {
     private var recount:Job?=null
     var pending by mutableIntStateOf(0)
         private set
+    private var cleanUntil=0L
     private fun retire(){
+        cleanUntil=0L
         generation++
         val old=cached
         cached=null
@@ -113,7 +115,7 @@ internal object Synology {
     fun library(value:Boolean){if(recordings!=value){recordings=value;schedule()}}
     fun serviceChanged(){schedule()}
     fun editing(value:Boolean){editing=value;schedule()}
-    private fun wake(){plan.wake();schedule()}
+    private fun wake(){cleanUntil=0L;plan.wake();schedule()}
     private fun protected(f:File)=Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
         s.session.out!=null && s.session.file==f || s.record.out!=null && s.record.file==f}?:false
 
@@ -132,6 +134,7 @@ internal object Synology {
         }
     }
     private fun recountSoon(){
+        cleanUntil=0L
         val d=target?:return
         recount?.cancel()
         recount=scope.launch{
@@ -167,6 +170,7 @@ internal object Synology {
         schedule()
     }
     internal fun restoreAccount(saved:android.content.SharedPreferences){
+        cleanUntil=0L
         timer?.cancel();manualQueued=false;pending=0;failed=false
         retire();plan=SyncSchedule(android.os.SystemClock::elapsedRealtime)
         target=saved.getString("target",null)?.let{
@@ -256,8 +260,12 @@ internal object Synology {
             var skipped=false
             try{
                 if(quiet){
-                    val work=countWork(raw)
+                    // Only reuse a clean local census. Always check remote revisions.
+                    val now=android.os.SystemClock.elapsedRealtime()
+                    val reuse=pending==0 && !plan.pending && now<cleanUntil
+                    val work=if(reuse)0 else countWork(raw)
                     if(generation!=token)return@launch
+                    if(!reuse)cleanUntil=if(work==0 && !plan.pending)now+30000L else 0L
                     pending=work
                     val skip=work==0 && !plan.pending && withContext(Dispatchers.IO){!pooled!!.needsSync()}
                     if(generation!=token)return@launch
