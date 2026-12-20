@@ -328,6 +328,33 @@ struct KMChart:View {
     }
 }
 
+// Read the same final cumulative value as the library, without projecting the meter data again.
+private struct KMProcessedEnergy:View {
+    let path:String?
+    @State private var energy:Double?
+    var body:some View {
+        Text(energy.map{num($0,6)+" Wh"} ?? "—")
+            .foregroundStyle(Ink.energy).frame(width:126,alignment:.trailing)
+            .task(id:path){
+                energy=nil
+                guard let path,!UserDefaults.standard.bool(forKey:"km.untimed."+path) else{return}
+                let result=await Task.detached(priority:.utility){ () -> Double? in
+                    guard let handle=FileHandle(forReadingAtPath:path) else{return nil}
+                    defer{try? handle.close()}
+                    guard let end=try? handle.seekToEnd() else{return nil}
+                    do{
+                        try handle.seek(toOffset:end>512 ? end-512:0)
+                        let data=try handle.readToEnd() ?? Data()
+                        let fields=String(decoding:data,as:UTF8.self).split(whereSeparator:{$0.isNewline}).last?.split(separator:",")
+                        guard let fields,fields.count==7,let wh=Double(fields[4]),wh.isFinite else{return nil}
+                        return wh
+                    }catch{return nil}
+                }.value
+                if !Task.isCancelled{energy=result}
+            }
+    }
+}
+
 struct KMPanel:View {
     @ObservedObject private var model=KMModel.shared
     @State private var selected=Set<Int>()
@@ -347,10 +374,11 @@ struct KMPanel:View {
             Toggle(entry.filename,isOn:Binding(get:{selected.contains(i)},set:{checked in
                 if checked{selected.insert(i)}else{selected.remove(i)}
             })).toggleStyle(.checkbox).frame(maxWidth:.infinity,alignment:.leading)
-            Text(entry.sample_count.formatted()).frame(width:122,alignment:.trailing)
+            Text(entry.sample_count.formatted()).frame(width:76,alignment:.trailing)
             Text("\(entry.interval_ms/1000)s").frame(width:50)
             Text(entry.interval_ms==0 ? "JSON only":String(clockText(Double(entry.duration)).prefix(while:{$0 != "."}))).frame(width:110)
-            Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:132,alignment:.trailing).help("Meter summary · processed totals may differ")
+            Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:116,alignment:.trailing).help("Meter summary · processed totals may differ")
+            KMProcessedEnergy(path:path)
             if let path{
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
                 Button("Open"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}.frame(width:75)
@@ -381,6 +409,8 @@ struct KMPanel:View {
             }
             if let d=model.route,!model.entries.isEmpty{
                 let indices=ordered
+                Text("Meter Wh is the last value reported by the meter. Processed Wh shows the saved total after import, including counter recovery. Open the graph to inspect changes.")
+                    .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack{
                     Picker("Sort",selection:$sort){
                         Text("Name").tag(0);Text("Duration").tag(1);Text("Meter Wh").tag(2)
@@ -392,10 +422,11 @@ struct KMPanel:View {
                 }.disabled(model.busy)
                 HStack{
                     Text("File").frame(maxWidth:.infinity,alignment:.leading)
-                    Text("Samples").frame(width:122,alignment:.trailing)
+                    Text("Samples").frame(width:76,alignment:.trailing)
                     Text("Step").frame(width:50)
                     Text("Duration").frame(width:110)
-                    Text("Meter Wh").frame(width:132,alignment:.trailing)
+                    Text("Meter Wh").frame(width:116,alignment:.trailing)
+                    Text("Processed Wh").frame(width:126,alignment:.trailing)
                     Text("Status").frame(width:183)
                 }.font(.caption.bold()).foregroundStyle(.secondary)
                 ForEach(indices,id:\.self){i in Divider();row(i,d).disabled(model.busy)}

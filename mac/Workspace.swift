@@ -194,8 +194,7 @@ struct Workspace:View{
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
                         Circle().fill(info(20)=="Failed" ? Color.red:live && info(20)=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        if hasUSB{Image(systemName:"antenna.radiowaves.left.and.right").accessibilityLabel("Bluetooth")}
-                        Text(info(20)).lineLimit(1).fixedSize()
+                        Text(hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+info(20) : info(20)).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
@@ -203,6 +202,9 @@ struct Workspace:View{
                         VStack(alignment:.leading,spacing:8){
                             Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
                             Text(info(4)).foregroundStyle(.secondary)
+                            if hasUSB && !live{
+                                Text("USB import works independently of C2 Pro Bluetooth.").font(.callout)
+                            }
                             if !linked && !scanning && saved {
                                 Text(UserDefaults.standard.string(forKey:"LastWorkingName") ?? "C2 Pro").bold()
                                 Button("Reconnect"){showConnection=false;c2action(119)}.disabled(!flag(3))

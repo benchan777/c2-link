@@ -647,6 +647,25 @@ struct MonitorPage:View{
                                 if flag(12){Label("Scanning for C2 Pro",systemImage:"dot.radiowaves.left.and.right").foregroundStyle(TileInk.secondary)}
                             }.card(verticalPadding:12)
                         }
+                        let importOnly = !km.routes.isEmpty && !flag(13) && !flag(2) && !flag(12) && !flag(19) && !recording && !flag(6) && c2plotCount()==0
+                        if importOnly {
+                            VStack(alignment:.leading,spacing:12){
+                                Label("POWER-Z KM003C · USB connected",systemImage:"cable.connector")
+                                    .font(.headline).foregroundStyle(Ink.efficiency)
+                                Text("Import saved recordings to view graphs and export data. The originals stay on the meter.")
+                                HStack{
+                                    Button("Import meter recordings…",systemImage:"square.and.arrow.down"){desk.go(1)}
+                                        .buttonStyle(.borderedProminent)
+                                    Button("View recordings"){desk.go(2)}
+                                }
+                            }.frame(maxWidth:.infinity,alignment:.leading).card(tint:aqua)
+                            if c2usb() != 0 {instrument}
+                            HStack{
+                                Label("Live monitoring requires a C2 Pro over Bluetooth.",systemImage:"waveform.path.ecg")
+                                Spacer()
+                                Button("Connect C2 Pro"){desk.go(UserDefaults.standard.string(forKey:"LastWorkingMeter")==nil ? 103:119)}.disabled(!flag(3))
+                            }.card(verticalPadding:12)
+                        }else{
                         if !expanded {
                             MeterMetricStrip(watts:fresh ? c2metric(0,2):nil,wh:flag(6) ? c2metric(4,1):nil,volts:fresh ? c2metric(0,0):nil,amps:fresh ? c2metric(0,1):nil)
                         }
@@ -656,6 +675,7 @@ struct MonitorPage:View{
                             .onChange(of:bits){_,_ in follow()}
                             .onChange(of:expanded){_,_ in follow()}
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
+                        }
                         if !expanded {
                             if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}

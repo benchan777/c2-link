@@ -397,13 +397,55 @@ struct GraphViewer:View {
             }
         }
     }
+    @State private var showCounters=false
+    private func counterEvent(_ i:Int,_ raw:Snapshot)->some View{
+        let wh=raw.at(i-1,3)-raw.at(i,3)
+        let mah=raw.at(i-1,4)-raw.at(i,4)
+        // Diagnostic only. A paired drop within one source unit of these
+        // scaled boundaries resembles A16.d but cannot establish its cause.
+        let boundary=abs(wh-21.47483648)<=0.000001 && abs(mah-4294.967296)<=0.001
+        return VStack(alignment:.leading,spacing:5){
+            HStack{
+                Text(clockText(raw.at(i,7))+" · Sample "+String(i+1)).bold()
+                Spacer()
+                Button("Go to sample"){showCounters=false;choose(i)}
+            }
+            if uncertain.contains(i){Text("Uncertain counter change").foregroundStyle(gold)}
+            if boundary{
+                Text("Possible counter conversion issue. Both counters dropped by characteristic amounts. A reset is unconfirmed.").foregroundStyle(gold)
+            }
+            ForEach([3,4],id:\.self){k in
+                let digits=k==3 ? 6:3
+                Text(channels[k]+" ("+units[k]+")").bold().foregroundStyle(inks[k])
+                Text("Meter   "+num(raw.at(i-1,k),digits)+" → "+num(raw.at(i,k),digits))
+                Text("Processed   "+num(processed.at(i-1,k),digits)+" → "+num(processed.at(i,k),digits))
+            }
+        }.monospacedDigit()
+    }
+    private func counterPanel(_ raw:Snapshot)->some View{
+        let indices=events.union(uncertain).filter{$0>0 && $0<min(raw.count,processed.count)}.sorted()
+        return VStack(alignment:.leading,spacing:10){
+            Text("KM003C counter changes").font(.headline)
+            Text("Meter values show original magnitudes. C2 Link tracks cumulative changes across interruptions. Full session subtracts the first reading from the last.").fixedSize(horizontal:false,vertical:true)
+            Text("Processed energy   "+num(processed.at(processed.count-1,3),6)+" Wh").bold()
+            Text("First reading   "+num(processed.at(0,3),6)+" Wh")
+            ScrollView{
+                LazyVStack(alignment:.leading,spacing:10){
+                    ForEach(indices,id:\.self){i in
+                        Divider()
+                        counterEvent(i,raw)
+                    }
+                }
+            }.frame(height:indices.count>1 ? 310:226)
+        }.frame(width:395).padding()
+    }
     private var subtitle:String{
         guard original != nil else{return file.date}
         var text=file.date
         if useOriginal{text+=" · Original magnitudes"}
         if uncertain.contains(cursor){text+=" · Uncertain counter change"}
         else if events.contains(cursor){text+=" · Counter event"}
-        else if !events.isEmpty || !uncertain.isEmpty{text+=" · "+String(events.count)+" events · "+String(uncertain.count)+" uncertain"}
+
         return text
     }
     @State private var cursor=0
@@ -552,9 +594,9 @@ struct GraphViewer:View {
     private var scaleControls:some View{
         HStack(spacing:5){
             Menu{
-                Button("Auto"){mode=0;limits=Array(repeating:"",count:12)}
-                Button("Fit all"){mode=1}
-                Button("Zero-based"){mode=2}
+                Button("Auto · focus on typical values"){mode=0;limits=Array(repeating:"",count:12)}
+                Button("Fit all · include outliers"){mode=1}
+                Button("Zero-based · include zero"){mode=2}
                 Button("Restore Limits"){mode=0}.disabled(!custom)
                 Divider()
                 Button("Edit Limits…"){draft=limits;settings=true}
@@ -562,17 +604,22 @@ struct GraphViewer:View {
             .menuStyle(.borderlessButton).frame(width:110).popover(isPresented:$settings){boundsEditor}
             Button("−"){zoom(2,cursorAnchor,range)}.disabled(!zoomed).help("Zoom out")
             Button("+"){zoom(0.5,cursorAnchor,range)}.disabled(range.span<=c2step(file.ptr)).help("Zoom in")
-            Button("Reset"){fit()}.disabled(!zoomed && interval==nil)
+            Button("Reset zoom"){fit()}.disabled(!zoomed && interval==nil)
         }.padding(.horizontal,10).frame(height:40).glassEffect()
     }
     private func warning(_ data:Traces)->some View{
-        Button("\(data.clipped) off scale · Fit all…"){showCounts=true}
-            .buttonStyle(.plain).foregroundStyle(Midnight.rgb(0xFFC56B))
+        HStack(spacing:8){
+            Button("\(data.clipped) off scale",systemImage:"info.circle"){showCounts=true}
+                .help("Which measurements are outside the vertical scale?")
+            Divider().frame(height:14)
+            Button("Fit all"){mode=1}.bold().help("Show all values in this time range")
+        }.buttonStyle(.plain).foregroundStyle(Midnight.rgb(0xFFC56B))
             .padding(.horizontal,10).frame(height:28).background(Midnight.rgb(0x49351E),in:Capsule())
             .popover(isPresented:$showCounts){
                 VStack(alignment:.leading,spacing:10){
                     Text("Samples outside the scale").font(.headline)
-                    ForEach(data.config.visible,id:\.self){k in
+                    Text("Only the vertical view is clipped. Measurements and totals are unchanged.").frame(width:275,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+                    ForEach(data.config.visible.filter{data.axes[$0].below+data.axes[$0].above>0},id:\.self){k in
                         Text("\(channels[k])   ↓ \(data.axes[k].below)   ↑ \(data.axes[k].above)").foregroundStyle(palette[k])
                     }
                     Button("Fit all samples"){mode=1;showCounts=false}
@@ -837,8 +884,11 @@ struct GraphViewer:View {
                     Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
                     if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}
                 }.frame(minWidth:165,alignment:.leading)
-                if uncertain.contains(cursor) || events.contains(cursor){
-                    Image(systemName:"exclamationmark.triangle").foregroundStyle(gold).help(subtitle).accessibilityLabel(subtitle)
+                if let original,!events.isEmpty || !uncertain.isEmpty{
+                    let count=events.union(uncertain).count
+                    Button(count==1 ? "1 counter event":"\(count) counter events",systemImage:"waveform.badge.magnifyingglass"){showCounters=true}
+                        .fixedSize().help("Compare original and processed values at each counter change")
+                        .popover(isPresented:$showCounters){counterPanel(original)}
                 }
                 Spacer()
                 ViewThatFits(in:.horizontal){
