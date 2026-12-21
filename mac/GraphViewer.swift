@@ -121,6 +121,7 @@ private struct Projection:Equatable,Sendable{
 // A projection is filled synchronously by the C sampler and immutable after publication.
 private final class Traces:@unchecked Sendable {
     let sampleCount:Int
+    var density=TooltipDensity()
     var lines=Array(repeating:Path(),count:6)
     var edges=Array(repeating:[CGPoint](),count:6)
     var axes=Array(repeating:C2Axis(),count:6)
@@ -148,6 +149,7 @@ private final class Traces:@unchecked Sendable {
         clipped=c2render(file.ptr,Int32(config.bits),Int32(config.mode),limits,config.smooth ? 1:0,config.left,config.span,Int32(config.width*(config.mode==3 ? 1:2)),Int32(config.divisions),&result,{context,index,code,x,y in
             let t=Unmanaged<Traces>.fromOpaque(context!).takeUnretainedValue()
             let k=Int(index),point=CGPoint(x:x,y:y)
+            if t.config.mode != 3 {t.density.record(x:x,y:y)}
             if code>=9{t.lines[k].move(to:point);t.lines[k].addLine(to:point)}else{t.lines[k].addLine(to:point)}
             if code != 0 && code != 10{t.edges[k].append(point)}
         },ctx)
@@ -300,13 +302,17 @@ private struct Plot:View{
                 let opacity=mini ? 0.75:highlight==nil || highlight==k ? 1.0:0.23
                 let ink=palette[k].opacity(opacity)
                 let weight:Double=mini ? 1:k==3 ? 2.1:keys.count==1 ? 1.8:1.35
-                c.stroke(traces.lines[k].applying(transform),with:.color(ink),style:StrokeStyle(lineWidth:weight+(highlight==k ? 1.2:0),lineCap:.round,lineJoin:.round))
+                // When the independently scaled traces coincide, let the
+                // solid voltage line show through the gaps in power.
+                let paired = !mini && !stacked && keys.contains(0) && keys.contains(2)
+                let dash:[CGFloat] = paired && k==2 ? [7,5]:[]
+                c.stroke(traces.lines[k].applying(transform),with:.color(ink),style:StrokeStyle(lineWidth:weight+(highlight==k ? 1.2:0),lineCap:.round,lineJoin:.round,dash:dash))
                 if !mini{
                     if let cursor,values.indices.contains(k),values[k].isFinite {
                         let level=values[k]<axis.low ? 1:values[k]>axis.high ? 0:(axis.max-values[k])/(axis.max-axis.min)
                         let point=CGPoint(x:x(cursor),y:Double(area.minY)+Double(area.height)*min(1,max(0,level)))
-                        c.fill(Path(ellipseIn:CGRect(x:point.x-6,y:point.y-6,width:12,height:12)),with:.color(surface))
-                        c.fill(Path(ellipseIn:CGRect(x:point.x-4,y:point.y-4,width:8,height:8)),with:.color(ink))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-7,y:point.y-7,width:14,height:14)),with:.color(surface))
+                        c.fill(Path(ellipseIn:CGRect(x:point.x-5,y:point.y-5,width:10,height:10)),with:.color(ink))
                     }
                     var prior=[-10.0,-10.0]
                     for edge in traces.edges[k]{
@@ -324,7 +330,7 @@ private struct Plot:View{
                 let a=x(t)
                 var guide=Path()
                 guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
-                c.stroke(guide,with:.color(t==reference ? aqua:Color.white.opacity(0.75)),style:StrokeStyle(lineWidth:1.2,dash:t==reference ? [5,4]:[]))
+                c.stroke(guide,with:.color(t==reference ? aqua:Color.white.opacity(0.88)),style:StrokeStyle(lineWidth:mini ? 1.2:1.6,dash:t==reference ? [5,4]:[]))
             }
         }.background(Midnight.rgb(traces.config.mode==3 ? 0x1C2836:0x141C25)).clipped()
     }
@@ -631,13 +637,23 @@ struct GraphViewer:View {
                 }.padding()
             }
     }
+    private var sampleStamp:some View{
+        let status = following ? "Live" : hover == nil && drag == nil ? "Selected" : "Inspecting"
+        let count = String(file.count)
+        let time = clockText(file.at(cursor,7))
+        // Keep the ViewThatFits breakpoint independent of the cursor.
+        return Text("Inspecting   000:00:00.000   ·   Sample "+count+" of "+count)
+            .hidden().overlay(alignment:.leading){
+                Text(status+"   "+time+"   ·   Sample "+String(cursor+1)+" of "+count)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+            }.font(.system(size:14,weight:.semibold).monospacedDigit())
+    }
     private var controls:some View{
-        let stamp=clockText(file.at(cursor,7))+"   ·   Sample \(cursor+1) of \(file.count)"
         let values=[durationLabel(times.start),durationLabel(times.end),durationLabel(times.width)]
         return HStack(spacing:9){
             ViewThatFits(in:.horizontal){
                 HStack{
-                    Text(stamp).fixedSize()
+                    sampleStamp.fixedSize()
                     Spacer(minLength:10)
                     ForEach(0..<3,id:\.self){k in
                         VStack(alignment:.trailing,spacing:1){
@@ -648,7 +664,7 @@ struct GraphViewer:View {
                     }
                 }
                 VStack(alignment:.leading,spacing:2){
-                    Text(stamp)
+                    sampleStamp
                     Text("Start "+values[0]+"   End "+values[1]+"   Width "+values[2]).foregroundStyle(zoomed ? Color.mint:pale)
                 }.font(.callout).lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -705,10 +721,14 @@ struct GraphViewer:View {
             drag=initial;zoom(1/v.magnification,v.startAnchor.x,initial);cursor=snapped(range.left+range.span*v.startAnchor.x)
         }.onEnded{_ in drag=nil}
     }
-    private func tooltip(_ data:Traces,_ width:Double)->some View{
+    private func tooltip(_ data:Traces,_ size:CGSize)->some View{
+        let width=size.width
         let w=min(250,max(110,floor(width/2)-16))
         let x=file.count==1 ? width/2:cursorAnchor*width
-        let left=x<=width/2 ? x+12:x-12-w
+        let height=48+25*Double(data.config.visible.count)
+        let scale=min(1,size.height/height,width/w)
+        let box=CGSize(width:w*scale,height:height*scale)
+        let origin=data.density.origin(plot:size,box:box,cursor:x)
         return VStack(alignment:.leading,spacing:0){
             Text("Elapsed   "+clockText(file.at(cursor,7))).fontWeight(.medium).frame(height:33)
             Divider().padding(.bottom,4)
@@ -726,7 +746,7 @@ struct GraphViewer:View {
         .padding(.horizontal,12).padding(.bottom,9).frame(width:w)
         .background(Midnight.rgb(0x080E16).opacity(reduced || contrast == .increased ? 1:0.94),in:RoundedRectangle(cornerRadius:14))
         .overlay(RoundedRectangle(cornerRadius:14).stroke(contrast == .increased ? pale:Midnight.rgb(0x475363)))
-        .offset(x:left,y:10).allowsHitTesting(false)
+        .scaleEffect(scale,anchor:.topLeading).offset(x:origin.x,y:origin.y).allowsHitTesting(false)
     }
     private func mainPlot(_ width:Double)->some View{
         ZStack{
@@ -767,7 +787,9 @@ struct GraphViewer:View {
             }
         }
         .overlay(alignment:.topLeading){
-            if let chart,hover != nil,drag==nil,highlight==nil,active != .inactive{tooltip(chart,width)}
+            if let chart,hover != nil,drag==nil,highlight==nil,active != .inactive{
+                GeometryReader{proxy in tooltip(chart,proxy.size)}.allowsHitTesting(false)
+            }
         }
     }
     private func strip(_ width:Double,_ height:Double)->some View{
@@ -852,7 +874,19 @@ struct GraphViewer:View {
                 if let ref=reference{Text("Δ "+num(wh-file.at(ref,3),6)+" Wh")}
                 Button(reference==nil ? "Set reference":"Clear reference"){reference=reference==nil ? cursor:nil}
             }
-            if sum>0 && wh.isFinite{ProgressView(value:min(1,max(0,wh/sum))).tint(.mint)}
+            .lineLimit(1).minimumScaleFactor(0.65).frame(height:28)
+            // Native determinate progress animates independently of the cursor.
+            // Reserve the track even when a sample has no energy value.
+            GeometryReader{proxy in
+                if sum>0 && wh.isFinite{
+                    let fraction=min(1,max(0,wh/sum))
+                    Capsule().fill(Color.secondary.opacity(0.22))
+                        .overlay(alignment:.leading){
+                            Capsule().fill(Color.mint).frame(width:proxy.size.width*fraction)
+                        }
+                        .accessibilityLabel("Energy share").accessibilityValue(share+"%")
+                }
+            }.frame(height:7).transaction{$0.animation=nil;$0.disablesAnimations=true}
             HStack{
                 if let interval{
                     Text(clockText(file.at(interval.lowerBound,7))+" – "+clockText(file.at(interval.upperBound,7)))
@@ -862,13 +896,13 @@ struct GraphViewer:View {
                 if interval==nil || totals != nil{
                     Text(summary)
                 }
-            }.font(.callout).lineLimit(1).minimumScaleFactor(0.75)
+            }.font(.system(size:14,weight:.medium)).lineLimit(1).minimumScaleFactor(0.7).frame(height:26)
             if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
             if !file.meter.isEmpty{
                 Text(file.meter+"   ·   Saved samples  "+num(file.total.wh,6)+" Wh  ·  "+num(file.total.mah,3)+" mAh")
                     .font(.caption).help("Meter totals use the device’s internal counter. Sample totals use the downloaded readings.")
             }
-        }.monospacedDigit()
+        }.monospacedDigit().padding(.bottom,5)
     }
     private var inspection:some View{
         Form{
@@ -920,8 +954,8 @@ struct GraphViewer:View {
                 graphOptions
             }.frame(height:36)
             ViewThatFits(in:.horizontal){
-                tiles(6).frame(minWidth:810)
-                tiles(3)
+                tiles(6).frame(minWidth:810).frame(height:61)
+                tiles(3).frame(height:127)
             }.padding(.horizontal,3)
             controls
             GeometryReader{proxy in graph(proxy.size)}
@@ -930,7 +964,9 @@ struct GraphViewer:View {
             }.font(.callout)
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
-        }.padding(.horizontal,14).padding(.vertical,8).background(Midnight.window).environment(\.colorScheme,.dark)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+        .transaction(value:cursor){$0.animation=nil;$0.disablesAnimations=true}
+        .padding(.horizontal,14).padding(.top,8).padding(.bottom,12).background(Midnight.window).environment(\.colorScheme,.dark)
         .background(WindowActivity(visible:$windowVisible,resizing:$resizing))
         .navigationTitle("Graph · "+file.title)
         .onChange(of:useOriginal){_,_ in

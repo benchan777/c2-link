@@ -22,6 +22,14 @@ import Foundation
         precondition(restored==position && restored.fits(100,60))
         precondition(!restored.fits(100,59) && !restored.fits(99,100))
         precondition(!ViewerPosition(start:0,left:0,span:0,following:false).fits(0,10))
+        var density = TooltipDensity()
+        let plot = CGSize(width: 800, height: 400), box = CGSize(width: 250, height: 120)
+        density.record(x: 0.9, y: 0.1)
+        density.record(x: 0.1, y: 0.95)
+        density.record(x: .nan, y: 1)
+        precondition(density.origin(plot: plot, box: box, cursor: 390) == CGPoint(x: 550, y: 272))
+        precondition(density.origin(plot: plot, box: box, cursor: 410) == CGPoint(x: 0, y: 8))
+        precondition(density.origin(plot: box, box: box, cursor: 0) == .zero)
         print("10,000 incremental CSV updates, immutable exports and window restoration bounds passed")
     }
 }
