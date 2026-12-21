@@ -10,6 +10,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -171,7 +174,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit){
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={}){
     val tint=plotInk
     val paper=panel
     val grid=graphGrid
@@ -182,6 +185,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val current by rememberUpdatedState(window)
     val pointer by rememberUpdatedState(index)
     val send by rememberUpdatedState(move)
+    val inspecting by rememberUpdatedState(inspect)
+    val powerDash=remember(density){PathEffect.dashPathEffect(floatArrayOf(7*density,5*density))}
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
     val divisions=when{
@@ -223,48 +228,55 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 var drag=false;var pinch=false
                 data.left=base.left;data.span=base.span;data.at=pointer
                 val before=pointer
-                if(!nav){data.pick(base.left+pos(down.position.x)*base.span);send(data.at,base)}
-                do{
-                    val event=awaitPointerEvent()
-                    val p=event.changes.firstOrNull{it.id==down.id}?:event.changes.first()
-                    if(nav&&p.id!=down.id)break
-                    val delta=p.position-down.position
-                    if(!nav&&!pinch&&event.changes.size==1&&abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.x)<2.dp.toPx())break
-                    if(abs(delta.x)>(if(nav)4.dp.toPx() else 0f)||event.changes.size>1)drag=true
-                    val x=pos(p.position.x)
-                    if(nav){
-                        val t=data.first+x*total
-                        if(!drag&&!p.pressed){data.pick(anchor);data.move(data.time(data.at)-base.span/2)}
-                        else if(drag)when(action){
-                            1->data.section(min(t,end-data.minStep),end)
-                            2->data.section(base.left,max(t,base.left+data.minStep))
-                            3->data.move(base.left+t-anchor)
-                            else->data.section(anchor,t)
+                try {
+                    if(!nav)inspecting(true)
+                    if(!nav){data.pick(base.left+pos(down.position.x)*base.span);send(data.at,base)}
+                    do{
+                        val event=awaitPointerEvent()
+                        val p=event.changes.firstOrNull{it.id==down.id}?:event.changes.first()
+                        if(nav&&p.id!=down.id)break
+                        val delta=p.position-down.position
+                        if(!nav&&!pinch&&event.changes.size==1&&abs(delta.y)>viewConfiguration.touchSlop&&abs(delta.x)<2.dp.toPx())break
+                        if(abs(delta.x)>(if(nav)4.dp.toPx() else 0f)||event.changes.size>1)drag=true
+                        val x=pos(p.position.x)
+                        if(nav){
+                            val t=data.first+x*total
+                            if(!drag&&!p.pressed){data.pick(anchor);data.move(data.time(data.at)-base.span/2)}
+                            else if(drag)when(action){
+                                1->data.section(min(t,end-data.minStep),end)
+                                2->data.section(base.left,max(t,base.left+data.minStep))
+                                3->data.move(base.left+t-anchor)
+                                else->data.section(anchor,t)
+                            }
+                        }else if(event.changes.size>=2){
+                            if(!pinch)inspecting(false)
+                            pinch=true
+                            val center=event.calculateCentroid()
+                            if(center.x.isFinite()&&event.calculateZoom().isFinite()&&event.calculateZoom()>0){
+                                val now=pos(center.x)
+                                data.zoom(event.calculateZoom().toDouble(),pos(center.x-event.calculatePan().x),now)
+                                data.pick(data.time(before).toDouble().coerceIn(data.left,data.left+data.span))
+                            }
+                        }else if(!pinch&&(drag||!p.pressed)){
+                            if(!drag&&p.uptimeMillis-lastTap<280&&abs(x-lastX)<.08){data.full();lastTap=0}
+                            else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;lastX=x}
+                                if(pointer!=data.at&&p.uptimeMillis-lastTick>80){
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    lastTick=p.uptimeMillis
+                                }}
                         }
-                    }else if(event.changes.size>=2){
-                        pinch=true
-                        val center=event.calculateCentroid()
-                        if(center.x.isFinite()&&event.calculateZoom().isFinite()&&event.calculateZoom()>0){
-                            val now=pos(center.x)
-                            data.zoom(event.calculateZoom().toDouble(),pos(center.x-event.calculatePan().x),now)
-                            data.pick(data.time(before).toDouble().coerceIn(data.left,data.left+data.span))
-                        }
-                    }else if(!pinch&&(drag||!p.pressed)){
-                        if(!drag&&p.uptimeMillis-lastTap<280&&abs(x-lastX)<.08){data.full();lastTap=0}
-                        else{data.pick(data.left+x*data.span);if(!drag){lastTap=p.uptimeMillis;lastX=x}
-                            if(pointer!=data.at&&p.uptimeMillis-lastTick>80){
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                lastTick=p.uptimeMillis
-                            }}
-                    }
-                    if(drag||nav||!p.pressed){event.changes.forEach{it.consume()};send(data.at,Window(data.left,data.span))}
-                }while(event.changes.any{it.pressed})
+                        if(drag||nav||!p.pressed){event.changes.forEach{it.consume()};send(data.at,Window(data.left,data.span))}
+                    }while(event.changes.any{it.pressed})
+                } finally {
+                    if(!nav)inspecting(false)
+                }
             }
         }){
         val r=model?:return@Canvas
         val margin=r.area.left
         val w=r.area.span
         if(!nav&&!r.lanes)r.area.grid(this,r.frame,tint)
+        val paired=!nav && !r.lanes && r.traces.any{it.k==0}
         for(trace in r.traces){
             val k=trace.k
             val a=r.frame.axes[k]
@@ -289,7 +301,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     }
                 }
             }
-            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(r.traces.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(r.traces.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round,
+                pathEffect=if(paired && k==2)powerDash else null))
         }
         for(trace in r.traces)drawPath(trace.marks,Color(0xffffc56b))
         if(nav){
@@ -307,13 +320,13 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val frac=if(data.size==1).5 else (data.time(index)-r.frame.left)/r.frame.span
         if(frac in 0.0..1.0){
             val x=margin+w*frac.toFloat()
-            drawLine(guide.copy(alpha=.85f),Offset(x,if(nav)0f else r.area.top),Offset(x,if(nav)this.size.height else r.area.bottom),1.dp.toPx())
+            drawLine(guide.copy(alpha=.95f),Offset(x,if(nav)0f else r.area.top),Offset(x,if(nav)this.size.height else r.area.bottom),(if(nav)1f else 1.5f).dp.toPx())
             if(!nav)for(t in r.traces){
                 val v=data.value(index,t.k)
                 if(v.isFinite()){
                     val point=Offset(x,t.top+r.frame.axes[t.k].y(v,v).toFloat()*t.height)
-                    drawCircle(night,5.dp.toPx(),point)
-                    drawCircle(tint[t.k],3.3f.dp.toPx(),point)
+                    drawCircle(night,6.dp.toPx(),point)
+                    drawCircle(tint[t.k],4.dp.toPx(),point)
                 }
             }
         }
@@ -595,11 +608,20 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,::step)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
+    var touching by remember{mutableStateOf(false)}
+    val sliderSource=remember{MutableInteractionSource()}
+    val sliding by sliderSource.collectIsDraggedAsState()
+    val status=when{
+        touching || sliding -> "Inspecting"
+        following -> "Live"
+        else -> "Selected"
+    }
     if(active)Line{
-        Text(if(following)"● Following live" else "Inspecting · recording continues",Modifier.weight(1f),color=voltageInk())
+        Text(if(following)"● Following live" else "Recording continues",Modifier.weight(1f),color=voltageInk())
         if(!following)TextButton({follow()}){Text("Return to live")}
     }
     val sessionSummary="Full session · "+shortDuration(s.sourceEnd-s.raw(0))+" · "+s.wh(s.size-1)+" · "+(if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—")
+    val sampleTime=if(s.raw(index)%1000==0L)shortDuration(s.raw(index)) else graphTime(s.raw(index))
     val w=Window(left,span)
     val progress=if(total>0&&part.isFinite())(part/total).coerceIn(0.0,1.0).toFloat() else 0f
     val navPins=remember{DoubleArray(12)}
@@ -650,7 +672,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                         Row(verticalAlignment=Alignment.CenterVertically){
                             val available=(config.screenWidthDp-24f)/columns-20f-if(v.isFinite())32f else 0f
                             val size=min(if(compact)15f else 18f,available/(.55f*number.length)).coerceAtLeast(10f)
-                            Reading(number,Modifier.weight(1f,fill=false).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),ink,androidx.compose.ui.text.style.TextAlign.Start)
+                            Reading(number,Modifier.weight(1f).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),ink,androidx.compose.ui.text.style.TextAlign.Start)
                             if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelSmall,color=ink,maxLines=1)
                         }
                     }
@@ -659,7 +681,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         }
         Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f).padding(start=6.dp)){
-                Reading(if(s.raw(index)%1000==0L)shortDuration(s.raw(index)) else graphTime(s.raw(index)),Modifier.fillMaxWidth(),MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),MaterialTheme.colorScheme.primary,androidx.compose.ui.text.style.TextAlign.Start)
+                Reading("$status · $sampleTime",Modifier.fillMaxWidth().height(25.dp),MaterialTheme.typography.titleSmall.copy(fontWeight=FontWeight.SemiBold),MaterialTheme.colorScheme.primary,androidx.compose.ui.text.style.TextAlign.Start)
                 Reading("Sample "+(index+1)+" of "+s.size,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,guide,androidx.compose.ui.text.style.TextAlign.Start)
             }
             var menu by remember{mutableStateOf(false)}
@@ -692,10 +714,10 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         // Reserve the actual measured controls and navigator before sizing the plot.
         // Stacked traces and short windows can still scroll to preserve readable lanes.
         val reserved=with(density){(controlsPx+footerPx+noticePx).toDp()}
-        val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)120.dp else 160.dp
+        val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)108.dp else 160.dp
         val height=(viewport-reserved).coerceAtLeast(minimum)
         Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
-            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move)
+            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it})
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
                 Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move)
                 val start=left.toLong()
@@ -713,9 +735,9 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                         }
                     }
                 }
-                if(summary && !compact && !full)Small(sessionSummary)
-                if(full)Text(time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),fontSize=12.sp)
-                if(full)Text(s.wh(index)+" · "+s.share(index),color=energyInk(),fontSize=14.sp)
+                if(summary && !compact && !full)SessionLine(sessionSummary)
+                if(full)Reading("$status · "+time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),Modifier.fillMaxWidth().height(22.dp),MaterialTheme.typography.bodySmall,align=TextAlign.Start)
+                if(full)Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth().height(22.dp),MaterialTheme.typography.titleSmall,energyInk(),TextAlign.Start)
             }
         }
         if(tips){
@@ -723,29 +745,32 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 }
         val first=s.lower(left).coerceAtMost(s.size-1)
         val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
-        if(full && summary && !compact)Small(sessionSummary)
+        if(full && summary && !compact)SessionLine(sessionSummary)
         if(summary && last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
-        if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)})
+        if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)},interactionSource=sliderSource)
         if(summary)h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
         TextButton({export()}){Text("Export PNG")}
         if(summary)Text("Calculated    "+s.wh(s.size-1)+if(s.finalMicroAh>=0)Engine.fmt(" · %.3f mAh",s.finalMicroAh/1000.0) else "")
         if(smooth)Small("Smoothed trace · raw readings")
       }
     }
-    if(precision)LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth())
+    if(summary || precision || ref>=0){
+        LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth().height(4.dp)
+            .semantics{contentDescription="Energy share"},color=energyInk(),gapSize=0.dp,drawStopIndicator={})
+    }
     if(!summary && !precision && ref<0)TextButton({summary=true;h.prefs.edit().putBoolean("viewerSummary",true).apply()}){
         Text("›  Energy and session statistics")
     }else Row(verticalAlignment=Alignment.CenterVertically){
         TextButton({step(index-1)},enabled=index>0){Text("‹",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Previous sample"})}
-        Column(Modifier.weight(1f).clickable{precision=!precision}){
+        Column(Modifier.weight(1f).clickable{precision=!precision}.padding(vertical=3.dp)){
             if(precision)Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
-            Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
+            Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth().height(24.dp),MaterialTheme.typography.titleSmall.copy(fontWeight=FontWeight.Bold),energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
         }
         TextButton({following=false;ref=if(ref<0)index else -1}){Text(if(ref<0 && config.screenWidthDp>=400 && LocalDensity.current.fontScale<=1.05f)"Set reference" else if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Next sample"})}
     }
 
-    if(ref>=0)Text(Engine.fmt("Δ %+.3f s   %+.6f Wh   %+.4f W",(s.raw(index)-s.raw(ref))/1000.0,part-s.value(ref,3),s.value(index,2)-s.value(ref,2)),fontSize=13.sp)
+    if(ref>=0)Reading(Engine.fmt("Δ %+.3f s   %+.6f Wh   %+.4f W",(s.raw(index)-s.raw(ref))/1000.0,part-s.value(ref,3),s.value(index,2)-s.value(ref,2)),Modifier.fillMaxWidth().height(22.dp),MaterialTheme.typography.labelLarge,align=TextAlign.Start)
     if(settings){
         var choice by remember{mutableIntStateOf(mode)}
         var chosenMask by remember{mutableIntStateOf(mask)}
@@ -785,5 +810,12 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 }
             }
         }
+    }
+}
+
+
+@Composable private fun SessionLine(summary:String){
+    Box(Modifier.fillMaxWidth().heightIn(min=24.dp).padding(horizontal=6.dp),contentAlignment=Alignment.CenterStart){
+        Reading(summary,Modifier.fillMaxWidth(),MaterialTheme.typography.labelLarge,MaterialTheme.colorScheme.onSurfaceVariant,TextAlign.Start)
     }
 }

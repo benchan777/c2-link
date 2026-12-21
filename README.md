@@ -22,7 +22,7 @@ Find KM003C USB diagnostics in Settings. If a transfer fails, reconnect, refresh
 - Click the Mac live plot to hold a reading. Click again to resume hover inspection or double-click to return to live. Holding the display leaves recording running.
 - Expand **Session summary → Sampling** for charge and the live voltage-to-current ratio in ohms. The main summary prioritizes Wh.
 - Use the saved graph presets to move between power and energy, electrical readings, the four main measurements and all six traces. In smaller windows use the trace menu or Android’s **Chart** settings. On Android, long-press a tile to isolate or restore it. On Mac, Option-click it.
-- On Mac, hover over a recording to inspect a sample. **Selected** marks the reading retained after you leave the plot. When voltage and power share a plot, voltage is solid green and power is dashed cyan.
+- Hover over a recording on Mac or drag across the plot on Android to inspect a sample. **Selected** marks the reading retained after you stop inspecting. When voltage and power share a plot, voltage is solid green and power is dashed cyan.
 - Compare completed recordings by elapsed time to see how long each ran, or by percentage to line up sessions of different lengths. Comparison uses sampled previews. Open a recording for individual measurements.
 - Both platforms keep the source files after a merge. Repeating an unchanged Android merge created in 2.14 reuses the matching local result. Changing the gap policy creates a separate result.
 
