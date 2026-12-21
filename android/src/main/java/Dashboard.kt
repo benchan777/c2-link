@@ -254,25 +254,28 @@ fun mount(h:Home){
    }
    DropdownMenu(expanded,onDismissRequest={expanded=false}){
      Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)){
-       Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
+       Text("C2 Pro · Bluetooth · "+ui.chip,style=MaterialTheme.typography.titleMedium)
        if(usb)Small("USB imports work independently of Bluetooth.")
-       h.s?.let{s->
-         if(s.rssi in -126..-81)Small("Weak Bluetooth signal")
-         Small("Reply "+(if(s.replyMs<0)"—" else s.replyMs.toString()+" ms")+" · "+s.pollRetries+" retries")
+       if(ui.chip=="Connecting" || ui.chip=="Reconnecting"){
+         Small(ui.rate+" requested")
+         if(ui.warning.isNotBlank())Small(ui.warning)
+       }else{
+         if(ui.fresh)Small(Engine.fmt("Live · %.2f SPS received",h.s?.e?.sps()?:0.0)) else Small(ui.status)
+         if(ui.signal.contains("dBm"))Small("Signal · "+ui.signal)
+         h.s?.let{s->
+           if(s.lastReading>0 && s.lastReadingWall>0)
+             Small("Last reading · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(s.lastReadingWall)))
+         }
+         Small(ui.lastOutput)
        }
-       Small(ui.signal)
-       h.s?.let{s->
-         if(s.lastReading>0 && s.lastReadingWall>0)
-           Small("Last reading · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(s.lastReadingWall)))
-       }
-       Small(ui.lastOutput)
-       HorizontalDivider(Modifier.padding(vertical=6.dp))
-       Small("Sampling · "+ui.rate)
-       if(ui.fresh)Text(ui.readings[2]+" W") else Small(ui.status)
      }
      HorizontalDivider()
-     DropdownMenuItem(text={Text("Refresh")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
-     DropdownMenuItem(text={Text("Disconnect")},onClick={expanded=false;h.disconnect()})
+     if(ui.chip=="Connecting" || ui.chip=="Reconnecting")
+       DropdownMenuItem(text={Text("Cancel connection")},onClick={expanded=false;h.disconnect()})
+     else{
+       DropdownMenuItem(text={Text("Refresh")},enabled=h.s?.refreshable()==true,onClick={h.s?.refreshPower();expanded=false})
+       DropdownMenuItem(text={Text("Disconnect")},onClick={expanded=false;h.disconnect()})
+     }
    }
  }
 }
@@ -392,7 +395,7 @@ fun mount(h:Home){
    }
  }
 }
-private data class Entry(val file:File,val bytes:Long,val name:String,val generated:String,val low:Double,val high:Double,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double)
+private data class Entry(val file:File,val bytes:Long,val name:String,val generated:String,val low:Double,val high:Double,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double,val samples:Int=0)
 internal data class PreviewPoint(val fraction:Float,val watts:Float,val split:Boolean)
 internal fun sparkPoints(series:Series):List<PreviewPoint>{
     val frame=Focus.Frame(series,4,series.first.toDouble(),series.durationMs(),Focus.NAV,DoubleArray(12),8)
@@ -432,7 +435,7 @@ private fun entry(h:Home,f:File):Entry {
  return try{
     val data=Series.load(f,h.cacheDir,size)
     val last=data.size-1
-    Entry(f,size,"","",data.minPower,data.maxPower,note,favorite,sparkPoints(data),data.value(last,3),data.raw(last)-data.raw(0),data.value(last,4)).named(h,note,favorite).also{
+    Entry(f,size,"","",data.minPower,data.maxPower,note,favorite,sparkPoints(data),data.value(last,3),data.raw(last)-data.raw(0),data.value(last,4),data.size).named(h,note,favorite).also{
         synchronized(cards){
             if(generation==previewGeneration&&key==f.path+":"+f.revision())cards.put(key,it)
         }
@@ -530,6 +533,9 @@ private fun entry(h:Home,f:File):Entry {
       val all=eligible.isNotEmpty()&&selected.toSet()==eligible.toSet()
       val bulk=if(all)"Deselect all" else "Select all"
       val multi=selected.size>=2
+      val pair=selected.size==2
+      val showMerge=maxWidth>=132.dp+168.dp*LocalDensity.current.fontScale
+      val showDelete=!pair || maxWidth>=196.dp+172.dp*LocalDensity.current.fontScale
       val ready=selected.isNotEmpty()&&chosenEntries.size==selected.size&&chosenEntries.none{h.isOpen(it.file)}
       val editable=ready&&!Synology.busy
       val compact=maxWidth < 144.dp + (if(multi)205 else 165).dp*LocalDensity.current.fontScale
@@ -546,22 +552,26 @@ private fun entry(h:Home,f:File):Entry {
             }?:selected.size.toString()
             Text(label,if(label==count)Modifier else Modifier.clearAndSetSemantics{contentDescription=count},style=style,maxLines=1)
          }
-         if(!compact){
+         if(pair){
+           FilledTonalButton({manage="Compare" to chosenEntries},enabled=ready,contentPadding=PaddingValues(horizontal=8.dp)){Text("Compare")}
+           if(showMerge)TextButton({manage="Merge" to chosenEntries},enabled=editable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
+         }else if(!compact){
            TextButton({toggleAll()},enabled=eligible.isNotEmpty(),contentPadding=PaddingValues(horizontal=8.dp)){Text(bulk)}
            if(multi)FilledTonalButton({manage="Merge" to chosenEntries},enabled=editable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
          }
          if(selected.size==1)IconButton({rename(chosenEntries.single().file)},enabled=editable){Icon(Icons.Default.Edit,"Rename",Modifier.size(20.dp))}
-         IconButton({manage="Delete" to chosenEntries},enabled=editable,colors=IconButtonDefaults.iconButtonColors(contentColor=c.error)){
+         if(showDelete)IconButton({manage="Delete" to chosenEntries},enabled=editable,colors=IconButtonDefaults.iconButtonColors(contentColor=c.error)){
            Icon(Icons.Default.Delete,"Delete",Modifier.size(20.dp))
          }
          Box{
            IconButton({menu=true}){Icon(Icons.Default.MoreVert,"Selection actions")}
            DropdownMenu(menu,{menu=false}){
-             if(compact){
+             if(!showDelete)DropdownMenuItem({Text("Delete")},{menu=false;manage="Delete" to chosenEntries},enabled=editable)
+             if(compact||pair){
                DropdownMenuItem({Text(bulk)},{menu=false;toggleAll()},enabled=eligible.isNotEmpty())
-               if(multi)DropdownMenuItem({Text("Merge")},{menu=false;manage="Merge" to chosenEntries},enabled=editable)
+               if(multi&&(!pair||!showMerge))DropdownMenuItem({Text("Merge")},{menu=false;manage="Merge" to chosenEntries},enabled=editable)
              }
-             if(multi)DropdownMenuItem({Text("Compare")},{menu=false;manage="Compare" to chosenEntries},enabled=ready)
+             if(multi&&!pair)DropdownMenuItem({Text("Compare")},{menu=false;manage="Compare" to chosenEntries},enabled=ready)
              val favorite=chosenEntries.any{!it.favorite}
              DropdownMenuItem({Text(if(favorite)"Add to favorites" else "Remove from favorites")},{
                menu=false
@@ -664,7 +674,8 @@ private fun entry(h:Home,f:File):Entry {
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
-                Text(" "+origin,style=MaterialTheme.typography.bodySmall,color=when{f.isKm->energyInk();origin.startsWith("USB")->outputInk();origin.startsWith("Bluetooth")->blue;else->c.onSurfaceVariant})
+                val filename=if(f.isKm)h.prefs.getString("km.name:"+f.name,"").orEmpty() else ""
+                Text(" "+origin+if(filename.isBlank())"" else " · "+filename,style=MaterialTheme.typography.bodySmall,color=when{f.isKm->energyInk();origin.startsWith("USB")->outputInk();origin.startsWith("Bluetooth")->blue;else->c.onSurfaceVariant})
               }
               if(!active&&Synology.target!=null&&e.bytes>MAX_SYNC_BYTES)Small("Local only · over 16 MiB")
               if(active)Line{
@@ -680,6 +691,9 @@ private fun entry(h:Home,f:File):Entry {
               Text(if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
               Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))
             }
+          }
+          if(!active&&!selecting&&e.samples>0){
+            Text(Engine.fmt("%.2f W peak",e.high)+" · %,d samples".format(e.samples),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
           }
           accepted?.takeIf{it.file==f}?.let{current->
             Small(current.count.toString()+" samples · "+Engine.fmt("%.3f mAh",current.mah))
@@ -718,7 +732,7 @@ private fun entry(h:Home,f:File):Entry {
                 }
               }
             }
-            if(f.isKm)Small(h.prefs.getString("km.name:"+f.name,"").orEmpty())
+
             if(!f.jsonOnly)RecordingPreview(h,f,e.bytes)
             Small(h.stamp(f))
             if(e.note.isNotBlank())Text(e.note)

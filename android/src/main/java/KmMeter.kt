@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -96,8 +98,8 @@ class KmModel(private val app:Application):AndroidViewModel(app){
         val name=prefs.getString("km.entry:"+e.key,null)?:return null
         return File(dir,name).takeIf{it.isFile && it.isKm}
     }
-    private fun log(s:String){
-        status=s
+    private fun log(s:String,usbEvent:Boolean=true){
+        if(usbEvent)status=s
         reports=(listOf("${SystemClock.elapsedRealtime()} ms · $s")+reports).take(100)
     }
     private fun attached(d:UsbDevice)=kmDevices(app).any{it.deviceName==d.deviceName && it.deviceId==d.deviceId}
@@ -132,8 +134,9 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                         prefs.edit().putBoolean(marker,true).apply()
                     }
                     version++
-                }catch(ex:Exception){log("Upgrade failed · original preserved")}
-                catch(ex:LinkageError){log("Upgrade requires native KM003C support")}
+                }catch(ex:CancellationException){throw ex}
+                catch(ex:Exception){log("Legacy recording ${old.name.take(12)} · upgrade failed (${ex.javaClass.simpleName}) · original preserved. Check KM003C.json and available storage.",false)}
+                catch(ex:LinkageError){log("Legacy recording ${old.name.take(12)} · upgrade requires native KM003C support",false)}
             }
         }
     }
@@ -280,13 +283,24 @@ class KmModel(private val app:Application):AndroidViewModel(app){
         }
     }
     val busy=m.progress!=null
+    var newOnly by rememberSaveable{mutableStateOf(false)}
+    var info by remember{mutableStateOf(false)}
+    val savedFiles=remember(entries,m.version,Synology.last){entries.associate{it.key to m.saved(it)}}
+    val fresh=entries.filter{savedFiles[it.key]==null}
+    val visible=if(newOnly)fresh else entries
+    val chosen=selected.intersect(visible.map{it.key}.toSet())
+    if(info)AlertDialog(onDismissRequest={info=false},title={Text("Meter and processed energy")},
+        text={Text("Meter shows the final reading. Processed includes counter recovery after import. Open the graph to inspect counter changes.")},
+        confirmButton={TextButton({info=false}){Text("Done")}})
     LaunchedEffect(m){m.scan()}
-    LaunchedEffect(entries){selected=selected.filter{k->entries.any{it.key==k}}}
-    SettingsPage("Import meter recordings",close){
+    LaunchedEffect(chosen){selected=chosen.toList()}
+    SettingsPage("Import meter recordings",{if(!busy)close()}){
         Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
             MeterTabs(h,true,busy)
             val empty=m.catalogKnown && entries.isEmpty() && !busy
             val message=when{
+                m.devices.isEmpty()->"Connect the HID/PC port using a USB data cable."
+                m.status.endsWith("recordings on meter")->""
                 empty->"Originals stay on the meter."
                 m.devices.isNotEmpty() && m.status.startsWith("Connect the")->"Check recordings to read the meter."
                 else->m.status
@@ -301,6 +315,15 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                 }
             }
             }
+            if(entries.isNotEmpty()&&!busy){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    val total=if(entries.size==1)"1 recording" else "${entries.size} recordings"
+                    Small("$total · ${fresh.size} new · ${entries.size-fresh.size} imported",Modifier.weight(1f))
+                    IconButton({info=true}){Icon(Icons.Default.Info,"Meter and processed energy")}
+                    FilterChip(newOnly,{newOnly=!newOnly;selected=emptyList()},{Text("Show new only")})
+                }
+                if(visible.isEmpty())Small("All recordings have been imported.")
+            }
             val p=m.progress
             if(p!=null){
                 var done by remember(p){mutableIntStateOf(0)}
@@ -312,10 +335,8 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                 TextButton({p.cancelled=true}){Text("Cancel transfer")}
             }else{
                 Row(Modifier.horizontalScroll(rememberScrollState())){
-                    if(entries.isNotEmpty()){
-                        val pending=remember(entries,selected,m.version,Synology.last){
-                            entries.filter{(selected.isEmpty() || it.key in selected) && m.saved(it)==null}
-                        }
+                    if(visible.isNotEmpty()){
+                        val pending=fresh.filter{chosen.isEmpty() || it.key in chosen}
                         var sorting by remember{mutableStateOf(false)}
                         Box{
                             val labels=listOf("Name","Duration","Meter Wh")
@@ -324,27 +345,24 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                                 labels.forEachIndexed{i,label->DropdownMenuItem({Text(label)},{sort=i;sorting=false},trailingIcon={if(sort==i)Text("✓")})}
                             }
                         }
-                        TextButton({selected=if(selected.size==entries.size)emptyList() else entries.map{it.key}}){Text(if(selected.size==entries.size)"Clear" else "Select all")}
+                        TextButton({selected=if(chosen.size==visible.size)emptyList() else visible.map{it.key}}){Text(if(chosen.size==visible.size)"Clear" else "Select all")}
                         FilledTonalButton({m.read(pending);selected=emptyList()},enabled=pending.isNotEmpty()){
-                            Text(if(selected.isEmpty())"Import all new" else "Import (${pending.size})")
+                            Text(if(chosen.isEmpty())"Import all new" else "Import (${pending.size})")
                         }
                     }
                 }
                 m.last?.takeIf{it.exists()}?.let{last->TextButton({h.routes.graph(last)}){Text(if(last.jsonOnly)"Export JSON" else "Open graph")}}
             }
             LazyColumn(Modifier.weight(1f),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)){
-                if(entries.isNotEmpty())item{
-                    Small("Meter shows the final reading. Processed includes counter recovery after import. Open the graph to inspect counter changes.")
-                }
-                items(entries){e->
-                    val saved=remember(e,m.version,Synology.last){m.saved(e)}
+                items(visible,key={it.key}){e->
+                    val saved=savedFiles[e.key]
                     val checked=e.key in selected
                     fun toggle(){selected=if(checked)selected-e.key else selected+e.key}
                     Card(Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onLongClick={toggle()},onClick={
                         if(selected.isNotEmpty())toggle() else if(saved!=null)h.routes.graph(saved) else toggle()
                     }),colors=CardDefaults.cardColors(containerColor=when{
                         checked->MaterialTheme.colorScheme.secondaryContainer
-                        saved!=null->MaterialTheme.colorScheme.primaryContainer
+                        saved!=null->androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainer,voltageInk(),.09f)
                         else->MaterialTheme.colorScheme.surfaceContainer
                     })){
                         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -369,7 +387,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                     }
                 }
             }
-            TextButton({close();h.history()}){Text("Open Recordings")}
+            TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
         }
     }
 }

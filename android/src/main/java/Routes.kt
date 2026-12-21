@@ -367,11 +367,11 @@ private fun parseSetting(i:Int,raw:String):Double?{
     var confirm by remember{mutableStateOf(false)}
     val report=reader?.report ?: if(test?.details?.isNotEmpty()==true)test.report() else h.prefs.getString("testReport","").orEmpty()
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Check both slots?")},text={Text("Back up both slots over USB first. Both experimental requests briefly pause polling. The short test omits the USB payload.")},confirmButton={TextButton({confirm=false;m?.probe(-1,true)}){Text("Short test")}},dismissButton={TextButton({confirm=false;m?.probe(-1,false)}){Text("v1.4 format")}})
-    ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden || reader?.busy!=true})){
+    val content:@Composable ()->Unit={
         Column(Modifier.padding(horizontal=20.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
             // The meter workers expose plain fields. Observe the refresh clock inside the sheet too.
             val status=remember(tick){reader?.status ?: listOfNotNull(test?.message,m?.blocked()).joinToString(" ")}
-            Text(if(usb)"Import meter recordings" else "Experimental slot retrieval",style=MaterialTheme.typography.headlineSmall)
+            if(!usb)Text("Experimental slot retrieval",style=MaterialTheme.typography.headlineSmall)
             if(usb)MeterTabs(h,false,busy)
             val attached=meters.c2.isNotEmpty()
             val checked=attached && reader?.list!=null && meters.c2.contains(reader.source)
@@ -417,9 +417,11 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 TextButton({h.saveReport(report)},enabled=!busy&&report.isNotEmpty()){Text("Save report")}
             }
             }
-            TextButton(close,enabled=!busy){Text("Close")}
+            if(!usb)TextButton(close,enabled=!busy){Text("Close")}
         }
     }
+    if(usb)SettingsPage("Import meter recordings",{if(reader?.busy!=true)close()},body=content)
+    else ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){content()}
 }
 
 @Composable internal fun MeterTabs(h:Home,km:Boolean,busy:Boolean){

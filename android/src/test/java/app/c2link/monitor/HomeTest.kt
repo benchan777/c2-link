@@ -254,7 +254,6 @@ class HomeTest {
         tap("Select")
         tap("Select all")
         capture("multiple")
-        ui.onNodeWithContentDescription("Selection actions").performClick()
         tap("Compare")
         tap("Done")
         ui.onNodeWithContentDescription("Delete").performClick()
@@ -275,11 +274,19 @@ class HomeTest {
         tap("Recordings")
         await("1 recording")
         ui.onNodeWithContentDescription("Inspect graph").performClick()
-        await("Ref")
+        await("Set reference")
         ui.onNodeWithText("Voltage").performTouchInput{longClick()}
         ui.onNodeWithText("Current").assertIsNotSelected()
         ui.onNodeWithText("Voltage").performTouchInput{longClick()}
         ui.onNodeWithText("Current").assertIsSelected()
+        tap("Current")
+        scrollTap("Capacity")
+        ui.onNodeWithText("Charge").assertIsSelected()
+        ui.onNodeWithText("Power").assertIsNotSelected()
+        scrollTap("Custom")
+        ui.onNodeWithText("Current").assertIsNotSelected()
+        ui.onNodeWithText("Power").assertIsSelected()
+        scrollTap("V/A/W/Wh")
         tap("Smooth")
         ui.runOnIdle {assertTrue(ui.activity.prefs.getBoolean("graphSmooth",false))}
         listOf("Start","End","Width").forEach{ui.onNodeWithText(it).assertIsDisplayed()}
@@ -334,9 +341,9 @@ class HomeTest {
         ui.onNodeWithText("Save").performClick()
         await("Desk charger")
         tap("Open graph")
-        await("Ref")
+        await("Set reference")
         tap("›")
-        tap("Ref")
+        tap("Set reference")
         ui.onNodeWithText("Clear").assertExists()
         ui.onNodeWithText("0.001389 Wh · 50.00%").assertExists()
         capture("viewer")
@@ -394,7 +401,7 @@ class HomeTest {
         tap("Recordings")
         await("1 recording")
         ui.onNodeWithContentDescription("Inspect graph").performClick()
-        await("Ref")
+        await("Set reference")
         val plot=ui.onNodeWithContentDescription("Measurement plot")
         // The visible full-session line takes 16 dp. Collapsing it returns that space to the plot.
         plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(453.dp)
@@ -454,6 +461,47 @@ class HomeTest {
         await("Import meter recordings")
     }
 
+    @Test fun kmFilterTracksSavedFiles(){
+        val model=ui.runOnIdle{androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java]}
+        // Seed the same application storage used by the USB import worker.
+        val app=model.getApplication<android.app.Application>()
+        val prefs=app.getSharedPreferences("c2",0)
+        val f=File(Exports.folder(app),"C2-Sync-${java.util.UUID.randomUUID()}.csv")
+        f.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+        f.kmFolder.mkdirs()
+        File(f.kmFolder,"wire").writeBytes(ByteArray(70))
+        try{
+            ui.runOnIdle{ui.activity.routes.show("KM003C")}
+            await("Connect the HID/PC port using a USB data cable.")
+            ui.runOnIdle{
+                val m=androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java]
+                prefs.edit().putString("km.entry:a",f.name).commit()
+                m.devices=listOf(org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice::class.java))
+                m.catalog=listOf(KmEntry("a","A01.d",4,0,1.0),KmEntry("b","A02.d",3,1000,2.0))
+                m.catalogKnown=true
+                m.status="2 recordings on meter"
+                assertEquals(f,m.saved(m.catalog.first()))
+            }
+            ui.onNodeWithText("2 recordings · 1 new · 1 imported").assertIsDisplayed()
+            tap("Show new only")
+            ui.onNodeWithText("✓ Imported · A01.d").assertDoesNotExist()
+            tap("Select all")
+            await("Import (1)")
+            ui.runOnIdle{
+                prefs.edit().putString("km.entry:b",f.name).commit()
+                androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java].version++
+            }
+            await("All recordings have been imported.")
+            tap("Show new only")
+            await("✓ Imported · A01.d")
+            ui.onNodeWithText("Import all new").assertIsNotEnabled()
+        }finally{
+            prefs.edit().remove("km.entry:a").remove("km.entry:b").commit()
+            f.kmFolder.deleteRecursively()
+            f.delete()
+        }
+    }
+
     @Test fun counterWarningOpensAffectedSample(){
         val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
         val dir=f.kmFolder
@@ -473,7 +521,7 @@ class HomeTest {
             await("KM003C counter changes")
             ui.onNodeWithText("Possible counter conversion issue",substring=true).assertExists()
             tap("Go to sample")
-            await("Ref")
+            await("Set reference")
         }finally{dir.deleteRecursively();f.delete()}
     }
 
@@ -571,6 +619,9 @@ class HomeTest {
             await("5.00 W charging session")
             ui.onNodeWithContentDescription("Inspect graph").performClick()
             await("KM003C · 5.00 W charging session")
+            tap("KM003C · 5.00 W charging session")
+            await("Recording details")
+            tap("Done")
             assertEquals(0.0042,processedWh(f)!!,0.0000001)
             tap("1 counter event")
             await("KM003C counter changes")
@@ -587,7 +638,7 @@ class HomeTest {
             await("›  Energy and session statistics")
             capture("collapsed227")
             tap("›  Energy and session statistics")
-            await("Ref")
+            await("Set reference")
             ui.onNodeWithText("Imported ",substring=true).assertExists()
         } finally {dir.deleteRecursively();f.delete()}
     }

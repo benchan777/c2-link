@@ -48,11 +48,13 @@ internal fun usbStatus(count:Int?)=when(count){
 @Composable internal fun UsbHeader(name:String,connected:Boolean,status:String,empty:Boolean,actions:@Composable ()->Unit){
     Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerHigh){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text(name+" · "+if(connected)"USB connected" else "Disconnected",style=MaterialTheme.typography.titleMedium,
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            Text(name+" · "+if(connected)"USB connected" else "Disconnected",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,
                 color=if(connected)voltageInk() else MaterialTheme.colorScheme.onSurface)
+            Column{actions()}
+            }
             if(empty)Text("No recordings stored on this meter.")
             if(status.isNotBlank())Small(status)
-            actions()
         }
     }
 }

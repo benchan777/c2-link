@@ -326,7 +326,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         }else if(f.clipped>0){
             var explain by remember{mutableStateOf(false)}
             Row(verticalAlignment=Alignment.CenterVertically){
-                TextButton({explain=true}){
+                TextButton({explain=true},colors=ButtonDefaults.textButtonColors(contentColor=Color(0xffffb74d))){
                     Icon(Icons.Default.Info,null,Modifier.size(16.dp))
                     Text(" ${f.clipped} off scale")
                 }
@@ -531,7 +531,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             }catch(e:Exception){h.say("Could not export graph")}
         }
     }
-    val presets=listOf("W/Wh" to 12,"V/A/W" to 7,"V/A/W/Wh" to 15,"All" to 63)
+    val presets=listOf("W/Wh" to 12,"V/A/W" to 7,"V/A/W/Wh" to 15,"All" to 63,"Capacity" to 24,"Custom" to customMask)
     fun preset(bits:Int){
         solo=0
         mask=bits
@@ -546,8 +546,16 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
-        Column(Modifier.weight(1f)){
+        var details by remember{mutableStateOf(false)}
+        Column(Modifier.weight(1f).clickable(onClickLabel="Recording details"){details=true}){
             val fallback=remember(file,processed,Synology.last){defaultTitle(h,file,processed.minPower,processed.maxPower)}
+            if(details)AlertDialog(onDismissRequest={details=false},title={Text("Recording details")},
+                text={Column(Modifier.verticalScroll(rememberScrollState())){
+                    Text(recordingTitle(h,file,fallback))
+                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(h.prefs.recorded(file))))
+                    Text(h.prefs.getString("km.name:"+file.name,null)?:file.name)
+                    Text("%,d samples".format(s.size)+" · "+shortDuration(s.raw(s.size-1)-s.raw(0)))
+                }},confirmButton={TextButton({details=false}){Text("Done")}})
             Text(recordingTitle(h,file,fallback),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
             if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
             else if(!compact)Reading((if(file.isKm)"Imported " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
@@ -606,9 +614,9 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         val tick=LocalHapticFeedback.current
         if(!full){
             if(!compact && config.screenHeightDp>=680 && config.screenWidthDp>=350 && density.fontScale<=1.15f){
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
+                SingleChoiceSegmentedButtonRow(Modifier.horizontalScroll(rememberScrollState()).width(maxOf(config.screenWidthDp-24,600).dp)){
                     presets.forEachIndexed{i,(name,bits)->
-                        SegmentedButton(selected=mask==bits,onClick={preset(bits)},
+                        SegmentedButton(selected=mask==bits && (name!="Custom"||bits !in listOf(12,7,15,24,63)),onClick={preset(bits)},
                             shape=SegmentedButtonDefaults.itemShape(i,presets.size),icon={}){
                             Text(name,maxLines=1,style=MaterialTheme.typography.labelMedium)
                         }
@@ -733,7 +741,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             if(precision)Reading(time(s.raw(index))+" · #"+(index+1),Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,guide,androidx.compose.ui.text.style.TextAlign.Start)
             Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth(),MaterialTheme.typography.titleSmall,energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
         }
-        TextButton({following=false;ref=if(ref<0)index else -1}){Text(if(ref<0 && config.screenWidthDp>=480)"Set reference" else if(ref<0)"Ref" else "Clear")}
+        TextButton({following=false;ref=if(ref<0)index else -1}){Text(if(ref<0 && config.screenWidthDp>=400 && LocalDensity.current.fontScale<=1.05f)"Set reference" else if(ref<0)"Ref" else "Clear")}
         TextButton({step(index+1)},enabled=index<s.size-1){Text("›",fontSize=23.sp,modifier=Modifier.semantics{contentDescription="Next sample"})}
     }
 
