@@ -20,6 +20,18 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         var mean:Double{count>0 ? sum/Double(count):.nan}
     }
     var electrical:[Summary]?
+    // Inspect the nearest preview point without bridging a recording gap.
+    func previewSample(at seconds:Double)->Int?{
+        guard let first=ticks.first,let last=ticks.last,seconds>=first,seconds<=last else{return nil}
+        var low=0,high=ticks.count-1
+        while low<high{
+            let mid=(low+high)/2
+            if ticks[mid]<seconds{low=mid+1}else{high=mid}
+        }
+        if low==0 || ticks[low]==seconds{return low}
+        guard segments[low-1]==segments[low] else{return nil}
+        return seconds-ticks[low-1]<=ticks[low]-seconds ? low-1:low
+    }
     var previewEnd:Double{ticks.last ?? 0}
     func previewDomain(seconds:Int)->ClosedRange<Double>{
         let first=ticks.first ?? 0

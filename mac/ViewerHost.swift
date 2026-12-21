@@ -44,11 +44,72 @@ extension Snapshot {
     }
 }
 
+// Keep only completed, immutable recordings. Scene selection, zoom and live
+// append state remain local to each viewer.
+struct MeterGraph:Sendable{
+    let source:KMFile
+    let pair:[Snapshot]
+    let diagnostics:KMCounterDiagnostics?
+    init(_ path:String)throws{
+        let file=try KMStore.titledSnapshot(path)
+        source=file
+        let snapshots=[file.csv,file.original].compactMap{csv in
+            csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:file.displayTitle,imported:file.imported)}}
+        }
+        guard snapshots.count==2 else{throw CocoaError(.fileReadCorruptFile)}
+        pair=snapshots
+        diagnostics=(try? KMStore.unpack(file.wire)).flatMap{KMCounterDiagnostics($0,count:snapshots[0].count)}
+    }
+}
+
+private actor GraphCache{
+    static let shared=GraphCache()
+    enum Entry:Sendable{
+        case meter(MeterGraph)
+        case csv(Snapshot)
+    }
+    private struct Revision:Equatable{
+        let file:String
+        let snapshot:String?
+        let label:String?
+    }
+    private var recent=[(String,Revision,Entry)]()
+    private func revision(_ path:String)->Revision?{
+        guard let file=MeterMerge.stamp(path) else{return nil}
+        let sidecar=MeterMerge.stamp(path+".snapshot")
+        if KMStore.owns(path) && sidecar==nil{return nil}
+        return Revision(file:file,snapshot:sidecar,label:Recording.savedLabel(path))
+    }
+    func load(_ path:String)throws->Entry?{
+        let stamp=revision(path)
+        if let i=recent.firstIndex(where:{$0.0==path}){
+            let old=recent.remove(at:i)
+            if old.1==stamp{recent.append(old);return old.2}
+        }
+        let entry:Entry
+        let count:Int
+        if KMStore.owns(path){
+            let graph=try MeterGraph(path)
+            entry = .meter(graph)
+            count=graph.pair[0].count
+        }else if let file=Snapshot.library(path){
+            entry = .csv(file)
+            count=file.count
+        }else{return nil}
+        if let stamp,count<=100000,revision(path)==stamp{
+            if recent.count>=3{recent.removeFirst()}
+            recent.append((path,stamp,entry))
+        }
+        return entry
+    }
+}
+
 struct ViewerHost:View {
     let key:String
     let desk:Desk
     @State private var snapshot:Snapshot?
-    @State private var meter:KMFile?
+    @State private var meter:MeterGraph?
+    @State private var loadingTitle=""
     @State private var message=""
     @State private var live=false
     @State private var visible=true
@@ -56,9 +117,14 @@ struct ViewerHost:View {
     var body:some View {
         VStack(spacing:0){
             if !message.isEmpty{Text(message).foregroundStyle(.orange)}
-            if let meter{KMChart(source:meter,key:key,desk:desk)}
+            if let meter{KMChart(graph:meter,key:key,desk:desk)}
             else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live)}
-            else if message.isEmpty{ProgressView()}
+            else if message.isEmpty{
+                VStack(spacing:12){
+                    Text(loadingTitle).font(.headline).lineLimit(2)
+                    ProgressView("Loading recording…")
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
         }.frame(minWidth:760,minHeight:580).tint(aqua)
         .background(WindowActivity(visible:$visible))
         .task(id:key){
@@ -68,14 +134,19 @@ struct ViewerHost:View {
                 if snapshot==nil{message="This recording is no longer available."}
                 return
             }
-            if KMStore.owns(path){
-                do{
-                    meter=try await Task.detached{try KMStore.titledSnapshot(path)}.value
-                }catch{message="Could not read this meter recording."}
-                return
-            }
+            loadingTitle=desk.loadingName?.key==key ? (desk.loadingName?.title ?? "") : Recording.resolve(Recording.savedLabel(path),fallback:URL(fileURLWithPath:path).deletingPathExtension().lastPathComponent)
             live=activeGraphPath()==path
-            if snapshot==nil{snapshot=await Task.detached{Snapshot.library(path)}.value}
+            if !live && (snapshot==nil || KMStore.owns(path)){
+                do{
+                    switch try await GraphCache.shared.load(path){
+                    case .meter(let result):meter=result;return
+                    case .csv(let result):snapshot=result
+                    case nil:break
+                    }
+                }catch{message="Could not read this meter recording.";return}
+            }else if snapshot==nil{
+                snapshot=await Task.detached{Snapshot.library(path)}.value
+            }
             if snapshot==nil{message="Waiting for the first saved sample."}
             while live && !Task.isCancelled {
                 do {

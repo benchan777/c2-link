@@ -382,6 +382,8 @@ struct GraphViewer:View {
     @State private var settings=false
     @State private var detail=false
     @AppStorage("viewerShowSummary") private var showSummary=true
+    @AppStorage("viewerCounterMarkers") private var showMarkers=true
+    @State private var comparingEnergy=false
     private var graphOptions:some View{
         MoreActions(title:"Graph options"){
             Button("Jump to peak",systemImage:"arrow.up.to.line"){choose(Int(c2peak(file.ptr)))}
@@ -389,6 +391,7 @@ struct GraphViewer:View {
             Toggle("Energy and session statistics",isOn:$showSummary)
             if original != nil{
                 Section("Counters"){
+                    Toggle("Show counter markers",isOn:$showMarkers)
                     Picker("Counters",selection:$useOriginal){
                         Text("Processed").tag(false)
                         Text("Original magnitudes").tag(true)
@@ -799,6 +802,11 @@ struct GraphViewer:View {
             }
         }
     }
+    private func eventLabel(_ i:Int)->String{
+        let kind=diagnostics?.rollover(i)==true ? "Probable counter rollover" :
+            uncertain.contains(i) ? "Uncertain counter change":"Counter event"
+        return kind+" · "+clockText(file.at(i,7))+" · Sample "+String(i+1)
+    }
     private func strip(_ width:Double,_ height:Double)->some View{
         let w=range.span*width/file.duration
         let start=(range.left-file.start)*width/file.duration
@@ -850,6 +858,20 @@ struct GraphViewer:View {
                 }
             }
             strip(width,stripHeight)
+                .overlay(alignment:.topLeading){
+                    if showMarkers && original != nil{
+                        ForEach(events.union(uncertain).sorted(),id:\.self){i in
+                            if i>0 && i<file.count{
+                                let x=(file.at(i,6)-file.start)*width/max(file.duration,0.001)
+                                Button{choose(i)}label:{
+                                    Image(systemName:"arrowtriangle.down.fill").foregroundStyle(gold)
+                                        .frame(width:16,height:16).contentShape(Rectangle())
+                                }.buttonStyle(.plain).help(eventLabel(i)).accessibilityLabel(eventLabel(i))
+                                .offset(x:min(max(0,x-8),max(0,width-16)))
+                            }
+                        }
+                    }
+                }
         }.padding(10).background(panel,in:RoundedRectangle(cornerRadius:18))
         .overlay(RoundedRectangle(cornerRadius:18).stroke(Midnight.border))
         // Keep the last projection scaled during resize. A nil request cancels
@@ -965,14 +987,20 @@ struct GraphViewer:View {
                 tiles(3).frame(height:127)
             }.padding(.horizontal,3)
             controls
-            GeometryReader{proxy in graph(proxy.size)}
+            GeometryReader{proxy in
+                graph(proxy.size).frame(width:proxy.size.width,height:proxy.size.height).clipped()
+            }.frame(minHeight:150)
             DisclosureGroup(interval==nil ? "Energy and session statistics":"Selected range and session statistics",isExpanded:$showSummary){
-                readout
-                if let diagnostics{
-                    DisclosureGroup("Compare energy · full session"){
-                        KMEnergyComparison(processed:processed.at(processed.count-1,3)-processed.at(0,3),sampled:diagnostics.sampleWh)
-                    }
-                }
+                ScrollView(.vertical){
+                    VStack(alignment:.leading,spacing:4){
+                        readout
+                        if let diagnostics{
+                            DisclosureGroup("Compare energy · full session",isExpanded:$comparingEnergy){
+                                KMEnergyComparison(processed:processed.at(processed.count-1,3)-processed.at(0,3),sampled:diagnostics.sampleWh)
+                            }
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }.frame(height:diagnostics != nil ? (comparingEnergy ? 158:96) : file.meter.isEmpty ? 72:96)
             }.font(.callout)
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)

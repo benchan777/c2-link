@@ -31,36 +31,95 @@ private struct Sparkline:View{
 }
 struct Comparison:View {
     let rows:[Recording]
+    let desk:Desk
+    @AppStorage("labels") private var labels=Data()
     @State private var elapsed=true
     @State private var position:Double?
-    private func series(_ r:Recording,_ number:Int)->some ChartContent{
-        let label="\(number+1) · \(r.name) · "+r.date.formatted(date:.numeric,time:.standard)
+    private var names:[String:String]{
+        (try? JSONDecoder().decode([String:String].self,from:labels)) ?? [:]
+    }
+    private func title(_ r:Recording)->String{Recording.resolve(names[r.id],fallback:r.name)}
+    private func x(_ r:Recording,_ i:Int)->Double{
         let start=r.ticks.first ?? 0
-        let factor=elapsed ? 1.0:100.0/max(0.001,r.seconds-start)
-        return ForEach(r.watts.indices,id:\.self){i in
-            LineMark(x:.value("Time",(r.ticks[i]-start)*factor),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
-                .foregroundStyle(by:.value("Recording",label))
+        return (r.ticks[i]-start)*(elapsed ? 1:100/max(0.001,r.seconds-start))
+    }
+    private func axis(_ value:Double)->String{
+        elapsed ? durationLabel(Int(value.rounded())):num(value,1)+"%"
+    }
+    private func reading(_ r:Recording,_ value:Double)->String{
+        let start=r.ticks.first ?? 0
+        let time=start+(elapsed ? value:value*max(0.001,r.seconds-start)/100)
+        guard let i=r.previewSample(at:time) else{return "—"}
+        return num(r.watts[i],3)+" W"
+    }
+    private func series(_ r:Recording,_ number:Int)->some ChartContent{
+        ForEach(r.watts.indices,id:\.self){i in
+            LineMark(x:.value("Time",x(r,i)),y:.value("W",r.watts[i]),series:.value("File",r.id+"-"+String(r.segments[i])))
+                .foregroundStyle(by:.value("Recording",String(number)))
+                .lineStyle(StrokeStyle(lineWidth:1.6))
         }
     }
+    private var colors:[Color]{[aqua,.orange,.green,.purple,.pink,.yellow,.blue,.mint]}
+    private var plot:some View{
+        Chart{
+            ForEach(rows.indices,id:\.self){i in series(rows[i],i)}
+            if let position{RuleMark(x:.value("Cursor",position)).foregroundStyle(.white.opacity(0.7))}
+        }
+        .chartForegroundStyleScale(domain:rows.indices.map{String($0)},range:rows.indices.map{colors[$0%colors.count]})
+        .chartLegend(.hidden)
+        .chartYScale(domain:.automatic(includesZero:true))
+        .chartYAxisLabel("Power (W)")
+        .chartXAxis{
+            AxisMarks(values:.automatic(desiredCount:5)){v in
+                AxisGridLine()
+                AxisValueLabel{if let t=v.as(Double.self){Text(axis(t))}}
+            }
+        }
+        .chartOverlay{proxy in
+            GeometryReader{geo in
+                Color.clear.contentShape(Rectangle()).onContinuousHover{phase in
+                    if case .active(let p)=phase,let area=proxy.plotFrame,geo[area].contains(p){
+                        position=proxy.value(atX:p.x-geo[area].minX,as:Double.self)
+                    }else{position=nil}
+                }
+            }
+        }
+        .padding(12).background(Midnight.card,in:RoundedRectangle(cornerRadius:14))
+        .environment(\.colorScheme,.dark)
+    }
     var body:some View {
-        VStack{
+        VStack(spacing:10){
             HStack{
-                Picker("Align recordings",selection:$elapsed){
+                Picker(rows.count>1 ? "Align recordings":"Time axis",selection:$elapsed){
                     Text("Elapsed time").tag(true)
                     Text("Progress").tag(false)
                 }.pickerStyle(.segmented).fixedSize().onChange(of:elapsed){_,_ in position=nil}
                 Spacer()
-                if let position{Text(elapsed ? num(position,2)+" s":num(position,1)+"%").monospacedDigit()}
+                Text(position.map(axis) ?? "Hover to inspect").monospacedDigit()
             }
-            Chart{
-                ForEach(rows.indices,id:\.self){i in series(rows[i],i)}
-                if let position{RuleMark(x:.value("Cursor",position))}
-            }.chartYScale(domain:.automatic(includesZero:true))
-             .chartXSelection(value:$position)
-             .chartXAxisLabel(elapsed ? "Elapsed (s)":"Progress (%)")
-        }
+            plot
+            ScrollView(.horizontal){
+                HStack(spacing:16){
+                    ForEach(rows.indices,id:\.self){i in
+                        let r=rows[i]
+                        VStack(alignment:.leading,spacing:5){
+                            HStack{
+                                Circle().fill(colors[i%colors.count]).frame(width:9,height:9)
+                                Text(title(r)).bold().lineLimit(1).help(title(r))
+                                Spacer()
+                                Button("Open full graph"){desk.showRecording(r.id,title:title(r))}
+                            }
+                            Text(r.date.formatted(date:.abbreviated,time:.shortened)+" · "+durationLabel(Int(r.seconds)))
+                            Text(num(r.energy,6)+" Wh · "+(r.averageWatts.map{num($0,3)+" W avg"} ?? "— W avg")+" · "+num(r.peak,3)+" W peak")
+                            Text(position.map{reading(r,$0)} ?? " ").foregroundStyle(colors[i%colors.count])
+                        }.frame(width:322,alignment:.leading).monospacedDigit()
+                    }
+                }
+            }.fixedSize(horizontal:false,vertical:true)
+        }.navigationTitle(rows.count==1 ? "Power · "+title(rows[0]):"Compare power · "+String(rows.count)+" recordings")
     }
 }
+
 struct SessionPreview:View {
     let r:Recording
     @State private var range=0
@@ -212,7 +271,7 @@ struct Library:View {
     }
     private func openGraph(_ row:Recording){
         if KMStore.owns(row.id) && UserDefaults.standard.bool(forKey:"km.untimed."+row.id){KMStore.open(row.id){$0.save(true)}}
-        else{desk.showRecording(row.id)}
+        else{desk.showRecording(row.id,title:title(row))}
     }
     @ObservedObject var nas=Synology.shared
     @State var rows:[Recording]=[]
@@ -614,7 +673,10 @@ struct Library:View {
         Divider()
         let star=field($stars,r.id)
         Button(star.wrappedValue=="1" ? "Remove favorite":"Favorite"){star.wrappedValue=star.wrappedValue=="1" ? "":"1"}
-        Button("Compare"){reference=r}
+        if let other=reference,other.id != r.id{
+            Button("Compare with "+title(other)){openWindow(value:[other,r])}
+        }
+        Button("Set comparison reference"){reference=r}
         Button("Open power preview in new window"){
             var items=[r]
             if let other=reference,other.id != r.id{items.append(other)}

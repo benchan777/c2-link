@@ -316,39 +316,22 @@ struct KMDiagnostics:View {
     }
 }
 struct KMChart:View {
-    let source:KMFile
+    let graph:MeterGraph
+    private var source:KMFile{graph.source}
     let key:String
     @ObservedObject var desk:Desk
-    @State private var pair=[Snapshot]()
-    @State private var diagnostics:KMCounterDiagnostics?
-    @State private var failed=false
     var body:some View{
-        VStack{
-            if pair.count==2{
-                GraphViewer(file:pair[0],original:pair[1],diagnostics:diagnostics,notice:source.notice,events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
-                    get:{desk.counterRequests[key]},set:{desk.counterRequests[key]=$0}))
-                    .toolbar{
-                        ToolbarItem(placement:.primaryAction){
-                            Menu("Export",systemImage:"square.and.arrow.up"){
-                                Button("Processed CSV…"){source.save(false)}
-                                Button("Signed JSON…"){source.save(true)}
-                            }
-                        }
+        let pair=graph.pair
+        GraphViewer(file:pair[0],original:pair[1],diagnostics:graph.diagnostics,notice:source.notice,events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
+            get:{desk.counterRequests[key]},set:{desk.counterRequests[key]=$0}))
+            .toolbar{
+                ToolbarItem(placement:.primaryAction){
+                    Menu("Export",systemImage:"square.and.arrow.up"){
+                        Button("Processed CSV…"){source.save(false)}
+                        Button("Signed JSON…"){source.save(true)}
                     }
-            }
-            else if failed{Text("Invalid recording")}else{ProgressView()}
-        }.task{
-            let result=await Task.detached{[source] in
-                let snapshots=[source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
-                    csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:source.displayTitle,imported:source.imported)}}
                 }
-                let count=snapshots.first?.count ?? 0
-                let info=(try? KMStore.unpack(source.wire)).flatMap{KMCounterDiagnostics($0,count:count)}
-                return (snapshots,info)
-            }.value
-            (pair,diagnostics)=result
-            failed=pair.count != 2
-        }
+            }
     }
 }
 

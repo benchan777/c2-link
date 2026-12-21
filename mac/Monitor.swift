@@ -653,16 +653,7 @@ struct MonitorPage:View{
                         if meters.showImports(bluetoothBusy:flag(13) || flag(2) || flag(12) || flag(19),
                                               hasSession:recording || flag(6) || c2plotCount()>0) {
                             ForEach(meters.connected,id:\.self){meter in
-                                let inventory=USBInventory.inventory(for:meter,km:km)
-                                HStack(spacing:12){
-                                    Label(meter.rawValue+" · USB connected"+inventory.countSuffix,systemImage:"cable.connector")
-                                        .font(.headline).foregroundStyle(Ink.efficiency)
-                                    Spacer()
-                                    Button("Import recordings…",systemImage:"square.and.arrow.down"){
-                                        desk.openImport(meter)
-                                    }.buttonStyle(.borderedProminent)
-                                    .accessibilityLabel("Import recordings from "+meter.rawValue)
-                                }.card(tint:aqua)
+                                MeterOverview(meter:meter)
                             }
                             HStack{
                                 Text("Import saved recordings to view graphs and export data. The originals stay on the meter.")

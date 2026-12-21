@@ -72,8 +72,10 @@ private struct MenuReading:View {
     var pending=[String:Snapshot]()
     var showGraph:((String)->Void)?
     @Published var counterRequests=[String:Int]()
-    func showRecording(_ path:String,counter:Int?=nil){
+    var loadingName:(key:String,title:String)?
+    func showRecording(_ path:String,counter:Int?=nil,title:String?=nil){
         let key=viewerKey(path)
+        loadingName=title.map{(key,$0)}
         counterRequests[key]=counter
         showGraph?(key)
     }
@@ -148,9 +150,9 @@ private struct MenuReading:View {
         WindowGroup("Recording",id:"viewer",for:String.self){ $key in
             if let key{ViewerHost(key:key,desk:desk).preferredColorScheme(theme)}
         }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact)
-        WindowGroup("Power • relative sample position",for:[Recording].self){ $items in
+        WindowGroup("Power preview",for:[Recording].self){ $items in
             if let items {
-                Comparison(rows:items).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
+                Comparison(rows:items,desk:desk).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
 
@@ -166,6 +168,7 @@ private struct MenuReading:View {
 }
 struct SignalMeter:View{
     let db:Int
+    var barsOnly=false
     var bars:Int{db==0 ? 0:db >= -60 ? 4:db >= -70 ? 3:db >= -80 ? 2:1}
     var body:some View{
         HStack(spacing:5){
@@ -174,7 +177,7 @@ struct SignalMeter:View{
                     RoundedRectangle(cornerRadius:1).fill(Color.primary.opacity(i<=bars ? 0.9:0.22)).frame(width:3,height:CGFloat(i*3))
                 }
             }
-            Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:db < -99 ? 66:58,alignment:.leading)
+            if !barsOnly{Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:db < -99 ? 66:58,alignment:.leading)}
         }.foregroundStyle(bars==1 ? AnyShapeStyle(Color.orange):AnyShapeStyle(TileInk.secondary))
          .fixedSize().help(bars==1 ? "Weak Bluetooth signal. Move closer to the meter.":info(5))
     }
@@ -205,7 +208,7 @@ struct Workspace:View{
                     Button{showUSB.toggle()}label:{
                         HStack(spacing:4){
                             Image(systemName:"cable.connector")
-                            if !compact{Text(usbName)}
+                            Text(compact ? (desk.usb && !km.routes.isEmpty ? "USB · 2":"USB · 1"):usbName)
                         }.lineLimit(1).fixedSize().foregroundStyle(Ink.efficiency).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(usbName+" · Show USB meters")
                     .help("View connected USB meters and import recordings")
@@ -223,7 +226,7 @@ struct Workspace:View{
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
                         Circle().fill(bluetooth=="Failed" ? Color.red:live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
+                        Text(compact && live ? "C2 Pro" : hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
@@ -258,14 +261,18 @@ struct Workspace:View{
                         }.padding(14).frame(width:270,alignment:.leading)
                     }
                 }
-                if live && !compact{SignalMeter(db:Int(c2rssi()))}
-                Button(live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (hasUSB ? "Connect" : flag(20) ? "Retry":"Reconnect"):"Scan"){
+                if live{SignalMeter(db:Int(c2rssi()),barsOnly:compact)}
+                let action=live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (hasUSB ? "Connect" : flag(20) ? "Retry":"Reconnect"):"Scan"
+                Button{
                     showConnection=false
                     if linked{c2action(104)}
                     else if scanning{c2action(108)}
                     else if saved{c2action(119)}
                     else{desk.go(0);c2action(103)}
-                }.buttonStyle(.plain).lineLimit(1).fixedSize().disabled(!linked && !flag(3))
+                }label:{
+                    if compact && live{Image(systemName:"power").frame(width:22,height:22)}
+                    else{Text(action)}
+                }.accessibilityLabel(action).help(action).buttonStyle(.plain).lineLimit(1).fixedSize().disabled(!linked && !flag(3))
             }.font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(minHeight:30).glassCapsule().fixedSize()
         }
     }
@@ -284,7 +291,7 @@ struct Workspace:View{
         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
         .environmentObject(desk)
         .task{await km.monitor()}
-        .onGeometryChange(for:Bool.self){$0.size.width<970}action:{compact=$0}
+        .onGeometryChange(for:Bool.self){$0.size.width<1170}action:{compact=$0}
         .toolbarBackground(scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor),for:.windowToolbar)
         .toolbarBackgroundVisibility(.visible,for:.windowToolbar)
         .toolbar{
@@ -297,7 +304,6 @@ struct Workspace:View{
                     }.fixedSize()
                 }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement:.principal){MeterNavigation(selected:navigation,compact:compact)}.sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.flexible,placement:.primaryAction)
                 ToolbarItem(placement:.primaryAction){connection}.sharedBackgroundVisibility(.hidden)
         }.transaction{if reduceMotion{$0.disablesAnimations=true}}
         .dropDestination(for:URL.self){urls,_ in

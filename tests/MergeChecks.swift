@@ -9,6 +9,12 @@ import Foundation
         precondition(height(650)==160 && height(1060)==450 && height(1500)==500)
         precondition(height(1060,details:true)==318 && height(1060,sampling:true)==368)
         precondition(height(1060,sampling:true,electrical:true)==235 && height(1060,expanded:true)==905)
+        var comparison=Recording("/tmp/C2 Link/preview-test.csv")
+        comparison.ticks=[2,3,6,7]
+        comparison.segments=[0,0,1,1]
+        precondition(comparison.previewSample(at:1)==nil && comparison.previewSample(at:8)==nil)
+        precondition(comparison.previewSample(at:2.8)==1 && comparison.previewSample(at:4)==nil)
+        precondition(comparison.previewSample(at:6)==2 && comparison.previewSample(at:7)==3)
         let names:[(Double,Double,String)]=[
             (0,0,"Idle session"),
             (0,0.001,"0.00 W charging session"),
