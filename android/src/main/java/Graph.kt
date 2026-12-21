@@ -358,6 +358,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val km=file.isKm || file.parentFile?.parentFile==File(h.filesDir,"km003c")
     var alternate by remember(file){mutableStateOf<Series?>(null)}
     var events by remember(file){mutableStateOf(emptySet<Int>())}
+    var diagnostics by remember(file){mutableStateOf<KmDiagnostics?>(null)}
     var uncertain by remember(file){mutableStateOf(emptySet<Int>())}
     var active by rememberSaveable(file){mutableStateOf(!km && h.accepted()?.file==file)}
     var data by remember(file){mutableStateOf(h.model.viewer?.takeIf{it.first==file&&!km}?.second)}
@@ -371,6 +372,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     val raw=File(dir,"Original.csv")
                     Series.load(raw,h.cacheDir,raw.length()).apply{knownCadence=true}
                 }
+                diagnostics=withContext(Dispatchers.IO){KmDiagnostics.read(dir,alternate!!.size)}
                 fun marks(name:String):Set<Int>{
                     val list=org.json.JSONArray(File(dir,name).readText())
                     return (0 until list.length()).map{list.getInt(it)}.toSet()
@@ -401,7 +403,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 Text(if(failed)"No readable samples. Check the recording or import the original again." else "Loading samples…")
             }else {
                 if(failed)Text("Refresh failed · showing last saved samples")
-                RecordingGraph(h,file,s,alternate,events,uncertain,back,active&&!failed)
+                RecordingGraph(h,file,s,alternate,events,uncertain,diagnostics,back,active&&!failed)
             }
         }
     }
@@ -411,7 +413,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     abs(whDrop-21.47483648)<=0.000001 && abs(mahDrop-4294.967296)<=0.001
 
-@Composable private fun CounterChanges(h:Home,raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,jump:(Int)->Unit){
+@Composable private fun CounterChanges(h:Home,raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,diagnostics:KmDiagnostics?,jump:(Int)->Unit){
     val changes=remember(raw,processed,events,uncertain){
         (events+uncertain).filter{it in 1 until min(raw.size,processed.size)}.sorted()
     }
@@ -432,28 +434,35 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Icon(if(notice.level==CounterLevel.Tracked)Icons.Default.CheckCircle else Icons.Default.Warning,notice.level.label,Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(if(changes.size==1)"1 counter event" else "${changes.size} counter events")
-        if(uncertain.isNotEmpty())Text(" · ${uncertain.size} uncertain")
+        val unresolved=remember(uncertain,diagnostics){uncertain.count{diagnostics?.rollover(it)!=true}}
+        if(unresolved>0)Text(" · $unresolved uncertain")
         Icon(Icons.Default.KeyboardArrowDown,null)
     }
     if(open)AlertDialog(onDismissRequest={open=false},title={Text("KM003C counter changes")},
         text={
             LazyColumn(Modifier.heightIn(max=420.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{
-                    Text("Meter values are original magnitudes. Processed values track cumulative changes. Visible energy subtracts the first reading in the range.")
+                    Text(if(diagnostics==null)"Meter values are original magnitudes." else "Meter values retain their original signs. Processed values track cumulative changes.")
                     Text(notice.level.label,color=notice.level.ink())
                     Text("Processed total · "+processed.wh(processed.size-1),fontWeight=FontWeight.Bold)
                 }
                 items(changes){i->
                     HorizontalDivider()
                     Text(time(raw.raw(i))+" · Sample "+(i+1),fontWeight=FontWeight.Bold)
-                    if(i in uncertain)Text("Uncertain counter change",color=currentInk())
+                    val probable=i in uncertain && diagnostics?.rollover(i)==true
+                    if(i in uncertain)Text(if(probable)"Probable counter rollover" else "Uncertain counter change",color=currentInk())
+                    Text(Engine.fmt("Voltage · %.3f V → %.3f V",raw.value(i-1,0),raw.value(i,0)))
+                    if(probable)Text("The signed Wh counter dropped by about 4.295 Wh as voltage fell. Charge continued normally.")
+                    if(processed.energy(i)==processed.energy(i-1) && raw.energy(i)!=raw.energy(i-1))
+                        Text("Recovery held energy at its previous value and skipped this jump.")
+                    else Text("Recovery tracks cumulative changes separately for energy and charge.")
                     if(possibleConversion(raw.value(i-1,3)-raw.value(i,3),raw.value(i-1,4)-raw.value(i,4))){
                         Text("Possible counter conversion issue. Both counters dropped by characteristic amounts. A reset is unconfirmed.",color=currentInk())
                     }
                     for(k in 3..4){
                         Text(Focus.names[k]+" ("+Focus.units[k]+")",fontWeight=FontWeight.Bold)
                         val fmt=if(k==3)"%.6f → %.6f" else "%.3f → %.3f"
-                        Text("Meter · "+Engine.fmt(fmt,raw.value(i-1,k),raw.value(i,k)))
+                        Text("Meter · "+Engine.fmt(fmt,diagnostics?.counter(i-1,k)?:raw.value(i-1,k),diagnostics?.counter(i,k)?:raw.value(i,k)))
                         Text("Processed · "+Engine.fmt(fmt,processed.value(i-1,k),processed.value(i,k)))
                     }
                     TextButton({open=false;jump(i)}){Text("Go to sample")}
@@ -463,7 +472,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
 }
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
-@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,back:()->Unit,active:Boolean){
+@Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,diagnostics:KmDiagnostics?,back:()->Unit,active:Boolean){
     var original by rememberSaveable(file){mutableStateOf(false)}
     val s=if(original && alternate!=null)alternate else processed
     val tint=plotInk
@@ -552,6 +561,11 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     val inline=!compact && config.screenWidthDp>=370 && LocalDensity.current.fontScale<=1.15f
     var more by remember{mutableStateOf(false)}
     var precision by rememberSaveable{mutableStateOf(false)}
+    var compareEnergy by rememberSaveable(file){mutableStateOf(false)}
+    if(compareEnergy && diagnostics!=null)AlertDialog(onDismissRequest={compareEnergy=false},
+        title={Text("Energy comparison")},
+        text={Column(Modifier.verticalScroll(rememberScrollState())){EnergyComparison(processed.value(processed.size-1,3)-processed.value(0,3),diagnostics.sampleWh)}},
+        confirmButton={TextButton({compareEnergy=false}){Text("Close")}})
     var summary by rememberSaveable{mutableStateOf(h.prefs.getBoolean("viewerSummary",true))}
     var tips by remember{mutableStateOf(h.prefs.getBoolean("graphTips",true))}
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
@@ -578,6 +592,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Box{
             IconButton({more=true}){Icon(Icons.Default.MoreVert,"Viewer options")}
             DropdownMenu(more,{more=false}){
+                if(diagnostics!=null)DropdownMenuItem({Text("Compare energy")},{more=false;compareEnergy=true})
                 if(alternate!=null)DropdownMenuItem({Text(if(original)"Use processed counters" else "Show original magnitudes")},{original=!original;more=false})
                 DropdownMenuItem({Text(if(summary)"Hide session statistics" else "Show session statistics")},{
                     more=false;summary=!summary;h.prefs.edit().putBoolean("viewerSummary",summary).apply()
@@ -602,7 +617,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             }
         }
     }
-    if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,::step)
+    if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,diagnostics,::step)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
     var touching by remember{mutableStateOf(false)}

@@ -546,6 +546,50 @@ class HomeTest {
         }
     }
 
+    @Test fun kmSignedEnergyDiagnostics(){
+        val dir=ui.activity.cacheDir.resolve("counter-test").apply{mkdirs()}
+        val wire=File(dir,"wire")
+        val b=java.nio.ByteBuffer.allocate(86).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("C2KM1\n".toByteArray()).put(23,1).putShort(24,2).position(54)
+        b.putInt(12119722).putInt(1581593).putInt(239004).putInt(2896411)
+        b.putInt(5166060).putInt(84981).putInt(239028).putInt(-1398432)
+        fun read():KmDiagnostics{
+            wire.writeBytes(b.array())
+            return KmDiagnostics.read(dir,2)!!
+        }
+        val d=read()
+        assertTrue(d.rollover(1))
+        assertEquals(-1.398432,d.counter(1,3),1e-9)
+        assertEquals((12.119722*1.581593+5.166060*.084981)/7200,d.sampleWh,1e-12)
+        val file=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
+        val folder=file.kmFolder
+        check(folder.mkdirs())
+        try{
+            File(folder,"wire").writeBytes(b.array())
+            File(folder,"events").writeText("[1]")
+            File(folder,"uncertain").writeText("[1]")
+            val start=Engine.HEADER+"12.119722,1.581593,19.168,7.66,2.896411,0.239004,0\r\n"
+            file.writeText(start+"5.166060,0.084981,0.439,60.78,2.896411,0.239028,1000\r\n")
+            File(folder,"Original.csv").writeText(start+"5.166060,0.084981,0.439,60.78,1.398432,0.239028,1000\r\n")
+            ui.runOnIdle{ui.activity.routes.graph(file,1)}
+            await("Probable counter rollover")
+            ui.onNodeWithText("Meter · 2.896411 → -1.398432").assertExists()
+            ui.onNodeWithText("Voltage · 12.120 V → 5.166 V").assertExists()
+            tap("Close")
+            ui.onNodeWithContentDescription("Viewer options").performClick()
+            tap("Compare energy")
+            await("Energy comparison")
+            ui.onNodeWithText("Integrated samples · 0.002723 Wh").assertExists()
+        }finally{folder.deleteRecursively();file.delete()}
+        b.putInt(70,12119722)
+        assertFalse(read().rollover(1))
+        b.putInt(70,5166060).putInt(78,0)
+        assertFalse(read().rollover(1))
+        b.putInt(78,239028).putInt(82,-1100000)
+        assertFalse(read().rollover(1))
+        assertNull(KmDiagnostics.read(dir,3))
+    }
+
     @Test fun counterWarningOpensAffectedSample(){
         val f=File(Exports.folder(ui.activity),"C2-Sync-0c3ac6ce-6d57-ba10-7c97-ac3453d67b49.csv")
         val dir=f.kmFolder

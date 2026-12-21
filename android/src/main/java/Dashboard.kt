@@ -929,6 +929,7 @@ private class PreviewReader {
   Column(full){
    Summary(points,s.count.toLong(),s.active,s.peak,false){
     ElectricalTable(s.stats)
+    if(f.isKm)AdvancedEnergy(f,s.count,points.last().v[3]-points.first().v[3])
     Small("Coverage uses CSV intervals up to 1.5 s. Short interruptions cannot always be identified in a CSV.")
    }
   }

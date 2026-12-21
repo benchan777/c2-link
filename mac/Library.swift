@@ -137,6 +137,7 @@ struct SessionPreview:View {
                             }
                         }
                     }.monospacedDigit().padding(.top,6)
+                    if r.origin=="KM003C"{KMLibraryComparison(path:r.id,count:r.samples,energy:r.energy)}
                 }.tint(aqua).card(verticalPadding:9)
             }
         }

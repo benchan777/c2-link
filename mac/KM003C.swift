@@ -320,11 +320,12 @@ struct KMChart:View {
     let key:String
     @ObservedObject var desk:Desk
     @State private var pair=[Snapshot]()
+    @State private var diagnostics:KMCounterDiagnostics?
     @State private var failed=false
     var body:some View{
         VStack{
             if pair.count==2{
-                GraphViewer(file:pair[0],original:pair[1],notice:source.notice,events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
+                GraphViewer(file:pair[0],original:pair[1],diagnostics:diagnostics,notice:source.notice,events:Set(source.events),uncertain:Set(source.uncertain),counterRequest:Binding(
                     get:{desk.counterRequests[key]},set:{desk.counterRequests[key]=$0}))
                     .toolbar{
                         ToolbarItem(placement:.primaryAction){
@@ -337,11 +338,15 @@ struct KMChart:View {
             }
             else if failed{Text("Invalid recording")}else{ProgressView()}
         }.task{
-            pair=await Task.detached{[source] in
-                [source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
+            let result=await Task.detached{[source] in
+                let snapshots=[source.csv,source.original].compactMap{ (csv:String) -> Snapshot? in
                     csv.withCString{ptr in kmSeries(ptr).map{Snapshot($0,km:true,meterTitle:source.displayTitle,imported:source.imported)}}
                 }
+                let count=snapshots.first?.count ?? 0
+                let info=(try? KMStore.unpack(source.wire)).flatMap{KMCounterDiagnostics($0,count:count)}
+                return (snapshots,info)
             }.value
+            (pair,diagnostics)=result
             failed=pair.count != 2
         }
     }
@@ -497,6 +502,39 @@ struct KMCounterWarning:View {
                 }
             }.value
             if !Task.isCancelled{notice=result}
+        }
+    }
+}
+
+struct KMEnergyComparison:View {
+    let processed,sampled:Double
+    var body:some View{
+        VStack(alignment:.leading,spacing:4){
+            HStack(spacing:18){
+                Text("Processed meter · "+num(processed,6)+" Wh")
+                Text("Integrated samples · "+num(sampled,6)+" Wh")
+                Text("Difference · "+num(processed-sampled,6)+" Wh")
+            }.monospacedDigit()
+            Text("Full session. The difference subtracts the sample estimate from the processed change. The estimate averages adjacent power magnitudes over each interval. Saved totals are unchanged.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+}
+
+struct KMLibraryComparison:View {
+    let path:String
+    let count:Int
+    let energy:Double
+    @State private var info:KMCounterDiagnostics?
+    var body:some View{
+        Group{
+            if let info{KMEnergyComparison(processed:energy-info.firstWh,sampled:info.sampleWh)}
+            else{Color.clear.frame(height:0)}
+        }.task(id:path){
+            let result=await Task.detached(priority:.utility){[path,count] in
+                (try? KMStore.archive(path)).flatMap{KMCounterDiagnostics($0,count:count)}
+            }.value
+            if !Task.isCancelled{info=result}
         }
     }
 }

@@ -400,6 +400,7 @@ struct GraphViewer:View {
     @State private var showCounters=false
     @Binding private var counterRequest:Int?
     private let counterNotice:CounterNotice?
+    private let diagnostics:KMCounterDiagnostics?
     private func counterEvent(_ i:Int,_ raw:Snapshot)->some View{
         let wh=raw.at(i-1,3)-raw.at(i,3)
         let mah=raw.at(i-1,4)-raw.at(i,4)
@@ -412,14 +413,25 @@ struct GraphViewer:View {
                 Spacer()
                 Button("Go to sample"){showCounters=false;choose(i)}
             }
-            if uncertain.contains(i){Text("Uncertain counter change").foregroundStyle(gold)}
+            if uncertain.contains(i){
+                if diagnostics?.rollover(i)==true{
+                    Text("Probable counter rollover").foregroundStyle(gold)
+                    Text("The signed Wh counter dropped by about 4.295 Wh as voltage fell. Charge continued normally.")
+                }else{Text("Uncertain counter change").foregroundStyle(gold)}
+            }
+            Text("Voltage   "+num(raw.at(i-1,0),3)+" V → "+num(raw.at(i,0),3)+" V")
+            if processed.at(i-1,3)==processed.at(i,3) && wh != 0{
+                Text("Recovery held energy at its previous value and skipped this jump.")
+            }else{Text("Recovery tracks cumulative changes separately for energy and charge.")}
             if boundary{
                 Text("Possible counter conversion issue. Both counters dropped by characteristic amounts. A reset is unconfirmed.").foregroundStyle(gold)
             }
             ForEach([3,4],id:\.self){k in
                 let digits=k==3 ? 6:3
                 Text(channels[k]+" ("+units[k]+")").bold().foregroundStyle(inks[k])
-                Text("Meter   "+num(raw.at(i-1,k),digits)+" → "+num(raw.at(i,k),digits))
+                let before=diagnostics?.counter(i-1,k) ?? raw.at(i-1,k)
+                let after=diagnostics?.counter(i,k) ?? raw.at(i,k)
+                Text("Meter   "+num(before,digits)+" → "+num(after,digits))
                 Text("Processed   "+num(processed.at(i-1,k),digits)+" → "+num(processed.at(i,k),digits))
             }
         }.monospacedDigit()
@@ -429,7 +441,7 @@ struct GraphViewer:View {
         return VStack(alignment:.leading,spacing:10){
             Text("KM003C counter changes").font(.headline)
             if let counterNotice{Text(counterNotice.level.rawValue).bold()}
-            Text("Meter values show original magnitudes. C2 Link tracks cumulative changes across interruptions. Full session subtracts the first reading from the last.").fixedSize(horizontal:false,vertical:true)
+            Text(diagnostics==nil ? "Meter values show original magnitudes." : "Meter values retain their original signs. Processed values track cumulative changes. Full session subtracts the first reading from the last.").fixedSize(horizontal:false,vertical:true)
             Text("Processed energy   "+num(processed.at(processed.count-1,3),6)+" Wh").bold()
             Text("First reading   "+num(processed.at(0,3),6)+" Wh")
             ScrollView{
@@ -446,7 +458,7 @@ struct GraphViewer:View {
         guard original != nil else{return file.date}
         var text=file.date
         if useOriginal{text+=" · Original magnitudes"}
-        if uncertain.contains(cursor){text+=" · Uncertain counter change"}
+        if uncertain.contains(cursor){text += diagnostics?.rollover(cursor)==true ? " · Probable counter rollover" : " · Uncertain counter change"}
         else if events.contains(cursor){text+=" · Counter event"}
 
         return text
@@ -463,8 +475,9 @@ struct GraphViewer:View {
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot,original:Snapshot?=nil,notice:CounterNotice?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
+    init(file:Snapshot,original:Snapshot?=nil,diagnostics:KMCounterDiagnostics?=nil,notice:CounterNotice?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
         _counterRequest=counterRequest
+        self.diagnostics=diagnostics
         counterNotice=notice
         self.live=live;_following=State(initialValue:live)
         self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
@@ -955,6 +968,11 @@ struct GraphViewer:View {
             GeometryReader{proxy in graph(proxy.size)}
             DisclosureGroup(interval==nil ? "Energy and session statistics":"Selected range and session statistics",isExpanded:$showSummary){
                 readout
+                if let diagnostics{
+                    DisclosureGroup("Compare energy · full session"){
+                        KMEnergyComparison(processed:processed.at(processed.count-1,3)-processed.at(0,3),sampled:diagnostics.sampleWh)
+                    }
+                }
             }.font(.callout)
             Text("Option-click to isolate  ·  Hover to inspect  ·  Scroll or pinch to zoom  ·  Shift-drag to measure  ·  Drag below to select a range")
                 .font(.system(size:11)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.8)
