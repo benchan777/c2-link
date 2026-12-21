@@ -102,6 +102,9 @@ class HomeTest {
         try{
             tap("Monitor")
             capture("live")
+            ui.onNodeWithContentDescription("Inspect power graph").performTouchInput{click(center)}
+            await("Return to live")
+            tap("Return to live")
             ui.onNodeWithContentDescription("USB Power Delivery").performClick()
             await("Advanced diagnostics")
             ui.onNodeWithText("Source").assertDoesNotExist()
@@ -139,6 +142,12 @@ class HomeTest {
         ui.onAllNodes(hasText("Desk charger",substring=true) and hasClickAction()).onFirst().performClick()
         await("Session totals")
         capture("inline")
+        ui.onNodeWithContentDescription("Inspect power graph",useUnmergedTree=true).performScrollTo().performTouchInput{click(center)}
+        await("Fit all")
+        ui.onNodeWithText("Elapsed · ",substring=true,useUnmergedTree=true).assertExists()
+        capture("inspection")
+        tap("Fit all")
+        ui.onNodeWithText("Elapsed · ",substring=true,useUnmergedTree=true).assertDoesNotExist()
     }
 
     @Test fun monitorSettingsAndResetConfirmation() {
@@ -280,10 +289,15 @@ class HomeTest {
     fun directPreviewAndTraceIsolation(){
         val file=File(Exports.folder(ui.activity),"C2-Recording-20261216-233326-029.csv")
         file.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+        val title="Long recording title for the full screen graph"
+        ui.activity.prefs.edit().putString("label:"+file.name,title).apply()
         tap("Recordings")
         await("1 recording")
         ui.onNodeWithContentDescription("Inspect graph").performClick()
         await("Set reference")
+        tap(title)
+        await("Recording details")
+        tap("Done")
         ui.onNodeWithText("Voltage").performTouchInput{longClick()}
         ui.onNodeWithText("Current").assertIsNotSelected()
         ui.onNodeWithText("Voltage").performTouchInput{longClick()}
@@ -379,6 +393,15 @@ class HomeTest {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         tap("Monitor")
         ui.onNodeWithText("Scan").assertExists()
+    }
+
+    @Test fun tooltipStaysInsidePlot(){
+        for(width in listOf(240,412,800))for(x in 0..width){
+            val left=tooltipLeft(width,130,x,12)
+            assertTrue(left>=0 && left+130<=width)
+            if(x+142<=width)assertEquals(x+12,left)
+            else if(x>=142)assertEquals(x-142,left)
+        }
     }
 
     @Test fun fixedLimitIsIndependentOfReportedPower(){
@@ -679,6 +702,38 @@ class HomeTest {
         tap("Hide connection details")
         ui.onNodeWithText("private-user").assertDoesNotExist()
         ui.runOnIdle{saved.edit().clear().commit();Synology.restoreAccount(saved)}
+    }
+
+    @Test fun expandedRecordingFollowsAcceptedSamples(){
+        val file=File(Exports.folder(ui.activity),"C2-Recording-20261216-233326-029.csv")
+        file.writeText(Engine.HEADER+"10,1,10,10,0,0,0\n10,1,10,10,0.002778,0.000278,1000\n")
+        val m=ui.runOnIdle{
+            val service=ui.activity.s?:org.robolectric.Robolectric.buildService(Monitor::class.java).create().get()
+            ui.activity.s=service
+            ui.activity.prefs.edit().putString("label:"+file.name,"Active test").apply()
+            service.record.file=file
+            service.record.out=java.io.FileOutputStream(file,true)
+            service.e.start()
+            service.e.rec.count=2
+            service
+        }
+        try{
+            tap("Recordings")
+            await("Active test")
+            tap("Active test")
+            await("Session totals")
+            ui.runOnIdle{
+                m.record.out.write("10,1,10,10,0.005556,0.000556,2000\n".toByteArray())
+                m.e.rec.count=3
+            }
+            ui.mainClock.advanceTimeBy(1000)
+            ui.waitUntil(10000){ui.onAllNodesWithText("0.005556 Wh",useUnmergedTree=true).fetchSemanticsNodes().size==2}
+            capture("active-preview")
+            ui.onNodeWithContentDescription("Inspect power graph",useUnmergedTree=true).performScrollTo().performTouchInput{click(center)}
+            await("Return to live")
+        }finally{
+            ui.runOnIdle{m.record.out.close();m.record.out=null;m.e.recording=false;m.record.file=null}
+        }
     }
 
     @Test fun acceptedSamplesFollowInspectAndRollOver(){

@@ -557,7 +557,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     Row(Modifier.height(if(compact)48.dp else 56.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(back){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back")}
         var details by remember{mutableStateOf(false)}
-        Column(Modifier.weight(1f).clickable(onClickLabel="Recording details"){details=true}){
+        Column(Modifier.weight(1f).heightIn(min=48.dp).clickable(onClickLabel="Show full title and recording details"){details=true},verticalArrangement=Arrangement.Center){
             val fallback=remember(file,processed,Synology.last){defaultTitle(h,file,processed.minPower,processed.maxPower)}
             if(details)AlertDialog(onDismissRequest={details=false},title={Text("Recording details")},
                 text={Column(Modifier.verticalScroll(rememberScrollState())){
@@ -570,9 +570,9 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
             else if(!compact)Reading((if(file.isKm)"Imported " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
-        if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width(158.dp)){
+        if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width((132*LocalDensity.current.fontScale.coerceIn(1f,1.15f)).dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
-                SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={}){Text(label)}
+                SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={},contentPadding=PaddingValues(horizontal=3.dp)){Text(label,style=MaterialTheme.typography.labelMedium,maxLines=1)}
             }
         }
         Box{

@@ -413,7 +413,7 @@ private var previewGeneration=0L
 private fun cacheSummary(h:Home)=synchronized(cards){
  val tiles=cards.snapshot().values
  val summaries=previews.snapshot().values
- val bytes=tiles.sumOf{it.trace.size*9L}+summaries.sumOf{(it.preview.past.size+it.preview.recent.size)*57L}
+ val bytes=tiles.sumOf{it.trace.size*9L}+summaries.sumOf{it.points.size*57L}
  "${tiles.size+summaries.size} previews and summaries · ~"+android.text.format.Formatter.formatShortFileSize(h,bytes)+" of data"
 }
 private fun clearPreviews()=synchronized(cards){
@@ -642,6 +642,9 @@ private fun entry(h:Home,f:File):Entry {
        val active=h.isOpen(f)
        val current=accepted?.takeIf{active && it.file==f}
        val open=expanded==f.name&&!selecting
+       val preview=if(open&&!f.jsonOnly)rememberPreview(h,f,e.bytes,current) else null
+       val syncedPreview=preview?.snapshot?.takeIf{current!=null}
+       val latest=syncedPreview?.points?.lastOrNull()
        val chosen=f.name in selected
        fun toggle(){if(!active)selected=if(chosen)selected-f.name else selected+f.name}
        val a=marked
@@ -677,6 +680,9 @@ private fun entry(h:Home,f:File):Entry {
             Column(Modifier.weight(1f)){
               val title=if(f.isKm && e.name==e.generated && h.prefs.getString("label:"+f.name,null).isNullOrBlank())
                 e.generated.removePrefix("KM003C · ") else e.name
+              @Composable fun timestamp(){
+                Text((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+              }
               Row(verticalAlignment=Alignment.CenterVertically){
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
                     val synced=!active&&f in syncedFiles
@@ -687,10 +693,10 @@ private fun entry(h:Home,f:File):Entry {
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
                 }
-                if(!active)Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if(active)timestamp() else Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!active&&!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
-              Text((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+              if(!active)timestamp()
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
@@ -702,17 +708,17 @@ private fun entry(h:Home,f:File):Entry {
             if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
             if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
             Column(horizontalAlignment=Alignment.End){
-              Text(if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
-              Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))
+              Text(if(latest!=null)Engine.fmt("%.6f Wh",latest.v[3]) else if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
+              Small(shortDuration(latest?.t?:e.duration)+(if(e.favorite)" ★" else ""))
             }
           }
-          val count=current?.count?:e.samples.toLong()
+          val count=syncedPreview?.count?.toLong()?:current?.count?:e.samples.toLong()
           if(!selecting && count>0){
-            val peak=current?.peak?.takeIf{it.isFinite()}?:e.high
+            val peak=syncedPreview?.peak?:current?.peak?.takeIf{it.isFinite()}?:e.high
             val stats=listOfNotNull(
               if(peak.isFinite())Engine.fmt("%.2f W peak",peak) else null,
               "%,d samples".format(count),
-              current?.let{Engine.fmt("%.3f mAh",it.mah)}
+              current?.let{Engine.fmt("%.3f mAh",latest?.v?.get(4)?:it.mah)}
             )
             Text(stats.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
           }
@@ -751,7 +757,7 @@ private fun entry(h:Home,f:File):Entry {
               }
             }
 
-            if(!f.jsonOnly)RecordingPreview(h,f,e.bytes)
+            if(preview!=null)RecordingPreview(h,f,preview,current!=null)
             Small(h.stamp(f))
             if(e.note.isNotBlank())Text(e.note)
             TextButton({expanded=""}){Icon(Icons.Default.KeyboardArrowUp,null);Text("Collapse recording")}
@@ -849,15 +855,21 @@ private fun entry(h:Home,f:File):Entry {
  }
 }
 
-private class Snapshot(val preview:Engine.Preview,val count:Int,val active:Long,val peak:Double,val stats:List<List<String>>)
-private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
- val s=Series.load(f,h.cacheDir,length)
- val preview=Engine.Preview()
- var active=0L
- val min=DoubleArray(3){Double.POSITIVE_INFINITY}
- val max=DoubleArray(3){Double.NEGATIVE_INFINITY}
- val sum=DoubleArray(3)
- for(i in 0 until s.size){
+private class Snapshot(val points:List<Engine.Point>,val count:Int,val active:Long,val peak:Double,val stats:List<List<String>>)
+private class PreviewState(val snapshot:Snapshot?=null,val failed:Boolean=false)
+
+// Confined to one loader. Extend only the accepted CSV prefix as a recording grows.
+private class PreviewReader {
+ private var series:Series?=null
+ private val preview=Engine.Preview()
+ private var active=0L
+ private val min=DoubleArray(3){Double.POSITIVE_INFINITY}
+ private val max=DoubleArray(3){Double.NEGATIVE_INFINITY}
+ private val sum=DoubleArray(3)
+ fun read(f:File,h:Home,length:Long):Snapshot{
+ val previous=series
+ val s=previous?.append(f,length)?:Series.load(f,h.cacheDir,length)
+ for(i in (previous?.size?:0) until s.size){
   if(i%1024==0&&Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException()
   val dt=if(i==0)0L else s.raw(i)-s.raw(i-1)
   if(dt in 1..1500&&!s.gap(i))active+=dt
@@ -867,29 +879,53 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
   }
   preview.add(Engine.Point(s.raw(i)-s.first,s.value(i,0),s.value(i,1),s.value(i,2),s.value(i,3),s.value(i,4),s.gap(i)||dt>1500))
  }
- return Snapshot(preview,s.size,active,s.maxPower,List(3){k->listOf(min[k],sum[k]/s.size,max[k]).map{Engine.fmt("%.4f",it)}})
+ series=s
+ // Compaction can update split flags. Keep published frames independent.
+ val points=preview.snapshot(true).map{Engine.Point(it.t,it.v[0],it.v[1],it.v[2],it.v[3],it.v[4],it.split)}
+ return Snapshot(points,s.size,active,s.maxPower,List(3){k->listOf(min[k],sum[k]/s.size,max[k]).map{Engine.fmt("%.4f",it)}})
 }
 
-@Composable private fun RecordingPreview(h:Home,f:File,length:Long){
- var snapshot by remember(f){mutableStateOf<Snapshot?>(null)}
- var failed by remember(f){mutableStateOf(false)}
- LaunchedEffect(f,length){
-  try{snapshot=runInterruptible(Dispatchers.IO){val key=f.path+":"+f.revision()
-    val generation=synchronized(cards){previewGeneration}
-    previews.get(key)?:loadSummary(f,h,length).also{
-        synchronized(cards){
-            if(generation==previewGeneration&&length==f.length()&&key==f.path+":"+f.revision())previews.put(key,it)
-        }
+}
+@Composable private fun rememberPreview(h:Home,f:File,length:Long,current:Accepted?):PreviewState{
+ var state by remember(f){mutableStateOf(PreviewState())}
+ val latest by rememberUpdatedState(current)
+ val growing=current!=null
+ LaunchedEffect(f,growing,if(growing)0L else length){
+  if(growing){
+   var reader=PreviewReader()
+   snapshotFlow{latest}.collect{accepted->
+    if(accepted!=null)try{
+     val next=runInterruptible(Dispatchers.IO){reader.read(f,h,accepted.offset?:f.length())}
+     state=PreviewState(next)
+    }catch(ex:java.io.IOException){
+     reader=PreviewReader()
+     state=PreviewState(state.snapshot,true)
     }
-  };failed=false}
-  catch(ex:java.io.IOException){failed=true}
+   }
+  }else try{
+   val next=runInterruptible(Dispatchers.IO){
+    val key=f.path+":"+f.revision()
+    val generation=synchronized(cards){previewGeneration}
+    val size=f.length()
+    previews.get(key)?:PreviewReader().read(f,h,size).also{
+      synchronized(cards){
+       if(generation==previewGeneration&&size==f.length()&&key==f.path+":"+f.revision())previews.put(key,it)
+      }
+    }
+   }
+   state=PreviewState(next)
+  }catch(ex:java.io.IOException){state=PreviewState(failed=true)}
  }
- val s=snapshot
- if(failed)Small("Could not read samples.")
- else if(s==null)LinearProgressIndicator(full)
+ return state
+}
+
+@Composable private fun RecordingPreview(h:Home,f:File,state:PreviewState,growing:Boolean){
+ val s=state.snapshot
+ if(state.failed)Small(if(s==null)"Could not read samples." else "Refresh failed · showing last saved samples")
+ if(s==null){if(!state.failed)LinearProgressIndicator(full)}
  else{
-  val points=remember(s){s.preview.snapshot(true)}
-  Overview(h,points,if(f.isKm||h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false)
+  val points=s.points
+  Overview(h,points,if(f.isKm||h.prefs.localKind(f)=="USB"||f.name.startsWith("C2-Import"))0L else h.prefs.recorded(f),false,growing=growing)
   Column(full){
    Summary(points,s.count.toLong(),s.active,s.peak,false){
     ElectricalTable(s.stats)

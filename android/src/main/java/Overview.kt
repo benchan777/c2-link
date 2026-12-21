@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.layer.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -28,11 +30,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.text.style.TextAlign
 
+internal fun tooltipLeft(width:Int,box:Int,cursor:Int,gap:Int):Int{
+ val right=cursor+gap
+ val left=cursor-gap-box
+ return (if(right+box<=width||left<0&&cursor<=width/2)right else left).coerceIn(0,max(0,width-box))
+}
+
 private val metrics=listOf("Voltage","Current","Power","Energy","Charge","Multi-trace","Signal")
 private val units=listOf("V","A","W","Wh","mAh","dBm")
 private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFinite())Engine.fmt(listOf("%.4f","%.4f","%.3f","%.6f","%.3f","%.0f")[k],x)+" "+units[k] else "—"
 
-@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,controls:MonitorState?=null,usb:Boolean=false,settings:()->Unit={}){
+@Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,controls:MonitorState?=null,usb:Boolean=false,growing:Boolean=false,settings:()->Unit={}){
+ val follows=live||growing
  val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
  var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
  var rangeVersion by remember{mutableIntStateOf(0)}
@@ -134,7 +143,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   val tint=colors[metric]
   val labels=rememberTextMeasurer()
   val clock=remember{java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault())}
-  if(!live)Text("●  "+metrics[metric]+" · "+formatValue(points.lastOrNull()?.v?.get(metric)?:Double.NaN,metric),style=MaterialTheme.typography.labelSmall,color=tint)
+  val name=if(metric==5)"Signal" else metrics[metric]
+  if(!live)Text("●  "+(if(growing)"Latest " else "Final ")+name.lowercase()+" · "+formatValue(points.lastOrNull()?.v?.get(metric)?:Double.NaN,metric),style=MaterialTheme.typography.labelSmall,color=tint)
   if(metric==5&&visible.isEmpty())Small("Waiting for Bluetooth signal readings")
    val lo=visible.minOfOrNull{it.v[metric]}?:0.0
    val hi=visible.maxOfOrNull{it.v[metric]}?:0.0
@@ -165,7 +175,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     }
   }
   val darkGrid=LocalDark.current
-  Canvas(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)200.dp else normal.dp).pointerInput(metric,range){
+  var fingerY by remember{mutableFloatStateOf(0f)}
+  Box(full.height(if(large)(config.screenHeightDp/2).coerceIn(200,540).dp else if(!live)200.dp else normal.dp)){
+  Canvas(Modifier.matchParentSize().semantics{contentDescription="Inspect "+name.lowercase()+" graph"}.pointerInput(metric,range){
    fun fraction(x:Float)=((x-margin)/max(1f,size.width-margin-6.dp.toPx())).coerceIn(0f,1f)
    awaitEachGesture{
     val down=awaitFirstDown()
@@ -188,8 +200,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
      }else if(!pinch&&(abs(d.x)>viewConfiguration.touchSlop||!p.pressed)){
       drag=true
       val target=(anchor?:last)-(1-fraction(p.position.x))*widthMs
+      fingerY=p.position.y
       selected=data.minByOrNull{abs(it.t-target)}
-      if(live&&held==null){// Preview compaction can change split flags in the original points.
+      if(follows&&held==null){// Preview compaction can change split flags in the original points.
        held=incoming.map{q->Engine.Point(q.t,q.v[0],q.v[1],q.v[2],q.v[3],q.v[4],q.split).also{it.v[5]=q.v[5]}}
        anchor=anchor?:last}
       if(!p.pressed&&abs(d.x)<viewConfiguration.touchSlop){
@@ -241,14 +254,36 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     drawPath(fill,Brush.verticalGradient(listOf(tint.copy(alpha=.28f),tint.copy(alpha=.045f)),top,bottom))
     drawPath(line,tint,style=Stroke(1.6.dp.toPx()))
     val p=selected?:visible.last()
-    if(selected!=null)drawLine(tint,Offset(x(p),top),Offset(x(p),bottom))
+    if(selected!=null){
+     drawLine(c.onSurface.copy(alpha=.9f),Offset(x(p),top),Offset(x(p),bottom),1.5.dp.toPx())
+     drawCircle(c.surface,5.dp.toPx(),Offset(x(p),y(p.v[metric])))
+    }
     drawCircle(tint,3.dp.toPx(),Offset(x(p),y(p.v[metric])))
    }
   }
+  selected?.let{point->
+   val fraction=((point.t-left)/span).toFloat().coerceIn(0f,1f)
+   val shape=androidx.compose.foundation.shape.RoundedCornerShape(9.dp)
+   Column(Modifier.layout{measurable,constraints->
+    val box=measurable.measure(constraints.copy(minWidth=0,maxWidth=(constraints.maxWidth*.65f).toInt()))
+    val width=constraints.maxWidth
+    val cursor=margin+(width-margin-6.dp.toPx())*fraction
+    val gap=12.dp.roundToPx()
+    val x=tooltipLeft(width,box.width,cursor.roundToInt(),gap)
+    val y=(fingerY.roundToInt()-box.height-32.dp.roundToPx()).coerceIn(0,max(0,constraints.maxHeight-box.height-24.dp.roundToPx()))
+    layout(width,constraints.maxHeight){box.place(x,y)}
+   }.background(c.surface.copy(alpha=.96f),shape).border(1.dp,c.outlineVariant,shape).padding(horizontal=9.dp,vertical=5.dp)){
+     Text("Elapsed · "+Engine.duration(point.t)+Engine.fmt(".%03d",point.t%1000),style=MaterialTheme.typography.labelSmall)
+     Text(name+" · "+formatValue(point.v[metric],metric),style=MaterialTheme.typography.labelMedium,color=tint)
+   }
+  }
+  }
   val inspecting=anchor!=null||selected!=null||zoom!=1.0
   Row(full.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-   Small(selected?.let{Engine.duration(it.t)+" · "+formatValue(it.v[metric],metric)}?:"Pinch to zoom · drag to inspect",Modifier.weight(1f))
-   if(inspecting)TextButton({follow()}){Text(if(live)"Return to live" else "Fit")}
+   Small(if(selected!=null)"Drag to inspect" else "Pinch to zoom · drag to inspect",Modifier.weight(1f))
+   if(inspecting)TextButton({follow();if(!follows&&range!=0)chooseWindow(0)}){
+    Text(when{follows->"Return to live";zoom!=1.0->"Reset zoom";else->"Fit all"})
+   }
   }
  }
 }
