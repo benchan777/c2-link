@@ -186,7 +186,6 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val pointer by rememberUpdatedState(index)
     val send by rememberUpdatedState(move)
     val inspecting by rememberUpdatedState(inspect)
-    val powerDash=remember(density){PathEffect.dashPathEffect(floatArrayOf(7*density,5*density))}
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
     val divisions=when{
@@ -276,7 +275,6 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val margin=r.area.left
         val w=r.area.span
         if(!nav&&!r.lanes)r.area.grid(this,r.frame,tint)
-        val paired=!nav && !r.lanes && r.traces.any{it.k==0}
         for(trace in r.traces){
             val k=trace.k
             val a=r.frame.axes[k]
@@ -301,8 +299,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                     }
                 }
             }
-            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(r.traces.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round,
-                pathEffect=if(paired && k==2)powerDash else null))
+            drawPath(trace.line,tint[k],style=Stroke((if(nav).85f else if(k==3)2f else if(r.traces.size==1)1.65f else 1.18f).dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
         }
         for(trace in r.traces)drawPath(trace.marks,Color(0xffffc56b))
         if(nav){

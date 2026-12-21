@@ -302,11 +302,7 @@ private struct Plot:View{
                 let opacity=mini ? 0.75:highlight==nil || highlight==k ? 1.0:0.23
                 let ink=palette[k].opacity(opacity)
                 let weight:Double=mini ? 1:k==3 ? 2.1:keys.count==1 ? 1.8:1.35
-                // When the independently scaled traces coincide, let the
-                // solid voltage line show through the gaps in power.
-                let paired = !mini && !stacked && keys.contains(0) && keys.contains(2)
-                let dash:[CGFloat] = paired && k==2 ? [7,5]:[]
-                c.stroke(traces.lines[k].applying(transform),with:.color(ink),style:StrokeStyle(lineWidth:weight+(highlight==k ? 1.2:0),lineCap:.round,lineJoin:.round,dash:dash))
+                c.stroke(traces.lines[k].applying(transform),with:.color(ink),style:StrokeStyle(lineWidth:weight+(highlight==k ? 1.2:0),lineCap:.round,lineJoin:.round))
                 if !mini{
                     if let cursor,values.indices.contains(k),values[k].isFinite {
                         let level=values[k]<axis.low ? 1:values[k]>axis.high ? 0:(axis.max-values[k])/(axis.max-axis.min)
