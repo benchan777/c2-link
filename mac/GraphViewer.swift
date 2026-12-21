@@ -121,7 +121,6 @@ private struct Projection:Equatable,Sendable{
 // A projection is filled synchronously by the C sampler and immutable after publication.
 private final class Traces:@unchecked Sendable {
     let sampleCount:Int
-    var density=TooltipDensity()
     var lines=Array(repeating:Path(),count:6)
     var edges=Array(repeating:[CGPoint](),count:6)
     var axes=Array(repeating:C2Axis(),count:6)
@@ -149,7 +148,6 @@ private final class Traces:@unchecked Sendable {
         clipped=c2render(file.ptr,Int32(config.bits),Int32(config.mode),limits,config.smooth ? 1:0,config.left,config.span,Int32(config.width*(config.mode==3 ? 1:2)),Int32(config.divisions),&result,{context,index,code,x,y in
             let t=Unmanaged<Traces>.fromOpaque(context!).takeUnretainedValue()
             let k=Int(index),point=CGPoint(x:x,y:y)
-            if t.config.mode != 3 {t.density.record(x:x,y:y)}
             if code>=9{t.lines[k].move(to:point);t.lines[k].addLine(to:point)}else{t.lines[k].addLine(to:point)}
             if code != 0 && code != 10{t.edges[k].append(point)}
         },ctx)
@@ -724,7 +722,7 @@ struct GraphViewer:View {
         let height=48+25*Double(data.config.visible.count)
         let scale=min(1,size.height/height,width/w)
         let box=CGSize(width:w*scale,height:height*scale)
-        let origin=data.density.origin(plot:size,box:box,cursor:x)
+        let origin=tooltipOrigin(plot:size,box:box,cursor:x)
         return VStack(alignment:.leading,spacing:0){
             Text("Elapsed   "+clockText(file.at(cursor,7))).fontWeight(.medium).frame(height:33)
             Divider().padding(.bottom,4)

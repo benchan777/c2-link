@@ -593,9 +593,12 @@ struct Library:View {
                 Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(105)
             }
         }.contentShape(Rectangle())
-        .onTapGesture(count:2){if editing==nil{expanded=expanded==r.id ? nil:r.id}}
         .onTapGesture{
             guard editing==nil else{return}
+            // Act on the first click without waiting for the double-click interval.
+            if let event=NSApp.currentEvent,
+               event.type == .leftMouseUp || event.type == .leftMouseDown,
+               event.clickCount > 1 {return}
             if !selection.isEmpty || !NSEvent.modifierFlags.intersection([.shift,.command]).isEmpty{select(r.id)}
             else{expanded=expanded==r.id ? nil:r.id}
         }

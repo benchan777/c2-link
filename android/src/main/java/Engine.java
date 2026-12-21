@@ -118,7 +118,8 @@ final class Engine {
   paused=!paused;cut=true;
  }
  static Engine empty(boolean hold,long time){Engine x=new Engine();if(hold)x.pause(time);return x;}
- void start(){rec=new Totals();recording=true;}
+ double recordingPeak=Double.NEGATIVE_INFINITY;
+ void start(){rec=new Totals();recordingPeak=Double.NEGATIVE_INFINITY;recording=true;}
  void accept(Sample a,long wall){
   if(paused)return;
   long t=wall-removed;
@@ -128,6 +129,7 @@ final class Engine {
   double energy=good==0?0:(a.v[2]+latest.v[2])*good/7200000;
   double charge=good==0?0:(a.v[1]+latest.v[1])*good/7200;
   all.step(delta,good,energy,charge);if(recording)rec.step(delta,good,energy,charge);
+  if(recording)recordingPeak=Math.max(recordingPeak,a.v[2]);
   for(int i=0;i<3;i++){
    if(all.count==1||low[i]>a.v[i])low[i]=a.v[i];
    if(all.count==1||high[i]<a.v[i])high[i]=a.v[i];

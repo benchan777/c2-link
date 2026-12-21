@@ -16,6 +16,7 @@ final class AutomaticCsv implements ActivityGate.Sink {
  private ActivityGate.Row first;
  long offset,clockOffset;
  Totals totals=new Totals();
+ double recordingPeak=Double.NEGATIVE_INFINITY;
  AutomaticCsv(File directory){this.directory=directory;}
  // A single append-only CSV is the archive. Only resume an exact, authenticated
  // same-device snapshot. A torn or edited file remains untouched in history.
@@ -76,7 +77,7 @@ final class AutomaticCsv implements ActivityGate.Sink {
    output=new RandomAccessFile(saved,"rw");file=saved;offset=size;
    live.all.wh=wh;live.all.mah=mah;live.cut=true;
    first=new ActivityGate.Row(tick-elapsed,live.latest,new Totals());
-   totals=live.all.copy();return live;
+   totals=live.all.copy();recordingPeak=live.high[2];return live;
   }
  }
  void forget()throws IOException{Files.deleteIfExists(marker().toPath());}
@@ -101,5 +102,6 @@ final class AutomaticCsv implements ActivityGate.Sink {
   byte[] data=((offset==0?HEADER:"")+updated.row(sample)).getBytes("UTF-8");
   output.seek(offset);output.write(data);
   digest.update(data);offset+=data.length;totals=updated;
+  recordingPeak=updated.count==1?row.w:Math.max(recordingPeak,row.w);
  }
 }

@@ -34,34 +34,9 @@ struct ViewerPosition:Codable,Equatable {
     }
 }
 
-// Cache projected trace density once per render. Hover scoring stays bounded
-// even for a recording with millions of samples.
-struct TooltipDensity {
-    private var bins = Array(repeating: 0, count: 32 * 16)
-
-    mutating func record(x: Double, y: Double) {
-        guard (0...1).contains(x), (0...1).contains(y) else { return }
-        bins[min(15, Int(y * 16)) * 32 + min(31, Int(x * 32))] += 1
-    }
-
-    func origin(plot: CGSize, box: CGSize, cursor: Double) -> CGPoint {
-        let dx = max(0, plot.width - box.width)
-        let dy = max(0, plot.height - box.height)
-        let inset = min(8, dy / 2)
-        // Keep the box away from the inspected transition. Use the less
-        // crowded vertical corner on the opposite side of the crosshair.
-        let x = cursor <= plot.width / 2 ? dx : 0
-        let top = inset, bottom = dy - inset
-        var balance = 0
-        for row in 0..<16 {
-            let cy = (Double(row) + 0.5) * plot.height / 16
-            let weight = (cy <= top + box.height ? 1 : 0) - (cy >= bottom ? 1 : 0)
-            if weight == 0 { continue }
-            for col in 0..<32 {
-                let cx = (Double(col) + 0.5) * plot.width / 32
-                if cx >= x && cx <= x + box.width { balance += weight * bins[row * 32 + col] }
-            }
-        }
-        return CGPoint(x: x, y: balance > 0 ? bottom : top)
-    }
+// Follow the crosshair on the side with more space, including in narrow windows.
+func tooltipOrigin(plot: CGSize, box: CGSize, cursor: CGFloat) -> CGPoint {
+    let x = cursor <= plot.width / 2 ? cursor + 12 : cursor - 12 - box.width
+    return CGPoint(x: max(0, min(x, plot.width - box.width)),
+                   y: max(0, min(10, plot.height - box.height)))
 }

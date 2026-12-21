@@ -95,6 +95,7 @@ class HomeTest {
             h.s=m
             m.running=true;m.phase=6;m.rssi=-57;m.last=Monitor.now()
             for(i in 0..60)m.e.accept(Engine.Sample(9.0,2.5-maxOf(0,i-32)*0.05+0.02*kotlin.math.sin(i.toDouble())),m.last-60000L+i*1000L)
+            arrayOf("PD3.0","105W","SRC:6","POS:3","FIX:12V","3A").copyInto(m.e.latest.pd)
             h.refresh()
             m
         }
@@ -103,13 +104,21 @@ class HomeTest {
             capture("live")
             ui.onNodeWithContentDescription("USB Power Delivery").performClick()
             await("Advanced diagnostics")
+            ui.onNodeWithText("Source").assertDoesNotExist()
+            ui.onNodeWithContentDescription("About PD power").performClick()
+            tap("Got it")
             scrollTap("Advanced diagnostics")
+            await("Source")
+            await("Profile")
             capture("meter")
             scrollTap("Sampling")
             scrollTap("Advanced electrical statistics")
             ui.onNodeWithText("Charge").performScrollTo()
             ui.onNodeWithText("Session summary").performTouchInput{swipeUp(startY=centerY,endY=centerY-1200f)}
             capture("summary")
+            await("No gaps recorded")
+            await("Excluded time")
+            await("Estimated energy")
             ui.onNodeWithContentDescription("Settings").performClick()
             capture("preferences")
         }finally{ui.runOnIdle{meter.running=false}}

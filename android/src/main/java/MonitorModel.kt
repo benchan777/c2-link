@@ -52,7 +52,7 @@ class MonitorModel:ViewModel(){
 }
 
 // Read on the service owner thread. Never use the provisional Monitor totals.
-internal data class Accepted(val file:java.io.File,val count:Long,val elapsed:Long,val wh:Double,val mah:Double,val offset:Long?)
+internal data class Accepted(val file:java.io.File,val count:Long,val elapsed:Long,val wh:Double,val mah:Double,val offset:Long?,val peak:Double)
 internal fun Home.accepted():Accepted? {
     val service=s?:return null
     val manual=service.e.recording
@@ -62,5 +62,6 @@ internal fun Home.accepted():Accepted? {
         else->null
     }?:return null
     val t=if(manual)service.e.rec else service.archive.totals
-    return Accepted(file,t.count,t.elapsed,t.wh,t.mah,if(manual)null else service.archive.offset)
+    return Accepted(file,t.count,t.elapsed,t.wh,t.mah,if(manual)null else service.archive.offset,
+        if(manual)service.e.recordingPeak else service.archive.recordingPeak)
 }

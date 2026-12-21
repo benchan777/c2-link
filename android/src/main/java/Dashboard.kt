@@ -241,13 +241,15 @@ fun mount(h:Home){
    return
  }
  val wide=LocalConfiguration.current.screenWidthDp>=390 && LocalDensity.current.fontScale<=1.2f
+ val named=ui.chip=="Connected" && !usb && wide &&
+    LocalConfiguration.current.screenWidthDp>=390*LocalDensity.current.fontScale
  Box{
    OutlinedButton({expanded=true},contentPadding=PaddingValues(horizontal=12.dp)){
      Box(Modifier.size(9.dp).background(if(ui.fresh)voltageInk() else currentInk(),androidx.compose.foundation.shape.CircleShape))
      Spacer(Modifier.width(8.dp))
      Box{
        Text("Connected",Modifier.alpha(0f).clearAndSetSemantics{})
-       Text(if(usb)"BT · "+ui.chip else ui.chip)
+       Text(when{usb->"BT · "+ui.chip;named->"C2 Pro · Connected";else->ui.chip},maxLines=1)
      }
      if(wide&&!usb&&ui.signal.contains("dBm"))Reading(ui.signal.substringBefore(" ·"),Modifier.width(scaled(56)))
      Icon(Icons.Default.KeyboardArrowDown,null)
@@ -318,26 +320,22 @@ fun mount(h:Home){
    }
    if(ui.warning.isNotBlank())Text((if(usb)"C2 Pro · Bluetooth · " else "")+ui.warning,color=MaterialTheme.colorScheme.error)
    Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-     @Composable fun primary(modifier:Modifier){
-       Column(modifier){
-         Small(h.names[main])
-         Reading(ui.readings[main]+" "+h.units[main],full,MaterialTheme.typography.headlineMedium.copy(fontWeight=FontWeight.SemiBold),ink[main],androidx.compose.ui.text.style.TextAlign.Start)
-         Small("Session energy")
-         Reading(ui.energy,full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),energyInk(),androidx.compose.ui.text.style.TextAlign.Start)
-       }
-     }
-     @Composable fun electrical(modifier:Modifier){
-       Column(modifier){
-         for(i in 0..2)if(i!=main)Column(full.clickable{main=i}.heightIn(min=48.dp),horizontalAlignment=Alignment.End){
-           Small(h.names[i])
-           Reading(ui.readings[i]+" "+h.units[i],full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),ink[i])
-         }
+     val other=(0..2).filter{it!=main}
+     @Composable fun measurement(i:Int,modifier:Modifier){
+       val value=if(i==3)ui.energy else ui.readings[i]+" "+h.units[i]
+       val color=if(i==3)energyInk() else ink[i]
+       val action=if(i==3||i==main)modifier else modifier.clickable{main=i}
+       Column(action.heightIn(min=48.dp)){
+         Small(if(i==3)"Session energy" else h.names[i])
+         Reading(value,full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),color,androidx.compose.ui.text.style.TextAlign.Start)
        }
      }
      BoxWithConstraints(full){
-       if(maxWidth<scaled(286))Column{primary(full);HorizontalDivider();electrical(full)}
-       else Row(full.height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-          primary(Modifier.weight(1f));VerticalDivider();electrical(Modifier.weight(1.05f))
+       if(maxWidth<scaled(250))Column{
+         for(i in listOf(main,other[0],3,other[1]))measurement(i,full)
+       }else Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+         Line{measurement(main,Modifier.weight(1f));measurement(other[0],Modifier.weight(1f))}
+         Line{measurement(3,Modifier.weight(1f));measurement(other[1],Modifier.weight(1f))}
        }
      }
    }
@@ -352,9 +350,12 @@ fun mount(h:Home){
        }){Icon(if(rememberDetails)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,"USB Power Delivery")}
      }
      Line{
-       Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
+       if(rememberDetails && engine?.latest!=null && pdSummary(engine.latest.pd)!="No PD details"){
+         Text("USB Power Delivery",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+         PowerHelp()
+       }else Small(if(live&&engine?.latest!=null)pdSummary(engine.latest.pd) else "Waiting for readings",Modifier.weight(1f))
        TextButton({h.routes.show(if(km.c2.isNotEmpty())"C2 slots" else "USB recordings")},Modifier.semantics{contentDescription="Import meter recordings via USB"},contentPadding=PaddingValues(4.dp)){
-         OriginIcon("USB · meter storage")
+         OriginIcon(c2UsbLabel)
          Text(" USB Import",style=MaterialTheme.typography.labelMedium)
        }
      }
@@ -504,9 +505,9 @@ private fun entry(h:Home,f:File):Entry {
    if(Synology.target!=null && syncFilter!=0 && ((e.file in syncedFiles && !h.isOpen(e.file))!=(syncFilter==1)))return@filter false
    val origin=source(h,e.file)
    when(filter){
-     "C2 Pro"->origin.startsWith("Bluetooth") || origin.startsWith("USB")
+     "C2 Pro"->origin.startsWith("Bluetooth") || origin==c2UsbLabel
      "Bluetooth"->origin.startsWith("Bluetooth")
-     "C2 Pro USB"->origin.startsWith("USB")
+     "C2 Pro USB"->origin==c2UsbLabel
      "KM003C"->e.file.isKm
      else->true
    }
@@ -639,6 +640,7 @@ private fun entry(h:Home,f:File):Entry {
      items(rows,key={it.file.name}){e->
        val f=e.file
        val active=h.isOpen(f)
+       val current=accepted?.takeIf{active && it.file==f}
        val open=expanded==f.name&&!selecting
        val chosen=f.name in selected
        fun toggle(){if(!active)selected=if(chosen)selected-f.name else selected+f.name}
@@ -652,6 +654,24 @@ private fun entry(h:Home,f:File):Entry {
         color=when{chosen->c.secondaryContainer;active->voltageInk().copy(alpha=.08f).compositeOver(c.surfaceContainer);open->power.copy(alpha=.07f).compositeOver(c.surfaceContainer);else->c.surfaceContainer},
         border=if(open||chosen)BorderStroke(1.5.dp,power.copy(alpha=.55f)) else null){
         Column(Modifier.animateContentSize().padding(horizontal=12.dp,vertical=12.dp)){
+          if(active){
+            var explain by remember{mutableStateOf(false)}
+            Row(full,verticalAlignment=Alignment.CenterVertically){
+              Text(e.name,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+              val color=if(current!=null)voltageInk() else c.onSurfaceVariant
+              Surface(onClick={explain=true},shape=RoundedCornerShape(16.dp),color=color.copy(alpha=.12f),contentColor=color){
+                Row(Modifier.padding(horizontal=9.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                  if(current!=null)Box(Modifier.size(6.dp).background(color,androidx.compose.foundation.shape.CircleShape))
+                  Text(if(current!=null)"Recording" else "Session",style=MaterialTheme.typography.labelMedium)
+                  Icon(Icons.Default.Lock,"Why this recording is locked",Modifier.size(14.dp))
+                }
+              }
+              if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
+            }
+            if(explain)AlertDialog(onDismissRequest={explain=false},title={Text("Recording locked")},
+              text={Text("C2 Link is still using this file. You can inspect its graph now. Selection, merging and deletion are available once the file closes.")},
+              confirmButton={TextButton({explain=false}){Text("Got it")}})
+          }
           Row(verticalAlignment=Alignment.CenterVertically){
             if(selecting)Checkbox(chosen,null,Modifier.padding(end=6.dp),enabled=!active)
             Column(Modifier.weight(1f)){
@@ -667,23 +687,17 @@ private fun entry(h:Home,f:File):Entry {
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
                 }
-                Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
+                if(!active)Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if(!active&&!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
               Text((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
               Row(verticalAlignment=Alignment.CenterVertically){
                 val origin=source(h,f)
                 OriginIcon(origin)
                 val filename=if(f.isKm)h.prefs.getString("km.name:"+f.name,"").orEmpty() else ""
-                Text(" "+origin+if(filename.isBlank())"" else " · "+filename,style=MaterialTheme.typography.bodySmall,color=when{f.isKm->energyInk();origin.startsWith("USB")->outputInk();origin.startsWith("Bluetooth")->blue;else->c.onSurfaceVariant})
+                Text(" "+origin+if(filename.isBlank())"" else " · "+filename,style=MaterialTheme.typography.bodySmall,color=when{f.isKm->energyInk();origin==c2UsbLabel->outputInk();origin.startsWith("Bluetooth")->blue;else->c.onSurfaceVariant})
               }
               if(!active&&Synology.target!=null&&e.bytes>MAX_SYNC_BYTES)Small("Local only · over 16 MiB")
-              if(active)Line{
-                val writing=h.s?.let{(it.e.recording&&it.record.file==f)||(it.gate.active&&it.archive.file==f)}==true
-                val color=if(writing)voltageInk() else c.onSurfaceVariant
-                Icon(Icons.Default.Lock,null,Modifier.size(14.dp),tint=color)
-                Text(if(writing)"Recording" else "Session",color=color,style=MaterialTheme.typography.labelSmall)
-              }
             }
             if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
             if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
@@ -692,11 +706,15 @@ private fun entry(h:Home,f:File):Entry {
               Small(shortDuration(e.duration)+(if(e.favorite)" ★" else ""))
             }
           }
-          if(!active&&!selecting&&e.samples>0){
-            Text(Engine.fmt("%.2f W peak",e.high)+" · %,d samples".format(e.samples),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
-          }
-          accepted?.takeIf{it.file==f}?.let{current->
-            Small(current.count.toString()+" samples · "+Engine.fmt("%.3f mAh",current.mah))
+          val count=current?.count?:e.samples.toLong()
+          if(!selecting && count>0){
+            val peak=current?.peak?.takeIf{it.isFinite()}?:e.high
+            val stats=listOfNotNull(
+              if(peak.isFinite())Engine.fmt("%.2f W peak",peak) else null,
+              "%,d samples".format(count),
+              current?.let{Engine.fmt("%.3f mAh",it.mah)}
+            )
+            Text(stats.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
           }
           if(open){
             HorizontalDivider()
@@ -882,9 +900,10 @@ private fun loadSummary(f:File,h:Home,length:Long):Snapshot{
 }
 
 private val previews=android.util.LruCache<String,Snapshot>(4)
+private const val c2UsbLabel="C2 Pro · USB"
 private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKind(f)){
  "KM003C"->"KM003C · USB"
- "USB"->"USB · meter storage"
+ "USB"->c2UsbLabel
  "BLE"->"Bluetooth"
  "Merged"->"Merged"
  "CSV"->"CSV"
@@ -996,7 +1015,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
  val ink=when(origin){
     "Bluetooth"->inputInk()
     "KM003C · USB"->energyInk()
-    "USB · meter storage"->outputInk()
+    c2UsbLabel->outputInk()
     "Merged"->energyInk()
     else->MaterialTheme.colorScheme.onSurfaceVariant
  }
@@ -1006,7 +1025,7 @@ private fun source(h:Home,f:File)=when(h.prefs.capture(f)?.kind?:h.prefs.localKi
   when(origin){
    "Bluetooth"->{line(6,6,17,17);line(17,17,12,22);line(12,22,12,2);line(12,2,17,7);line(17,7,6,18)}
    "Merged"->{line(5,20,12,13);line(19,20,12,13);line(12,13,12,3);line(7,8,12,3);line(12,3,17,8)}
-   "KM003C · USB","USB · meter storage"->{line(12,21,12,3);line(9,6,12,3);line(15,6,12,3);line(6,10,6,14);line(6,14,12,18);line(18,8,18,12);line(18,12,12,16)}
+   "KM003C · USB",c2UsbLabel->{line(12,21,12,3);line(9,6,12,3);line(15,6,12,3);line(6,10,6,14);line(6,14,12,18);line(18,8,18,12);line(18,12,12,16)}
    "CSV"->{line(5,2,14,2);line(14,2,19,7);line(19,7,19,22);line(19,22,5,22);line(5,22,5,2);line(8,11,16,11);line(8,16,16,16)}
    else->{line(7,7,9,4);line(9,4,15,4);line(15,4,17,7);line(17,7,17,10);line(17,10,12,14);line(12,14,12,15);line(12,19,12,20)}
   }
@@ -1101,12 +1120,20 @@ internal fun pdSummary(pd:Array<String>)=listOf(
  fixedCurrent.amount(pd[5])?.let{Engine.num(it)+" A"}?:pd[5]
 ).filter{it.isNotBlank()&&it!="—"}.joinToString(" · ").ifEmpty{"No PD details"}
 
+@Composable private fun PowerHelp(){
+ var show by remember{mutableStateOf(false)}
+ IconButton({show=true}){Icon(Icons.Default.Info,"About PD power",Modifier.size(18.dp))}
+ if(show)AlertDialog(onDismissRequest={show=false},title={Text("USB Power Delivery")},
+   text={Text("Reported PD power is the wattage the meter reports for the source. The negotiated limit is the fixed voltage times the agreed current. For example, 12 V × 3 A allows up to 36 W. The Power reading shows what the device is drawing now.")},
+   confirmButton={TextButton({show=false}){Text("Got it")}})
+}
+
 @Composable private fun PowerDelivery(sample:Engine.Sample?,live:Boolean){
  if(sample==null){Small("Waiting for live data");return}
  if(!live)Small("Last received values · waiting for readings")
  val pd=sample.pd
- if(pdSummary(pd)!="No PD details"){
- Text("USB Power Delivery",style=MaterialTheme.typography.titleSmall)
+ val contract=pdSummary(pd)!="No PD details"
+ if(contract){
  Line{
    cell("Protocol",pd[0].replace(Regex("^PD(?=[0-9])"),"USB PD "))
    cell("Reported PD power",pd[1].replace(Regex("(?<=[0-9])W$")," W"))
@@ -1114,12 +1141,12 @@ internal fun pdSummary(pd:Array<String>)=listOf(
  }
  Line{cell("PD voltage",fixedVoltage.amount(pd[4])?.let{"Fixed "+Engine.num(it)+" V"}?:pd[4],voltageInk())
       cell("PD current",fixedCurrent.amount(pd[5])?.let{Engine.fmt("%.2f A",it)}?:pd[5],currentInk())}
- Line{cell("Source",pd[2].removePrefix("SRC:"));cell("Profile",pd[3].removePrefix("POS:"))}
  HorizontalDivider()
  }
  var advanced by rememberSaveable{mutableStateOf(false)}
  Disclosure("Advanced diagnostics",advanced){advanced=!advanced}
  if(!advanced)return
+ if(contract) Line{cell("Source",pd[2].removePrefix("SRC:"));cell("Profile",pd[3].removePrefix("POS:"))}
  Small("Signal voltages")
  Line{listOf("D+","D−","CC1","CC2").forEachIndexed{i,name->cell(name,Engine.fmt("%.3f V",sample.line[i]))}}
 }

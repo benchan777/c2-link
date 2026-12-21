@@ -283,7 +283,16 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   Line{for(k in listOf(2,0,1))cell(metrics[k],formatValue(recent.map{it.v[k]}.average(),k),listOf(voltageInk(),currentInk(),outputInk())[k])}
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh,compact=prefs==null){
-  Text("Session totals",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+  val excluded=(elapsed-active).coerceAtLeast(0L)
+  val gaps=excluded>0
+  Line{
+    Text("Session totals",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+    if(elapsed>0){
+      val color=if(gaps)currentInk() else voltageInk()
+      Icon(if(gaps)Icons.Default.Warning else Icons.Default.CheckCircle,null,Modifier.size(16.dp),tint=color)
+      Text(if(gaps)"Gaps excluded" else "No gaps recorded",style=MaterialTheme.typography.labelMedium,color=color)
+    }
+  }
   Line{
    cell("Energy",formatValue(wh,3),energyInk())
    cell("Average power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
@@ -295,11 +304,13 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    cell("Coverage",if(elapsed>0)Engine.fmt("%.1f%%",100.0*active/elapsed) else "—",if(elapsed>active)currentInk() else MaterialTheme.colorScheme.onSurface)
   }
   if(interruptions>0)Text("Bluetooth interruptions · $interruptions · "+Engine.duration(linkGap),color=currentInk(),style=MaterialTheme.typography.labelLarge)
-  if(elapsed>active){
-    var explain by rememberSaveable{mutableStateOf(false)}
-    TextButton({explain=!explain}){Text("Gaps excluded · "+Engine.fmt("%.3f s",(elapsed-active)/1000.0)+" ⓘ",color=currentInk())}
-    if(explain)Small("Excluded intervals count toward elapsed time. Active time and energy omit those intervals.")
+  var explain by rememberSaveable{mutableStateOf(false)}
+  Line{
+    cell("Excluded time",Engine.duration(excluded)+Engine.fmt(".%03d",excluded%1000),if(gaps)currentInk() else MaterialTheme.colorScheme.onSurface)
+    cell("Estimated energy","None")
+    IconButton({explain=!explain}){Icon(Icons.Default.Info,"About timing and coverage",Modifier.size(18.dp))}
   }
+  if(explain)Small("Coverage is active time divided by elapsed time. Gaps add no energy or charge. C2 Link does not estimate missing readings, so the recorded total may be lower than the actual energy used.")
  }
  Disclosure("Sampling",sampling){sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}
  if(sampling)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
