@@ -84,11 +84,7 @@ final class Series {
  Series append(File file,long limit)throws IOException{
   if(limit<consumed)throw new IOException("Recording replaced");
   if(limit==consumed)return this;
-  Series s=new Series();
-  s.size=size;s.end=end;s.first=first;s.sourceEnd=sourceEnd;s.consumed=consumed;
-  s.minPower=minPower;s.maxPower=maxPower;s.peak=peak;s.regular=regular;s.minStep=size==1?Long.MAX_VALUE:minStep;
-  s.knownCadence=knownCadence;s.joins.or(joins);s.finalMicroAh=finalMicroAh;
-  s.pages.addAll(pages);s.blocks.addAll(blocks);
+  Series s=fork();
   if(size%BLOCK!=0){
    Block old=s.blocks.remove(s.blocks.size()-1),copy=new Block();
    copy.gap=old.gap;copy.lo=old.lo.clone();copy.hi=old.hi.clone();s.blocks.add(copy);
@@ -115,6 +111,16 @@ final class Series {
   }
   if(s.size==size)return this;
   s.full();s.at=s.size-1;return s;
+ }
+ // Shared index pages are read-only. Each viewer owns its cursor and viewport.
+ Series fork(){
+  Series s=new Series();
+  s.size=size;s.end=end;s.first=first;s.sourceEnd=sourceEnd;s.consumed=consumed;
+  s.minPower=minPower;s.maxPower=maxPower;s.peak=peak;s.regular=regular;s.minStep=size==1?Long.MAX_VALUE:minStep;
+  s.knownCadence=knownCadence;s.joins.or(joins);s.finalMicroAh=finalMicroAh;
+  s.pages.addAll(pages);s.blocks.addAll(blocks);
+  s.full();s.at=s.peak;
+  return s;
  }
  static long parse(byte[] a,int n,double[] v,long[] energy){
   if(n==0||n==a.length)return -1;

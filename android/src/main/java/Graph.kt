@@ -174,7 +174,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={}){
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={},markers:List<Int> = emptyList(),onMarker:(Int)->Unit={}){
     val tint=plotInk
     val paper=panel
     val grid=graphGrid
@@ -186,6 +186,8 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     val pointer by rememberUpdatedState(index)
     val send by rememberUpdatedState(move)
     val inspecting by rememberUpdatedState(inspect)
+    val marks by rememberUpdatedState(markers)
+    val selectMark by rememberUpdatedState(onMarker)
     val haptics=LocalHapticFeedback.current
     val labels=rememberTextMeasurer()
     val divisions=when{
@@ -240,7 +242,15 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                         val x=pos(p.position.x)
                         if(nav){
                             val t=data.first+x*total
-                            if(!drag&&!p.pressed){data.pick(anchor);data.move(data.time(data.at)-base.span/2)}
+                            if(!drag&&!p.pressed){
+                                val hit=marks.minByOrNull{abs(data.time(it)-anchor)}
+                                if(hit!=null && abs(data.time(hit)-anchor)*size.width/total<=20.dp.toPx()){
+                                    p.consume()
+                                    selectMark(hit)
+                                    break
+                                }
+                                data.pick(anchor);data.move(data.time(data.at)-base.span/2)
+                            }
                             else if(drag)when(action){
                                 1->data.section(min(t,end-data.minStep),end)
                                 2->data.section(base.left,max(t,base.left+data.minStep))
@@ -310,6 +320,12 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             drawRect(shade,Offset(x+dx,0f),Size(max(0f,w-x-dx),this.size.height))
             if(window.span<viewport.span)drawRect(guide.copy(alpha=.9f),Offset(x,0f),Size(dx,this.size.height),style=Stroke(1.dp.toPx()))
         }
+        if(nav)for(i in markers){
+            val mx=w*((data.time(i)-data.first)/data.durationMs()).toFloat()
+            val amber=Color(0xffffb441)
+            drawLine(amber,Offset(mx,0f),Offset(mx,this.size.height),1.5.dp.toPx())
+            drawCircle(amber,4.dp.toPx(),Offset(mx,5.dp.toPx()))
+        }
         if(ref>=0){
             val fx=margin+w*((data.time(ref)-r.frame.left)/r.frame.span).toFloat()
             if(fx in margin..this.size.width)drawLine(tint[0],Offset(fx,0f),Offset(fx,this.size.height),1.5.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(),4.dp.toPx())))
@@ -354,6 +370,20 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }}
 }
 
+// Keep a bounded set of completed indexes. Never share mutable viewer state.
+internal class GraphIndexes {
+    private val recent=android.util.LruCache<String,Series>(6)
+    fun clear()=recent.evictAll()
+    fun open(file:File,cache:File,length:Long):Series{
+        fun key()=file.path+":"+file.revision()+":"+File(file.path+".joins").revision()
+        val stamp=key()
+        if(length==file.length())recent.get(stamp)?.let{return it.fork()}
+        val s=Series.load(file,cache,length)
+        if(s.size<=60000 && length==file.length() && key()==stamp)recent.put(stamp,s.fork())
+        return s
+    }
+}
+
 @Composable internal fun Viewer(h:Home,file:File,back:()->Unit){
     val km=file.isKm || file.parentFile?.parentFile==File(h.filesDir,"km003c")
     var alternate by remember(file){mutableStateOf<Series?>(null)}
@@ -370,7 +400,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 val dir=if(file.isKm)file.kmFolder else file.parentFile
                 alternate=withContext(Dispatchers.IO){
                     val raw=File(dir,"Original.csv")
-                    Series.load(raw,h.cacheDir,raw.length()).apply{knownCadence=true}
+                    h.model.graphs.open(raw,h.cacheDir,raw.length()).apply{knownCadence=true}
                 }
                 diagnostics=withContext(Dispatchers.IO){KmDiagnostics.read(dir,alternate!!.size)}
                 fun marks(name:String):Set<Int>{
@@ -384,7 +414,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 val previous=data
                 val refreshed=withContext(Dispatchers.IO){runInterruptible{
                     val length=accepted?.offset?:file.length()
-                    previous?.append(file,length)?:Series.load(file,h.cacheDir,length).apply{if(km)knownCadence=true}
+                    previous?.append(file,length)?:(
+                        if(active || accepted!=null)Series.load(file,h.cacheDir,length)
+                        else h.model.graphs.open(file,h.cacheDir,length)
+                    ).apply{if(km)knownCadence=true}
                 }}
                 data=refreshed
                 if(!km)h.model.viewer=file to refreshed
@@ -400,7 +433,11 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
             val s=data
             if(s==null){
                 TextButton(back){Text("Back")}
-                Text(if(failed)"No readable samples. Check the recording or import the original again." else "Loading samples…")
+                Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                    Text((if(failed)"Unavailable · " else "Opening · ")+remember(file){loadingName(h,file)},style=MaterialTheme.typography.titleMedium,maxLines=2)
+                    if(!failed)CircularProgressIndicator(Modifier.padding(16.dp))
+                    Text(if(failed)"No readable samples. Check the recording or import the original again." else "Loading recording…")
+                }
             }else {
                 if(failed)Text("Refresh failed · showing last saved samples")
                 RecordingGraph(h,file,s,alternate,events,uncertain,diagnostics,back,active&&!failed)
@@ -413,7 +450,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     abs(whDrop-21.47483648)<=0.000001 && abs(mahDrop-4294.967296)<=0.001
 
-@Composable private fun CounterChanges(h:Home,raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,diagnostics:KmDiagnostics?,jump:(Int)->Unit){
+@Composable private fun CounterChanges(h:Home,raw:Series,processed:Series,events:Set<Int>,uncertain:Set<Int>,diagnostics:KmDiagnostics?,marker:Int?,handled:()->Unit,jump:(Int)->Unit){
     val changes=remember(raw,processed,events,uncertain){
         (events+uncertain).filter{it in 1 until min(raw.size,processed.size)}.sorted()
     }
@@ -423,6 +460,14 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         }
     }?:return
     var open by rememberSaveable{mutableStateOf(false)}
+    var focus by rememberSaveable{mutableStateOf<Int?>(null)}
+    LaunchedEffect(marker){
+        if(marker!=null){
+            focus=marker
+            open=true
+            handled()
+        }
+    }
     LaunchedEffect(raw){
         h.routes.counterIndex?.let{
             h.routes.counterIndex=null
@@ -430,7 +475,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             open=true
         }
     }
-    TextButton({open=true},colors=ButtonDefaults.textButtonColors(contentColor=notice.level.ink()),contentPadding=PaddingValues(horizontal=8.dp)){
+    TextButton({focus=null;open=true},colors=ButtonDefaults.textButtonColors(contentColor=notice.level.ink()),contentPadding=PaddingValues(horizontal=8.dp)){
         Icon(if(notice.level==CounterLevel.Tracked)Icons.Default.CheckCircle else Icons.Default.Warning,notice.level.label,Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(if(changes.size==1)"1 counter event" else "${changes.size} counter events")
@@ -446,7 +491,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                     Text(notice.level.label,color=notice.level.ink())
                     Text("Processed total · "+processed.wh(processed.size-1),fontWeight=FontWeight.Bold)
                 }
-                items(changes){i->
+                items(changes.sortedByDescending{it==focus}){i->
                     HorizontalDivider()
                     Text(time(raw.raw(i))+" · Sample "+(i+1),fontWeight=FontWeight.Bold)
                     val probable=i in uncertain && diagnostics?.rollover(i)==true
@@ -473,6 +518,11 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
 
 @OptIn(ExperimentalMaterial3Api::class,ExperimentalFoundationApi::class)
 @Composable private fun ColumnScope.RecordingGraph(h:Home,file:File,processed:Series,alternate:Series?,events:Set<Int>,uncertain:Set<Int>,diagnostics:KmDiagnostics?,back:()->Unit,active:Boolean){
+    var showMarks by rememberSaveable{mutableStateOf(h.prefs.getBoolean("graphMarkers",true))}
+    var marker by remember{mutableStateOf<Int?>(null)}
+    val markers=remember(events,uncertain,processed,alternate){
+        (events+uncertain).filter{it in 1 until min(processed.size,alternate?.size?:0)}.sorted()
+    }
     var original by rememberSaveable(file){mutableStateOf(false)}
     val s=if(original && alternate!=null)alternate else processed
     val tint=plotInk
@@ -592,6 +642,9 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Box{
             IconButton({more=true}){Icon(Icons.Default.MoreVert,"Viewer options")}
             DropdownMenu(more,{more=false}){
+                if(markers.isNotEmpty())DropdownMenuItem({Text(if(showMarks)"Hide counter markers" else "Show counter markers")},{
+                    showMarks=!showMarks;more=false;h.prefs.edit().putBoolean("graphMarkers",showMarks).apply()
+                })
                 if(diagnostics!=null)DropdownMenuItem({Text("Compare energy")},{more=false;compareEnergy=true})
                 if(alternate!=null)DropdownMenuItem({Text(if(original)"Use processed counters" else "Show original magnitudes")},{original=!original;more=false})
                 DropdownMenuItem({Text(if(summary)"Hide session statistics" else "Show session statistics")},{
@@ -617,7 +670,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             }
         }
     }
-    if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,diagnostics,::step)
+    if(alternate!=null)CounterChanges(h,alternate,processed,events,uncertain,diagnostics,marker,{marker=null},::step)
     val total=s.value(s.size-1,3)
     val part=s.value(index,3)
     var touching by remember{mutableStateOf(false)}
@@ -731,7 +784,8 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
             Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it})
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move)
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move,
+                    markers=if(showMarks)markers else emptyList(),onMarker={step(it);marker=it})
                 val start=left.toLong()
                 val end=min(s.end,(left+span).toLong())
                 Row(Modifier.fillMaxWidth().heightIn(min=if(compact)37.dp else 44.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){

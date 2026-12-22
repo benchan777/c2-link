@@ -16,6 +16,7 @@ data class MonitorState(
 )
 
 class MonitorModel:ViewModel(){
+    internal val graphs=GraphIndexes()
     internal var viewer:Pair<java.io.File,Series>?=null
     val state=MutableStateFlow(MonitorState())
     fun refresh(h:Home){

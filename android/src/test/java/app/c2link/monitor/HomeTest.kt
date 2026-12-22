@@ -33,7 +33,7 @@ class HomeTest {
     private fun capture(name: String) {
         ui.waitForIdle()
         val bitmap = ui.runOnIdle {
-            val view = if (name=="usb") WindowInspector.getGlobalWindowViews().last { it.isShown }
+            val view = if (name=="usb" || name=="compare244") WindowInspector.getGlobalWindowViews().last { it.isShown }
                        else ui.activity.window.decorView
             require(view.width>0 && view.height>0)
             Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
@@ -505,6 +505,25 @@ class HomeTest {
         await("Import meter recordings")
     }
 
+    @Test fun monitorOpensLatestUsbRecording(){
+        tap("Monitor")
+        val h=ui.activity
+        val f=File(Exports.folder(h),"C2-Session-20261216-010000-000.csv")
+        f.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+        h.prefs.edit().putString("meter:"+f.name,"USB").putString("label:"+f.name,"USB fixture").apply()
+        ui.runOnIdle{
+            val m=androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]
+            m.c2=listOf("fixture")
+            m.c2Count=1
+        }
+        await("Alientek C2 Pro · USB connected")
+        await("View latest")
+        ui.onNodeWithText("USB fixture").assertExists()
+        tap("View latest")
+        await("USB fixture")
+        ui.waitUntil(10000){ui.onAllNodesWithContentDescription("Recording timeline").fetchSemanticsNodes().isNotEmpty()}
+    }
+
     @Test fun kmFilterTracksSavedFiles(){
         val model=ui.runOnIdle{androidx.lifecycle.ViewModelProvider(ui.activity)[KmModel::class.java]}
         // Seed the same application storage used by the USB import worker.
@@ -650,8 +669,34 @@ class HomeTest {
         tap("Beta")
         tap("Compare with reference")
         await("Align by elapsed time")
+        ui.onNodeWithContentDescription("Shared power comparison").performTouchInput{click(center)}
+        ui.onAllNodes(hasText("Average power") and hasAnyAncestor(isDialog())).assertCountEquals(2)
+        ui.onAllNodes(hasText("Peak power") and hasAnyAncestor(isDialog())).assertCountEquals(2)
+        capture("compare244")
         tap("Done")
         ui.onNodeWithText("Reference · Alpha").assertExists()
+    }
+
+    @Test fun cachedGraphsAreIndependent(){
+        val dir=ui.activity.cacheDir
+        val f=File.createTempFile("graph",".csv",dir)
+        try{
+            f.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,2,10,5,0.01,0.002,1000\n")
+            val cache=GraphIndexes()
+            val first=cache.open(f,dir,f.length())
+            first.at=0
+            val next=cache.open(f,dir,f.length())
+            assertSame(first.pages[0],next.pages[0])
+            assertEquals(1,next.at)
+            f.appendText("5,3,15,5,0.03,0.004,2000\n")
+            assertEquals(3,cache.open(f,dir,f.length()).size)
+            assertEquals(2,first.size)
+            val trace=listOf(PreviewPoint(0f,5f,true),PreviewPoint(.3f,10f,false),PreviewPoint(1f,15f,true))
+            assertNull(previewWatts(trace,.6f))
+            assertNull(previewWatts(trace,1.1f))
+            assertEquals(10f,previewWatts(trace,.25f))
+            assertEquals(15f,previewWatts(trace,1f))
+        }finally{f.delete()}
     }
 
     @Test fun graphWindowIncludesEndpoints(){
@@ -711,6 +756,13 @@ class HomeTest {
             await("Recording details")
             tap("Done")
             assertEquals(0.0042,processedWh(f)!!,0.0000001)
+            ui.onNodeWithContentDescription("Recording timeline").performScrollTo().performTouchInput{click(centerRight.copy(x=right-2f))}
+            await("KM003C counter changes")
+            tap("Go to sample")
+            ui.onNodeWithContentDescription("Viewer options").performClick()
+            tap("Hide counter markers")
+            ui.onNodeWithContentDescription("Viewer options").performClick()
+            tap("Show counter markers")
             tap("1 counter event")
             await("KM003C counter changes")
             ui.onNodeWithText("Meter · 0.000000 → 0.001400").assertExists()

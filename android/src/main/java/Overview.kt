@@ -130,6 +130,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   val end=snapshot.lastOrNull()?.t?:0L
   val duration=if(range==0)max(1000L,end) else if(range<0)-range*1000L else range*60000L
   var selected by remember{mutableStateOf<Engine.Point?>(null)}
+  var inGap by remember{mutableStateOf(false)}
   var zoom by remember{mutableDoubleStateOf(if(live)h.prefs.getFloat("monitorZoom",1f).toDouble().coerceAtLeast(1.0) else 1.0)}
   var anchor by remember{mutableStateOf<Long?>(null)}
   val span=max(1000.0,duration/zoom)
@@ -165,7 +166,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
   var lastTap by remember{mutableLongStateOf(-1000L)}
-  fun follow(){anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
+  fun follow(){inGap=false;anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
   val config=LocalConfiguration.current
   val normal=monitorPlotHeight(config.screenHeightDp,h.prefs.getBoolean("showDetails",false),
     h.prefs.getBoolean("showSummary",true),h.prefs.getBoolean("showSampling",false),h.prefs.getBoolean("showElectrical",false))
@@ -189,7 +190,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
      val d=p.position-down.position
      if(!drag&&event.changes.size==1&&abs(d.y)>max(abs(d.x),viewConfiguration.touchSlop))break
      if(event.changes.size>1){
-      drag=true;pinch=true;selected=null;held=null
+      drag=true;pinch=true;inGap=false;selected=null;held=null
       val center=fraction(event.calculateCentroid().x)
       if(center.isFinite()){
        val fixed=(anchor?:last)-(1-center)*widthMs
@@ -201,7 +202,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
       drag=true
       val target=(anchor?:last)-(1-fraction(p.position.x))*widthMs
       fingerY=p.position.y
-      selected=data.minByOrNull{abs(it.t-target)}
+      inGap=data.indices.any{i->i>0 && data[i].split && target>data[i-1].t && target<data[i].t}
+      selected=if(inGap)null else data.minByOrNull{abs(it.t-target)}
       if(follows&&held==null){// Preview compaction can change split flags in the original points.
        held=incoming.map{q->Engine.Point(q.t,q.v[0],q.v[1],q.v[2],q.v[3],q.v[4],q.split).also{it.v[5]=q.v[5]}}
        anchor=anchor?:last}
@@ -261,6 +263,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     drawCircle(tint,3.dp.toPx(),Offset(x(p),y(p.v[metric])))
    }
   }
+  if(inGap)Text("No sample in gap",Modifier.align(Alignment.TopCenter)
+    .background(c.surface,androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(6.dp),
+    style=MaterialTheme.typography.labelMedium,color=c.onSurface)
   selected?.let{point->
    val fraction=((point.t-left)/span).toFloat().coerceIn(0f,1f)
    val shape=androidx.compose.foundation.shape.RoundedCornerShape(9.dp)
@@ -278,9 +283,9 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    }
   }
   }
-  val inspecting=anchor!=null||selected!=null||zoom!=1.0
+  val inspecting=inGap||anchor!=null||selected!=null||zoom!=1.0
   Row(full.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-   Small(if(selected!=null)"Drag to inspect" else "Pinch to zoom · drag to inspect",Modifier.weight(1f))
+   Small(if(inGap||selected!=null)"Drag to inspect" else "Pinch to zoom · drag to inspect",Modifier.weight(1f))
    if(inspecting)TextButton({follow();if(!follows&&range!=0)chooseWindow(0)}){
     Text(when{follows->"Return to live";zoom!=1.0->"Reset zoom";else->"Fit all"})
    }
