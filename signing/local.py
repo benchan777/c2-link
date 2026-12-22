@@ -154,13 +154,65 @@ def prepare(folder, apps, tag, commit):
     print('Signed locally in', packages)
 
 
-def publish(folder, notes, commit):
+def cleanup_release(folder, apps, tag):
+    """Remove reproducible outputs only after the tag and downloads were verified."""
+    def discard(base, name):
+        path = base/name
+        if not path.exists():
+            return
+        if path.resolve() != path or path.is_mount():
+            print('Skipping linked or mounted path', path)
+            return
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+    for app in apps:
+        if app not in APPS:
+            raise ValueError('Unknown platform')
+        build = ROOT/app/'build'
+        if output('git', 'ls-files', '--', build):
+            print('Skipping build directory containing tracked files', build)
+            continue
+        # Retain the pinned KM003C checkout and all dependency caches.
+        for name in ('km/target', 'km/check', 'km/android', 'km/km003c-rust', 'km/libs', 'km/assets'):
+            discard(build, name)
+        if app == 'android':
+            for name in ('compose-screens', 'generated', 'intermediates', 'kotlin', 'outputs',
+                         'reports', 'robolectric-sdk', 'test-results', 'tmp'):
+                discard(build, name)
+            discard(folder, 'unsigned.apk')
+        else:
+            # The Mac build runs inside TemporaryDirectory. These are signing copies.
+            discard(folder, 'mac.zip')
+            discard(folder, 'C2 Link.app')
+
+    # Only remove a clean upload worktree for this tag. Keep its Git branch.
+    listing = output('git', 'worktree', 'list', '--porcelain')
+    for record in listing.split('\n\n'):
+        lines = record.splitlines()
+        if 'branch refs/heads/signed-'+tag+'-upload' not in lines:
+            continue
+        stage = Path(lines[0].removeprefix('worktree '))
+        if (not stage.is_absolute() or stage == ROOT or folder.is_relative_to(stage)
+                or not (stage/'packages/TAG').is_file()
+                or (stage/'packages/TAG').read_text().strip() != tag
+                or output('git', '-C', stage, 'status', '--porcelain', '--ignored')):
+            print('Keeping modified or unrecognized staging folder', stage)
+            continue
+        run('git', 'worktree', 'remove', stage)
+
+
+def publish(folder, notes, commit, staged=False):
     manifest = json.loads((folder/'source.json').read_text())
     tag = manifest['tag']
     require(manifest['commit'] == commit and re.fullmatch(r'v\d+\.\d+\.\d+', tag),
             'Release source or tag mismatch')
     require(output('git', 'ls-remote', 'origin', 'refs/heads/main').split()[0] == commit,
             'Push the verified source to main first')
+    require(manifest['apps'] and set(manifest['apps']) <= set(APPS), 'Invalid release platforms')
+    require(ROOT != folder and ROOT not in folder.parents, 'Use a private preparation folder')
     packages = folder/'packages'
     sums = packages/'SHA256SUMS'
     require(digest(sums) == manifest['sums'], 'Checksum file changed')
@@ -170,21 +222,33 @@ def publish(folder, notes, commit):
         path = packages/('C2-Link-'+app.title()+'-'+version(app)+ext)
         require(digest(path)+'  '+path.name in sums.read_text().splitlines(), 'Package changed')
         files.append(path)
-    require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
     require(not output('git', 'ls-remote', 'origin', 'refs/tags/'+tag), 'Tag already exists')
-    gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
-       '--notes-file', notes, *files)
-    draft = json.loads(gh('view', tag, '--json', 'isDraft,targetCommitish,assets'))
+    if not staged:
+        require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
+        gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
+           '--notes-file', notes, *files)
+    draft = json.loads(gh('view', tag, '--json', 'isDraft,targetCommitish,assets,apiUrl'))
     require(draft['isDraft'] and draft['targetCommitish'] == commit and
             sorted(a['name'] for a in draft['assets']) == sorted(p.name for p in files),
             'Unexpected draft contents')
-    with tempfile.TemporaryDirectory() as tmp:
-        gh('download', tag, '--dir', tmp)
-        for path in files:
-            require(digest(Path(tmp)/path.name) == digest(path), 'Draft download mismatch')
+    if staged:
+        # stage.yml already downloaded and compared every asset on the runner.
+        release = json.loads(output('gh', 'api', f'repos/{REPO}/releases/' + draft['apiUrl'].rsplit('/', 1)[-1]))
+        require(release['tag_name'] == tag and release['draft'] and
+                {a['name']: a.get('digest') for a in release['assets']} ==
+                {p.name: 'sha256:' + digest(p) for p in files}, 'Staged asset mismatch')
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            gh('download', tag, '--dir', tmp)
+            for path in files:
+                require(digest(Path(tmp)/path.name) == digest(path), 'Draft download mismatch')
     print(gh('edit', tag, '--draft=false', '--latest'))
     require(output('git', 'ls-remote', 'origin', 'refs/tags/'+tag).split()[0] == commit,
             'Check published tag')
+    try:
+        cleanup_release(folder, manifest['apps'], tag)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print('Release published. Local cleanup incomplete.', error, file=sys.stderr)
 
 
 def main():
@@ -202,11 +266,13 @@ def main():
             command.add_argument('--out', type=Path, required=True)
     command = sub.add_parser('publish')
     command.add_argument('folder', type=Path)
-    command.add_argument('--notes', type=Path, required=True)
+    mode = command.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--notes', type=Path)
+    mode.add_argument('--staged', action='store_true', help='Publish an existing verified stage.yml draft')
     args = parser.parse_args()
     commit = revision()
     if args.command == 'publish':
-        return publish(args.folder.resolve(), args.notes.resolve(), commit)
+        return publish(args.folder.resolve(), args.notes.resolve() if args.notes else None, commit, args.staged)
     apps = changed() if args.platform == 'auto' else list(APPS) if args.platform == 'both' else [args.platform]
     if not apps:
         print('No app changes since release.')

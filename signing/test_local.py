@@ -59,7 +59,33 @@ class LocalReleaseTests(unittest.TestCase):
             file.write_bytes(b'changed')
             self.assertFalse(local.cached(file))
 
-    def test_draft_verification(self):
+    def test_release_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root/'signed'
+            build = root/'android/build'
+            keep = [folder/'packages/test.apk', build/'km/source/source.rs',
+                    root/'mac/build/km/check', root/'uploads/test.csv', build/'other']
+            remove = [folder/'unsigned.apk', build/'km/target/test', build/'outputs/tmp.apk']
+            for path in keep + remove:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            (build/'tmp').symlink_to(root/'uploads', target_is_directory=True)
+            stage = root/'stage'
+            (stage/'packages').mkdir(parents=True)
+            (stage/'packages/TAG').write_text('v3.1.0')
+            listing = f'worktree {stage}\nbranch refs/heads/signed-v3.1.0-upload'
+            with patch.object(local, 'ROOT', root), patch.object(local, 'run') as run, patch.object(
+                    local, 'output', side_effect=['', listing, '?? changes', '', listing, '']):
+                local.cleanup_release(folder, ['android'], 'v3.1.0')
+                run.assert_not_called()
+                self.assertTrue(all(path.exists() for path in keep))
+                self.assertTrue(all(not path.exists() for path in remove))
+                local.cleanup_release(folder, ['android'], 'v3.1.0')
+                run.assert_called_once_with('git', 'worktree', 'remove', stage)
+
+    @patch.object(local, 'cleanup_release')
+    def test_draft_verification(self, cleanup):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             packages = folder/'packages'
@@ -92,9 +118,31 @@ class LocalReleaseTests(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, 'download mismatch'):
                             local.publish(folder, notes, 'abc')
                         self.assertNotIn('edit', calls)
+                        cleanup.assert_not_called()
                     else:
                         local.publish(folder, notes, 'abc')
                         self.assertEqual(calls, ['create','view','download','edit'])
+                        cleanup.assert_called_once_with(folder, ['android'], 'v3.1.0')
+            cleanup.reset_mock()
+            draft = dict(isDraft=True, targetCommitish='abc', apiUrl='https://api.github.com/releases/123',
+                         assets=[dict(name=p.name) for p in (apk, sums)])
+            release = dict(tag_name='v3.1.0', draft=True,
+                           assets=[dict(name=p.name, digest='sha256:'+local.digest(p)) for p in (apk, sums)])
+            for corrupt in (False, True):
+                if corrupt:
+                    release['assets'][0]['digest'] = 'wrong'
+                cleanup.reset_mock()
+                with patch.object(local, 'gh', return_value=json.dumps(draft)) as gh, patch.object(
+                        local, 'version', return_value='3.1'), patch.object(local, 'output',
+                        side_effect=['abc', '', json.dumps(release), 'abc']):
+                    if corrupt:
+                        with self.assertRaisesRegex(SystemExit, 'Staged asset mismatch'):
+                            local.publish(folder, None, 'abc', staged=True)
+                        self.assertEqual(gh.call_count, 1)
+                        cleanup.assert_not_called()
+                    else:
+                        local.publish(folder, None, 'abc', staged=True)
+                        cleanup.assert_called_once_with(folder, ['android'], 'v3.1.0')
 
 
 if __name__ == '__main__':

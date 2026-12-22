@@ -93,6 +93,18 @@ python3 signing/local.py publish ../private-215 --notes ../notes.md
 
 A failed upload or comparison can leave a draft. Inspect it before retrying. An existing tag blocks publication. Test the local tooling with `python3 signing/test_local.py`, which simulates the GitHub write operations.
 
+## Cleanup after publication
+
+Use the local publisher for the final step of every release. For a draft already uploaded by the signed asset workflow, wait for stage.yml to finish successfully and use the original preparation folder. For example, for a future release run
+
+```sh
+python3 signing/local.py publish ../private-247 --staged
+```
+
+This verifies the draft commit and GitHub asset digests against the signed files before publication. Both publication paths check the remote tag before removing generated outputs and signing copies for the released platforms. Run only one build or publish operation at a time. Keep the preparation folder dedicated to the release. Copy any test screenshots or reports you need before publishing.
+
+The publisher keeps signed packages, manifests, the private build cache (including Android mappings), the KM003C source checkout, SDKs and compiler caches. It removes only a clean upload worktree with the matching branch and packages/TAG. When staging, copy only the signed ZIP or APK, SHA256SUMS and TAG. Leave .idsig files in the preparation folder. Modified worktrees and Git branches are retained. Direct GitHub publication bypasses local cleanup.
+
 ## Optional Ubuntu workflows
 
 All workflows are manual or reusable. The Mac workflow only runs portable checks on Ubuntu. It never receives an Apple SDK or produces a Mac package. The Release builds workflow stages Android only. Use the local commands above for Mac or combined builds. The legacy signed-asset workflow still requires a signed upload branch and an existing draft.
