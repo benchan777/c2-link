@@ -39,7 +39,7 @@
                 precondition(ui.showImports(bluetoothBusy:false,hasSession:false)==(c2 || km))
                 precondition(!ui.showImports(bluetoothBusy:true,hasSession:false))
                 precondition(!ui.showImports(bluetoothBusy:false,hasSession:true))
-                precondition(ui.bluetoothLabel("Failed")==((c2 || km) ? "Disconnected":"Failed"))
+                precondition(ui.bluetoothLabel("Failed")=="Connection failed")
                 for state in ["Scanning","Connected","Delayed","Reconnecting","Disconnected"] {
                     precondition(ui.bluetoothLabel(state)==state)
                 }

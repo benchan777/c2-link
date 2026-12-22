@@ -19,7 +19,7 @@ struct MeterPresentation {
         return connected.first ?? .c2
     }
     func bluetoothLabel(_ status:String)->String {
-        (c2 || km) && status=="Failed" ? "Disconnected":status
+        status=="Failed" ? "Connection failed":status
     }
 }
 

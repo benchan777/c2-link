@@ -188,6 +188,7 @@ struct Workspace:View{
     @ObservedObject var lifecycle:Lifecycle
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State private var query=""
     @State var settingsPosition=ScrollPosition(edge:.top)
     @State var showUSB=false
     @State var showConnection=false
@@ -225,15 +226,15 @@ struct Workspace:View{
                 }
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(bluetooth=="Failed" ? Color.red:live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(compact && live ? "C2 Pro" : hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
+                        Circle().fill(bluetooth=="Connection failed" ? Color.red:live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Text(bluetooth=="Connection failed" ? (compact ? "C2 Pro BT failed":"C2 Pro · Connection failed") : compact && live ? "C2 Pro" : hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
                         VStack(alignment:.leading,spacing:8){
                             Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
-                            Text(info(4)).foregroundStyle(.secondary)
+                            Text(info(4)).foregroundStyle(info(20)=="Failed" ? Color.orange:Color.primary).fixedSize(horizontal:false,vertical:true)
                             if hasUSB && !live{
                                 Text("USB import works independently of C2 Pro Bluetooth.").font(.callout)
                             }
@@ -262,7 +263,7 @@ struct Workspace:View{
                     }
                 }
                 if live{SignalMeter(db:Int(c2rssi()),barsOnly:compact)}
-                let action=live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (hasUSB ? "Connect" : flag(20) ? "Retry":"Reconnect"):"Scan"
+                let action=live ? "Disconnect":linked || flag(19) ? "Cancel":scanning ? "Stop":saved ? (flag(20) ? "Retry":hasUSB ? "Connect":"Reconnect"):"Scan"
                 Button{
                     showConnection=false
                     if linked{c2action(104)}
@@ -281,7 +282,23 @@ struct Workspace:View{
             switch desk.page{
             case 1:ScrollView{DevicePage(requested:$desk.importMeter){desk.go(desk.storageOrigin)}}
             case 2:Library()
-            case 3:ScrollView{Preferences()}.scrollPosition($settingsPosition)
+            case 3:
+                VStack(spacing:0){
+                    HStack{
+                        Image(systemName:"magnifyingglass").foregroundStyle(TileInk.secondary)
+                        TextField("Search settings",text:$query).textFieldStyle(.plain)
+                            .onExitCommand{query=""}
+                        if !query.isEmpty{
+                            Button("Clear search",systemImage:"xmark.circle.fill"){query=""}
+                                .labelStyle(.iconOnly).buttonStyle(.plain)
+                        }
+                    }.padding(10).background(TileInk.raised,in:RoundedRectangle(cornerRadius:10))
+                        .padding(.horizontal,12).padding(.top,8)
+                    ScrollView{
+                        Preferences(search:SettingsSearch(query:query.trimmingCharacters(in:.whitespacesAndNewlines)))
+                    }.scrollPosition($settingsPosition)
+                     .onChange(of:query){settingsPosition.scrollTo(edge:.top)}
+                }.frame(maxWidth:920)
             case 4:ScrollView{Diagnostics().padding(12)}
             default:MonitorPage()
             }

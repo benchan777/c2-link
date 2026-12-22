@@ -308,19 +308,29 @@ struct SettingsSection<Content:View>:View {
     let icon:String
     @ViewBuilder let content:()->Content
     @AppStorage private var expanded:Bool
+    @Environment(\.settingsSearch) private var search
+    @State private var collapsedQuery:String?
+    private var summary:String?
     private var options:AnyView?
+    private var showing:Bool { search.active ? collapsedQuery != search.query : expanded }
     init<Options:View>(title:String,icon:String,@ViewBuilder options:()->Options,@ViewBuilder content:@escaping ()->Content){
         self.init(title:title,icon:icon,content:content)
         self.options=AnyView(options())
     }
-    init(title:String,icon:String,@ViewBuilder content:@escaping ()->Content){
-        self.title=title;self.icon=icon;self.content=content
+    init(title:String,icon:String,summary:String?=nil,@ViewBuilder content:@escaping ()->Content){
+        self.title=title;self.icon=icon;self.content=content;self.summary=summary
         _expanded=AppStorage(wrappedValue:true,"settings.expanded."+title)
     }
     var body:some View {
+        if search.matches(title) { section }
+    }
+    private var section:some View {
         VStack(alignment:.leading,spacing:12){
             HStack(spacing:8){
-            Button{expanded.toggle()}label:{
+            Button{
+                if search.active { collapsedQuery = showing ? search.query:nil }
+                else { expanded.toggle() }
+            }label:{
                 HStack{
                     Label {
                         Text(title).font(.system(size:13,weight:.bold)).foregroundStyle(headingInk)
@@ -328,18 +338,18 @@ struct SettingsSection<Content:View>:View {
                         Image(systemName:icon).font(.system(size:14)).foregroundStyle(actionInk).frame(width:18)
                     }
                     Spacer()
-                    if !expanded{
+                    if let summary{Text(summary).font(.callout).foregroundStyle(TileInk.secondary)}else if !showing{
                         Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":colorTheme.rawValue,"Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
                     }
                     if options != nil{Color.clear.frame(width:38,height:24)}
-                    Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
+                    Image(systemName:showing ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded":"Collapsed")
+            }.buttonStyle(.plain).accessibilityValue(showing ? "Expanded":"Collapsed")
             .overlay(alignment:.trailing){
                 if let options{options.padding(.trailing,24)}
             }
             }
-            if expanded{
+            if showing{
                 Divider()
                 VStack(alignment:.leading,spacing:12){content()}
             }
@@ -388,5 +398,50 @@ struct SettingsInfo:View{
             .popover(isPresented:$presented){
                 Text(text).frame(width:280,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding()
             }
+    }
+}
+
+private struct SearchKey: EnvironmentKey {
+    static let defaultValue = SettingsSearch(query:"")
+}
+extension EnvironmentValues {
+    var settingsSearch:SettingsSearch {
+        get { self[SearchKey.self] }
+        set { self[SearchKey.self] = newValue }
+    }
+}
+
+struct ThemePicker:View {
+    @State private var open=false
+    private func swatches(_ theme:ColorTheme)->some View {
+        let sample=paletteFor(theme)
+        return HStack(spacing:4){
+            ForEach([sample.label,sample.selection,sample.trace].indices,id:\.self){ i in
+                Circle().fill([sample.label,sample.selection,sample.trace][i]).frame(width:10,height:10)
+            }
+        }.padding(5).background(sample.card,in:Capsule()).accessibilityHidden(true)
+    }
+    var body:some View {
+        Button{open.toggle()} label:{
+            HStack { swatches(colorTheme); Text(colorTheme.rawValue) }
+        }.buttonStyle(SettingMenuStyle(width:220))
+        .accessibilityLabel("Theme").accessibilityValue(colorTheme.rawValue)
+        .popover(isPresented:$open){
+            VStack(spacing:4){
+                ForEach(ColorTheme.allCases,id:\.self){ theme in
+                    Button{
+                        ThemePreferences.shared.selection=theme
+                        open=false
+                    } label:{
+                        HStack{
+                            swatches(theme)
+                            Text(theme.rawValue)
+                            Spacer()
+                            if theme==colorTheme {Image(systemName:"checkmark").foregroundStyle(actionInk)}
+                        }.padding(8).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(theme==colorTheme ? .isSelected:[])
+                }
+            }.padding(8).frame(width:236)
+        }
     }
 }

@@ -329,8 +329,7 @@ struct NasPanel:View {
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
             if expanded{
-            Toggle("Hide connection details",isOn:$hideDetails).toggleStyle(.switch).controlSize(.small)
-            if !hideDetails{
+            DisclosureGroup("Connection details",isExpanded:Binding(get:{!hideDetails},set:{hideDetails = !$0})){
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
@@ -374,16 +373,16 @@ struct NasPanel:View {
             }
             HStack(spacing:8){
                 Button("Sync now",systemImage:"arrow.triangle.2.circlepath"){sync.run()}.buttonStyle(.borderedProminent)
-                Button("Clean up NAS metadata"){cleanup=true}
-                Button("Turn off sync"){turningOff=true}
-                    .confirmationDialog("Turn off sync and remove saved credentials from this Mac?",isPresented:$turningOff){
-                        Button("Turn off sync",role:.destructive){sync.disconnect()}
-                        Button("Cancel",role:.cancel){}
-                    }message:{Text("Recordings on the Mac and NAS will be kept.")}
                 MoreActions(title:"More sync options"){
                     Button("Sign in again…"){credentials=true}
-
+                    Button("Clean up NAS metadata…"){cleanup=true}
+                    Divider()
+                    Button("Turn off sync…",role:.destructive){turningOff=true}
                 }
+                .confirmationDialog("Turn off sync and remove saved credentials from this Mac?",isPresented:$turningOff){
+                    Button("Turn off sync",role:.destructive){sync.disconnect()}
+                    Button("Cancel",role:.cancel){}
+                }message:{Text("Recordings on the Mac and NAS will be kept.")}
             }.disabled(sync.busy || sync.editingLibrary)
             .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
             .sheet(isPresented:$credentials,onDismiss:{password="";otp=""}){
@@ -427,7 +426,7 @@ struct NasPanel:View {
             if sync.busy || (!sync.current && sync.status != "Ready"){
                 HStack{
                     if sync.busy{ProgressView().controlSize(.small)}
-                    Text(sync.status).foregroundStyle(actionInk)
+                    Text(sync.status).foregroundStyle(sync.busy ? Color.primary:Color.orange)
                 }
             }
         }

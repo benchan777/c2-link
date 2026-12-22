@@ -3,6 +3,12 @@ import Observation
 
 @main struct ThemeChecks {
     static func main() {
+        precondition(SettingsSearch(query:"").matches("About"))
+        precondition(SettingsSearch(query:"SAMPLE rate").matches("Connection"))
+        precondition(SettingsSearch(query:"warm ivory").matches("Appearance"))
+        precondition(SettingsSearch(query:"NAS").matches("Recording sync"))
+        precondition(!SettingsSearch(query:"buffers").matches("Storage"))
+        precondition(!SettingsSearch(query:"nothing matches").hasResults)
         let suite = "ThemeChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

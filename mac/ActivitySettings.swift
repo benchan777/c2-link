@@ -51,6 +51,7 @@ struct ActivityField:View {
                     .onExitCommand{editing=false}
                     .onChange(of:focused){_,active in if !active{finish()}}
                     .onDisappear{finish()}
+                Color.clear.frame(width:22,height:24)
             }else{
                 Menu{
                     ForEach(choices,id:\.self){n in
@@ -83,9 +84,11 @@ struct ActivitySettings:View {
     @State private var previous:(Double,Double,Double,Double,Double,Bool)?
     @AppStorage("After") var after=5.0
     var body:some View{
-        SettingsSection(title:"Recording activity",icon:"waveform"){
+        let summary = enabled ? thresholdText(threshold)+" threshold · "+num(timeout,0)+" s idle" : "Continuous mode"
+        SettingsSection(title:"Recording activity",icon:"waveform",summary:summary){
             HStack{
-                Text(!enabled ? "Continuous mode":thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(actionInk)
+                SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "Skip long pauses between sessions.")
+                SettingsInfo(title:"Automatic session reset",text:"With idle detection off, continuous local saving includes idle time when enabled in Storage. After an idle timeout, the recording is saved and live totals restart. Manual recording runs until you stop it.")
                 Spacer()
                 if let old=previous{
                     Button("Undo reset"){
@@ -94,32 +97,29 @@ struct ActivitySettings:View {
                     }
                 }
                 Menu("Presets"){
-                Button("Short sessions"){
-                    previous=(threshold,confirm,timeout,before,after,keep)
-                    confirm=2;timeout=15
-                }.help("Confirm after 2 seconds and finish after 15 idle seconds. Keep threshold and buffers.")
-                Button("Restore defaults"){
-                    previous=(threshold,confirm,timeout,before,after,keep)
-                    threshold=0.1;confirm=3;timeout=120;before=5;after=5;keep=false
-                }.help("Restore timing, activity threshold, buffers and idle filtering. Automatic recording stays unchanged.")
+                    Button("Short sessions"){
+                        previous=(threshold,confirm,timeout,before,after,keep)
+                        confirm=2;timeout=15
+                    }.help("Confirm after 2 seconds and finish after 15 idle seconds. Keep threshold and buffers.")
+                    Button("Restore defaults"){
+                        previous=(threshold,confirm,timeout,before,after,keep)
+                        threshold=0.1;confirm=3;timeout=120;before=5;after=5;keep=false
+                    }.help("Restore timing, activity threshold, buffers and idle filtering. Automatic recording stays unchanged.")
                 }.fixedSize()
-            }
-            HStack{
-                SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "Record charging activity and skip long idle periods.")
-                SettingsInfo(title:"Automatic session reset",text:"With idle detection off, continuous local saving includes idle time when enabled in Storage. With idle detection on, after the idle timeout, the recording stays in Recordings and live totals restart at zero. Manual recording runs until you stop it.")
-                Spacer()
                 Toggle("Automatic idle detection",isOn:Binding(get:{enabled},set:{if $0 != enabled{c2action(109)}})).labelsHidden().controlSize(.small).disabled(flag(1))
             }
             if enabled{
                 Divider()
                 ActivityField("Threshold","Activity threshold","Start above this power in either direction.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
-                ActivityField("Confirm","Start confirmation","Time above threshold. Zero starts immediately.",[0,1,2,3,5,10,30],3,300)
-                ActivityField("Timeout","Idle timeout","Stop after this much idle time. Keep shorter pauses.",[1,15,30,60,120,300,600],120,3600)
+                ActivityField("Confirm","Start confirmation","Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
+                ActivityField("Timeout","Idle timeout","Shorter pauses stay in the session.",[1,15,30,60,120,300,600],120,3600)
                 Divider()
-                Text("Recording buffers").font(.headline)
-                ActivityField("Before","Before activity","Keep readings before charging starts.",[0,2,5,10,15],5,600)
-                ActivityField("After","After activity","Keep readings after charging stops.",[0,2,5,10,15],5,600)
-                if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
+                VStack(alignment:.leading,spacing:12){
+                    Label("Recording buffers",systemImage:"clock.arrow.circlepath").font(.headline)
+                    ActivityField("Before","Before activity","Keep readings before charging starts.",[0,2,5,10,15],5,600)
+                    ActivityField("After","After activity","Keep readings after charging stops.",[0,2,5,10,15],5,600)
+                    if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
+                }.padding(12).background(TileInk.raised,in:RoundedRectangle(cornerRadius:12)).padding(.horizontal,-12)
                 Divider()
                 HStack{
                     SettingTitle("Discard idle-only recordings","Skip recordings that never reach confirmed activity.")

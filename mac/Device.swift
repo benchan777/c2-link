@@ -213,9 +213,13 @@ struct Preferences:View {
             }.help("Received rate uses up to five seconds of consecutive Bluetooth readings.")
         }
     }
+    let search:SettingsSearch
     var body:some View {
-        VStack(alignment:.leading,spacing:16){
-            VStack(spacing:8){
+        VStack(alignment:.leading,spacing:10){
+            if !search.hasResults {
+                ContentUnavailableView.search(text:search.query)
+            }
+            Group{
                 ActivitySettings()
                 NasPanel()
             }
@@ -231,15 +235,11 @@ struct Preferences:View {
                 HStack(spacing:16){
                     SettingTitle("Theme",colorTheme.detail)
                     Spacer()
-                    Picker("Theme",selection:Bindable(ThemePreferences.shared).selection){
-                        ForEach(ColorTheme.allCases,id:\.self){ theme in
-                            Text(theme.rawValue).tag(theme)
-                        }
-                    }.labelsHidden().frame(width:165)
+                    ThemePicker()
                 }
             }
             storage
-            VStack(spacing:8){
+            Group{
                 connection
                 SettingsSection(title:"USB meters",icon:"cable.connector"){
                     USBMeterRow(meter:.c2)
@@ -271,7 +271,7 @@ struct Preferences:View {
                     }
                 }
             }
-            VStack(spacing:8){
+            Group{
                 Diagnostics(includeUSB:false)
                 SettingsSection(title:"About",icon:"info.circle"){
                     HStack{
@@ -283,7 +283,7 @@ struct Preferences:View {
                     }
                 }
             }
-        }.toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
+        }.environment(\.settingsSearch,search).toggleStyle(.switch).padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
     }
 }
 
