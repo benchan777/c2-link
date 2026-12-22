@@ -295,8 +295,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
 
 @Composable internal fun RowScope.cell(label:String,value:String,tint:Color=MaterialTheme.colorScheme.onSurface){
  Column(Modifier.weight(1f)){
-  Small(label)
-  Reading(value,full,MaterialTheme.typography.titleMedium,tint,TextAlign.Start)
+  MetricLabel(label,tint)
+  Reading(value,full,MaterialTheme.typography.titleMedium,metricInk(tint),TextAlign.Start)
  }
 }
 
@@ -319,14 +319,14 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   if(p.split)break
  }
  if(live||prefs!=null&&count>0)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-  Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+  Text(if(live)"Live · 5 s average" else "Last 5 s average",style=MaterialTheme.typography.titleSmall,color=headingInk())
   Line{for(k in listOf(2,0,1))cell(metrics[k],formatValue(recent.map{it.v[k]}.average(),k),listOf(voltageInk(),currentInk(),outputInk())[k])}
  }
  Panel(MaterialTheme.colorScheme.surfaceContainerHigh,compact=prefs==null){
   val excluded=(elapsed-active).coerceAtLeast(0L)
   val gaps=excluded>0
   Line{
-    Text("Session totals",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)
+    Text("Session totals",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,color=headingInk())
     if(elapsed>0){
       val color=if(gaps)currentInk() else voltageInk()
       Icon(if(gaps)Icons.Default.Warning else Icons.Default.CheckCircle,null,Modifier.size(16.dp),tint=color)

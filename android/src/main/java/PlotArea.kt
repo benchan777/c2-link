@@ -28,12 +28,12 @@ internal class PlotArea(frame:Focus.Frame,val width:Float,val height:Float,val d
     val bottom=max(top+1,height-if(nav)4*d else 28*d)
     fun x(f:Float)=left+f*span
     fun fraction(px:Float)=((px-left)/span).coerceIn(0f,1f)
-    fun grid(scope:DrawScope,frame:Focus.Frame,colors:List<Color>)=with(scope){
+    fun grid(scope:DrawScope,frame:Focus.Frame,colors:List<Color>,paper:Color)=with(scope){
         val native=drawContext.canvas.nativeCanvas
         val pen=graphGrid
         val dash=gridDash(d)
         val bounds=Size(span,bottom-top)
-        drawRect(Color(0xff192330),Offset(left,top),bounds)
+        drawRect(paper,Offset(left,top),bounds)
         fun label(text:String,x:Float,y:Float,limit:Float,color:Color,align:Paint.Align){
             paint.textAlign=align
             paint.color=color.toArgb()

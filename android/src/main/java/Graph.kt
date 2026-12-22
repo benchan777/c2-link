@@ -41,8 +41,6 @@ import kotlinx.coroutines.*
 
 @Composable private fun palette()=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
 private val plotInk=listOf(0xff76ed91,0xffff974a,0xff38dce6,0xffd5b4ff,0xffffa5cd,0xff81afff).map{Color(it)}
-private val night=Color(0xff111924)
-private val panel=Color(0xff192330)
 private val mesh=Color(0xff3a485a)
 private val pale=Color(0xffe8eef7)
 // Display precision follows tick spacing. Cursor values still use the raw sample.
@@ -175,7 +173,10 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 }
 
 @Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={},markers:List<Int> = emptyList(),onMarker:(Int)->Unit={}){
-    val tint=plotInk
+    val theme=LocalPalette.current
+    val night=theme.window
+    val panel=theme.raised
+    val tint=remember(theme){plotInk.toMutableList().apply{this[2]=theme.trace}}
     val paper=panel
     val grid=graphGrid
     val guide=pale
@@ -284,7 +285,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val r=model?:return@Canvas
         val margin=r.area.left
         val w=r.area.span
-        if(!nav&&!r.lanes)r.area.grid(this,r.frame,tint)
+        if(!nav&&!r.lanes)r.area.grid(this,r.frame,tint,paper)
         for(trace in r.traces){
             val k=trace.k
             val a=r.frame.axes[k]
@@ -525,7 +526,10 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     }
     var original by rememberSaveable(file){mutableStateOf(false)}
     val s=if(original && alternate!=null)alternate else processed
-    val tint=plotInk
+    val theme=LocalPalette.current
+    val night=theme.window
+    val panel=theme.raised
+    val tint=remember(theme){plotInk.toMutableList().apply{this[2]=theme.trace}}
     val paper=panel
     val guide=MaterialTheme.colorScheme.onSurface
     var customMask by rememberSaveable{mutableIntStateOf((h.prefs.getInt("graphCustomMask",15) and 63).coerceAtLeast(1))}
@@ -732,13 +736,14 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                             Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold),ink,androidx.compose.ui.text.style.TextAlign.Start)
                         }
                         Spacer(Modifier.height(if(compact)1.dp else 5.dp))
+                        val valueInk=if(on && (theme==MeterPalette.Contrast || k==2 && theme!=MeterPalette.Original)) theme.text else ink
                         val v=s.value(index,k)
                         val number=if(!v.isFinite())"—" else if(v==0.0)"0" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)
                         Row(verticalAlignment=Alignment.CenterVertically){
                             val available=(config.screenWidthDp-24f)/columns-20f-if(v.isFinite())32f else 0f
                             val size=min(if(compact)15f else 18f,available/(.55f*number.length)).coerceAtLeast(10f)
-                            Reading(number,Modifier.weight(1f).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),ink,androidx.compose.ui.text.style.TextAlign.Start)
-                            if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelSmall,color=ink,maxLines=1)
+                            Reading(number,Modifier.weight(1f).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),valueInk,androidx.compose.ui.text.style.TextAlign.Start)
+                            if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelSmall,color=valueInk,maxLines=1)
                         }
                     }
                 }
@@ -767,7 +772,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             Row(Modifier.background(panel,RoundedCornerShape(12.dp)),verticalAlignment=Alignment.CenterVertically){
                 val canReset=span<s.durationMs()
                 val canZoom=span>s.minStep
-                val accent=Color(0xff76efd1)
+                val accent=theme.action
                 IconButton({zoom(.5)},enabled=canReset){Text("−",fontSize=24.sp,color=if(canReset)accent else pale.copy(alpha=.6f))}
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
                 IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else pale.copy(alpha=.6f))}

@@ -52,7 +52,8 @@ class MeterTile:TileService(){
 fun mount(h:Home){
  h.setContent {
     var theme by rememberSaveable { mutableIntStateOf(h.prefs.getInt("theme",0)) }
-    var wallpaper by rememberSaveable { mutableStateOf(h.prefs.getBoolean("wallpaper",true)) }
+    var palette by remember { mutableStateOf(MeterPalette.saved(h.prefs.getString("meterPalette",null))) }
+    var wallpaper by remember { mutableStateOf(h.prefs.getBoolean("wallpaper",false)) }
     val dark=theme==2 || (theme==0 && isSystemInDarkTheme())
     val drawerScroll=rememberScrollState(h.prefs.getInt("settingsOffset",0))
     fun recordingHint()=if(!h.prefs.getBoolean("ActivityEnabled",true))"Continuous recording" else h.prefs.getString("Threshold","0.1")+" W · "+h.prefs.getInt("Timeout",120)+" s idle"
@@ -85,7 +86,7 @@ fun mount(h:Home){
         }
         onDispose{}
     }
-    MeterTheme(dark,wallpaper){
+    MeterTheme(dark,wallpaper,palette){
       val c=MaterialTheme.colorScheme
       BackHandler { if(drawer.isOpen)scope.launch{drawer.close()} else if(page!=0)page=0 else h.quit() }
       val km=remember(h){androidx.lifecycle.ViewModelProvider(h)[KmModel::class.java]}
@@ -142,14 +143,16 @@ fun mount(h:Home){
             }
             DrawerHeading("Preferences")
             DrawerGroup{
-            DrawerCard(expandedCard,"Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+if(wallpaper)" · Wallpaper colors" else ""){
+            DrawerCard(expandedCard,"Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+" · "+palette.title+if(wallpaper)" · Wallpaper colors" else ""){
               SingleChoiceSegmentedButtonRow(full){
                 listOf("System","Light","Dark").forEachIndexed{i,t->
                   SegmentedButton(selected=theme==i,onClick={theme=i;h.prefs.edit().putInt("theme",i).apply()},shape=SegmentedButtonDefaults.itemShape(i,3),icon={}){Text(t)}
                 }
               }
+              ThemeChoices(palette){palette=it;h.prefs.edit().putString("meterPalette",it.name).apply()}
+              HorizontalDivider(Modifier.padding(vertical=10.dp))
               SettingSwitch("Wallpaper colors",wallpaper){wallpaper=it;h.prefs.edit().putBoolean("wallpaper",it).apply()}
-              Small("Turn off wallpaper colors for the C2 Link theme. Reading colors stay consistent.")
+              Small("Use wallpaper colors for controls and tabs. Reading colors stay the same.")
             }
             HorizontalDivider()
             DrawerCard(expandedCard,"Storage",Icons.Default.List,"Local recordings"){
@@ -372,8 +375,8 @@ fun mount(h:Home){
        val color=if(i==3)energyInk() else ink[i]
        val action=if(i==3||i==main)modifier else modifier.clickable{main=i}
        Column(action.heightIn(min=48.dp)){
-         Small(if(i==3)"Session energy" else h.names[i])
-         Reading(value,full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),color,androidx.compose.ui.text.style.TextAlign.Start)
+         MetricLabel(if(i==3)"Session energy" else h.names[i],color)
+         Reading(value,full,MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold),metricInk(color),androidx.compose.ui.text.style.TextAlign.Start)
        }
      }
      BoxWithConstraints(full){
@@ -387,8 +390,8 @@ fun mount(h:Home){
    }
    if(!usb || ui.chip.isNotEmpty())Panel(outputInk().copy(alpha=.08f).compositeOver(MaterialTheme.colorScheme.surfaceContainer),compact=true){
      Line{
-       Icon(painterResource(R.drawable.settings_cable),null,Modifier.size(18.dp),tint=outputInk())
-       Text("Alientek C2 Pro",Modifier.weight(1f),color=outputInk(),style=MaterialTheme.typography.titleSmall)
+       Icon(painterResource(R.drawable.settings_cable),null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+       Text("Alientek C2 Pro",Modifier.weight(1f),color=headingInk(),style=MaterialTheme.typography.titleSmall)
        Small(if(ui.chip.isEmpty())"Bluetooth disconnected" else "Bluetooth")
        IconButton({
          rememberDetails=!rememberDetails
@@ -764,7 +767,7 @@ private fun entry(h:Home,f:File):Entry {
             if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
             if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
             Column(horizontalAlignment=Alignment.End){
-              Text(if(latest!=null)Engine.fmt("%.6f Wh",latest.v[3]) else if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=energyInk())
+              Text(if(latest!=null)Engine.fmt("%.6f Wh",latest.v[3]) else if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=metricInk(energyInk()))
               Small(shortDuration(latest?.t?:e.duration)+(if(e.favorite)" ★" else ""))
             }
           }
@@ -1012,9 +1015,10 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
  var elapsed by rememberSaveable{mutableStateOf(true)}
  var cursor by rememberSaveable{mutableFloatStateOf(.5f)}
  val longest=items.maxOf{it.duration}.coerceAtLeast(1)
- val colors=remember(items){List(items.size){i->
+ val palette=LocalPalette.current
+ val colors=remember(items,palette){List(items.size){i->
     when(i){
-        0->Color(0xff38dce6)
+        0->palette.trace
         1->Color(0xffff9944)
         else->Color.hsv((i*137.508f)%360f,.55f,1f)
     }
@@ -1031,7 +1035,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
    Column(full.verticalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
      SettingSwitch("Align by elapsed time",elapsed){elapsed=it}
      Text((if(elapsed)"Elapsed · " else "Progress · ")+time(cursor),style=MaterialTheme.typography.titleMedium)
-     Column(full.background(Color(0xff111924),RoundedCornerShape(14.dp)).padding(12.dp)){
+     Column(full.background(palette.card,RoundedCornerShape(14.dp)).padding(12.dp)){
        Text(Engine.fmt("%.3f W",high),color=Color.LightGray,style=MaterialTheme.typography.labelSmall)
        Canvas(full.height(200.dp).semantics{contentDescription="Shared power comparison"}
          .pointerInput(Unit){detectTapGestures{cursor=(it.x/size.width).coerceIn(0f,1f)}}

@@ -180,8 +180,19 @@ class HomeTest {
         ui.onNodeWithContentDescription("Settings").performClick()
         capture("drawer")
         scrollTap("Appearance")
+        ui.onNodeWithText("Neutral White").assertIsSelected()
+        for(theme in MeterPalette.entries){
+            scrollTap(theme.title)
+            ui.onNodeWithText(theme.title).assertIsSelected()
+            ui.runOnIdle { assertEquals(theme.name,ui.activity.prefs.getString("meterPalette",null)) }
+        }
+        scrollTap("Neutral White")
+        ui.onNodeWithText("Wallpaper colors").assertIsOff()
+        scrollTap("Wallpaper colors")
+        ui.onNodeWithText("Wallpaper colors").assertIsOn()
         scrollTap("Wallpaper colors")
         scrollTap("Dark")
+        capture("appearance246")
         ui.runOnIdle {
             assertFalse(ui.activity.prefs.getBoolean("wallpaper",true))
             assertEquals(2,ui.activity.prefs.getInt("theme",0))
