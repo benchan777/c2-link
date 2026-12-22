@@ -108,7 +108,7 @@ done
 "$LD64_LLD" -F"$tmp/reexports" -ignore_auto_link -arch arm64 \
   -platform_version macos "$MACOSX_DEPLOYMENT_TARGET" "$C2_MAC_SDK_VERSION" -dead_strip -x -dead_strip_dylibs \
   -syslibroot "$link_sdk" -L"$link_sdk/usr/lib/swift" -rpath /usr/lib/swift -o "$out/MacOS/C2 Link" \
-  "$tmp"/{UI,Core,check}.o -lSystem -lobjc -lswiftCore -lswift_Concurrency -lswift_Builtin_float \
+  "$tmp"/{UI,Core,check}.o -lSystem -lobjc -lswiftCore -lswiftObservation -lswift_Concurrency -lswift_Builtin_float \
   -lswiftCoreFoundation -lswiftDarwin -lswiftDispatch -lswiftObjectiveC -lswiftXPC -lswiftIOKit \
   -lswiftos -lswiftUniformTypeIdentifiers -lswiftsimd -lswiftQuartzCore -lswiftMetal \
   -lswiftOSLog -lswiftCoreImage -lswiftSpatial "${frameworks[@]}"
