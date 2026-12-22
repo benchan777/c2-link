@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+xcrun swiftc -parse-as-library mac/ColorTheme.swift tests/ThemeChecks.swift -o "$tmp/theme"
+"$tmp/theme"
 xcrun swiftc -parse-as-library mac/ReadingText.swift tests/ReadingTextChecks.swift -o "$tmp"/reading-test
 "$tmp"/reading-test
 xcrun swiftc -parse-as-library mac/ViewerData.swift tests/ViewerChecks.swift -o "$tmp"/viewer-test

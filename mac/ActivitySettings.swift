@@ -85,7 +85,7 @@ struct ActivitySettings:View {
     var body:some View{
         SettingsSection(title:"Recording activity",icon:"waveform"){
             HStack{
-                Text(!enabled ? "Continuous mode":thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(aqua)
+                Text(!enabled ? "Continuous mode":thresholdText(threshold)+" threshold · "+num(timeout,0)+"s idle timeout").foregroundStyle(actionInk)
                 Spacer()
                 if let old=previous{
                     Button("Undo reset"){

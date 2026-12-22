@@ -170,9 +170,9 @@ private actor Projector {
         return Traces(file,config)
     }
 }
-private let palette=inks
-private let panel=Midnight.rgb(0x181F28)
-private let pale=Midnight.rgb(0xB2C0D2)
+private var palette:[Color] { inks }
+private var panel:Color { colorTheme == .original ? Midnight.rgb(0x181F28) : Midnight.card }
+private var pale:Color { colorTheme == .original ? Midnight.rgb(0xB2C0D2) : Midnight.detail }
 private func magnitudeText(_ v:Double,_ k:Int)->String{v.isFinite ? (v==0 ? "0":num(v,k==3 ? 6:4)):"—"}
 private func metric(_ v:Double,_ k:Int)->String{magnitudeText(v,k)+(v.isFinite ? " "+units[k]:"")}
 func durationLabel(_ s:Int)->String{
@@ -267,7 +267,7 @@ private struct Plot:View{
     var reference:Double?
     var interval:ClosedRange<Double>?
     var body:some View{
-        Canvas{c,s in
+        Canvas{[palette,actionInk] c,s in
             let cfg=traces.config,mini=cfg.mode==3,keys=cfg.visible
             let w=Double(s.width),h=Double(s.height)
             func x(_ time:Double)->Double{single ? w/2:(time-cfg.left)*w/cfg.span}
@@ -324,9 +324,9 @@ private struct Plot:View{
                 let a=x(t)
                 var guide=Path()
                 guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
-                c.stroke(guide,with:.color(t==reference ? aqua:Color.white.opacity(0.88)),style:StrokeStyle(lineWidth:mini ? 1.2:1.6,dash:t==reference ? [5,4]:[]))
+                c.stroke(guide,with:.color(t==reference ? actionInk:Color.white.opacity(0.88)),style:StrokeStyle(lineWidth:mini ? 1.2:1.6,dash:t==reference ? [5,4]:[]))
             }
-        }.background(Midnight.rgb(traces.config.mode==3 ? 0x1C2836:0x141C25)).clipped()
+        }.background(colorTheme == .original ? Midnight.rgb(traces.config.mode==3 ? 0x1C2836:0x141C25) : (traces.config.mode==3 ? Midnight.raised : Midnight.window)).clipped()
     }
 }
 private struct WindowRange:Equatable{
@@ -815,11 +815,11 @@ struct GraphViewer:View {
             if zoomed{
                 HStack(spacing:0){
                     Color.black.opacity(0.7).frame(width:max(0,start))
-                    RoundedRectangle(cornerRadius:3).fill(aqua.opacity(0.21)).stroke(Color.cyan,lineWidth:2.5).frame(width:w)
+                    RoundedRectangle(cornerRadius:3).fill(actionInk.opacity(0.21)).stroke(colorTheme == .original ? Color.cyan : actionInk,lineWidth:2.5).frame(width:w)
                     Color.black.opacity(0.7).frame(width:max(0,width-start-w))
                 }
                 ForEach(0..<2,id:\.self){i in
-                    RoundedRectangle(cornerRadius:3).fill(Midnight.rgb(0xB3F5FF)).frame(width:7,height:26)
+                    RoundedRectangle(cornerRadius:3).fill(colorTheme == .original ? Midnight.rgb(0xB3F5FF) : selectionInk).frame(width:7,height:26)
                         .offset(x:start+Double(i)*w-3.5)
                 }
             }
@@ -947,7 +947,7 @@ struct GraphViewer:View {
     var body:some View{
         VStack(spacing:5){
             HStack{
-                Image(systemName:"chart.xyaxis.line").foregroundStyle(aqua)
+                Image(systemName:"chart.xyaxis.line").foregroundStyle(actionInk)
                 VStack(alignment:.leading,spacing:1){
                     Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
                     if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}

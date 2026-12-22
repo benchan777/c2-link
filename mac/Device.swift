@@ -77,14 +77,14 @@ struct DevicePage:View {
                         }
                         if USBInventory.slots.empty {
                             VStack(spacing:10){
-                                Image(systemName:"tray").font(.largeTitle).foregroundStyle(.secondary)
+                                Image(systemName:"tray").font(.largeTitle).foregroundStyle(TileInk.secondary)
                                 Text("No recordings stored on this meter.").font(.headline)
                             }.frame(maxWidth:.infinity).padding(.vertical,28)
-                            if info(3) != "No saved recordings found."{Text(info(3)).foregroundStyle(.secondary)}
+                            if info(3) != "No saved recordings found."{Text(info(3)).foregroundStyle(TileInk.secondary)}
                         }else{
                             HStack{
                                 if busy{ProgressView().controlSize(.small)}
-                                Text(info(3)).foregroundStyle(.secondary)
+                                Text(info(3)).foregroundStyle(TileInk.secondary)
                             }
                         }
                         if c2device(0,0)>0 || c2device(1,0)>0 {
@@ -100,19 +100,19 @@ struct DevicePage:View {
                                                 Text(String(format:"Meter totals    %.6f Wh   ·   %.3f mAh",c2device(slot,2),c2device(slot,3))).font(.title2.bold())
                                                 Text(Int(count).formatted()+" samples   ·   "+duration((count-1)*period)+String(format:"   ·   %.3g SPS",1000/max(1,period)))
                                                 if c2flag(21)==slot+1{Label("Already imported · Verified",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)}
-                                            }else{Label(c2usb()==0 ? "Connect the meter via USB" : busy ? "Checking…" : "No recording listed",systemImage:"tray").foregroundStyle(.secondary)}
+                                            }else{Label(c2usb()==0 ? "Connect the meter via USB" : busy ? "Checking…" : "No recording listed",systemImage:"tray").foregroundStyle(TileInk.secondary)}
                                         }.monospacedDigit()
                                         Spacer()
                                         if count>0{
                                             Button("Save CSV…"){c2action(12+2*slot)}
                                             Button("Import & Open"){c2action(13+2*slot)}.buttonStyle(.glassProminent)
                                         }
-                                    }.card(tint:count>0 ? aqua:.clear).disabled(busy)
+                                    }.card(tint:count>0 ? actionInk:.clear).disabled(busy)
                                 }
                             }
-                            Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(.secondary)
+                            Text("Meter totals may differ from totals calculated from the downloaded samples. Imports are stored locally and included in optional sync. Identical samples from the same slot reuse the saved file. Both originals stay on the meter.").foregroundStyle(TileInk.secondary)
                         }
-                    }.card(tint:aqua)
+                    }.card(tint:actionInk)
                 }
                 Spacer()
             }.padding(12)
@@ -221,11 +221,21 @@ struct Preferences:View {
             }
             SettingsSection(title:"Appearance",icon:"display"){
                 HStack(spacing:16){
-                    SettingTitle("Theme","Contrast, transparency and motion follow macOS.")
+                    SettingTitle("Mode","Contrast, transparency and motion follow macOS.")
                     Spacer()
-                    Picker("Theme",selection:$appearance){
+                    Picker("Mode",selection:$appearance){
                         Text("System").tag(0);Text("Light").tag(1);Text("Dark").tag(2)
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                Divider()
+                HStack(spacing:16){
+                    SettingTitle("Theme",colorTheme.detail)
+                    Spacer()
+                    Picker("Theme",selection:Bindable(ThemePreferences.shared).selection){
+                        ForEach(ColorTheme.allCases,id:\.self){ theme in
+                            Text(theme.rawValue).tag(theme)
+                        }
+                    }.labelsHidden().frame(width:165)
                 }
             }
             storage

@@ -14,35 +14,127 @@ func adaptive(_ dark:Color, _ red:Double,_ green:Double,_ blue:Double) -> Color 
     return color
   })
 }
-let aqua = adaptive(Midnight.rgb(0x38DCE6),0,0.41,0.44)
+private struct MeterPalette {
+  let window, card, raised, first, second, border, label, detail: Color
+  let action, selection, heading, reading, trace, surface, success: Color
+
+  init(window: Int, card: Int, raised: Int, first: Int, second: Int, border: Int,
+       label: Int, detail: Int, action: Int, selection: Int, heading: Int,
+       reading: Int, trace: Int, success: Int, daylight: Int, lightTrace: Int) {
+    let rgb = Midnight.rgb
+    func pair(_ night: Int, _ day: Int) -> Color {
+      adaptive(rgb(night), Double(day >> 16)/255, Double(day >> 8 & 255)/255, Double(day & 255)/255)
+    }
+    self.window = rgb(window)
+    self.card = rgb(card)
+    self.raised = rgb(raised)
+    self.first = rgb(first)
+    self.second = rgb(second)
+    self.border = rgb(border)
+    self.label = rgb(label)
+    self.detail = rgb(detail)
+    self.selection = rgb(selection)
+    self.action = pair(action, daylight)
+    self.heading = pair(heading, heading == label ? 0x19181A : daylight)
+    self.reading = pair(reading, 0x141316)
+    self.trace = pair(trace, lightTrace)
+    self.surface = pair(card, 0xFFFFFF)
+    self.success = adaptive(rgb(success),0.01,0.42,0.26)
+  }
+
+  static let neutral = MeterPalette(
+    window:0x0D131A, card:0x171F28, raised:0x1D2732, first:0x19242D, second:0x252321,
+    border:0x34414D, label:0xFFFFFF, detail:0xD5D7DB, action:0xFFDA91, selection:0xFFDA91,
+    heading:0xFFFFFF, reading:0xFFFFFF, trace:0x38DCE6, success:0x80EDB1, daylight:0x784A00, lightTrace:0x006270)
+  static let warm = MeterPalette(
+    window:0x161412, card:0x211F1C, raised:0x2D2A25, first:0x30291F, second:0x332922,
+    border:0x484239, label:0xFFFBF0, detail:0xE3DBCE, action:0xFFE4B1, selection:0xFFD58C,
+    heading:0xFFD58C, reading:0xFFF6DC, trace:0xFFDA91, success:0xADE5A2, daylight:0x803C00, lightTrace:0x894B00)
+  static let contrast = MeterPalette(
+    window:0x101012, card:0x1C1C20, raised:0x28282E, first:0x282533, second:0x28282E,
+    border:0x54545F, label:0xFFFFFF, detail:0xE1E1E6, action:0xD4C3FF, selection:0xD4C3FF,
+    heading:0xFFFFFF, reading:0xFFFFFF, trace:0xF8F8FA, success:0x91EFB4, daylight:0x51318C, lightTrace:0x101012)
+  static let original = MeterPalette(
+    window:0x0D131A, card:0x171F28, raised:0x1D2732, first:0x12252B, second:0x252321,
+    border:0x2A3541, label:0xE6EBF0, detail:0xB7C6D6, action:0x38DCE6, selection:0x4DDEE6,
+    heading:0x38DCE6, reading:0x38DCE6, trace:0x38DCE6, success:0x66E6AD, daylight:0x006970, lightTrace:0x006270)
+}
+
+var colorTheme: ColorTheme { ThemePreferences.shared.selection }
+private var colors: MeterPalette { paletteFor(colorTheme) }
+private func paletteFor(_ theme: ColorTheme) -> MeterPalette {
+  switch theme {
+  case .neutral: .neutral
+  case .warm: .warm
+  case .contrast: .contrast
+  case .original: .original
+  }
+}
+var actionInk: Color { colors.action }
+var selectionInk: Color { colors.selection }
+var headingInk: Color { colors.heading }
+var readingInk: Color { colorTheme == .original ? actionInk : colors.reading }
+var traceInk: Color { colors.trace }
+var surface: Color { colors.surface }
+
+struct MetricLabel: View {
+  let title: String
+  let color: Color
+  init(_ title: String, _ color: Color) { self.title = title; self.color = color }
+  var body: some View {
+    HStack(spacing:4) {
+      if colorTheme == .contrast {
+        Circle().fill(color).frame(width:6,height:6).accessibilityHidden(true)
+      }
+      Text(title)
+    }.foregroundStyle(TileInk.secondary)
+  }
+}
+
+func metricInk(_ color: Color) -> Color {
+  colorTheme == .contrast ? readingInk : color
+}
+
 let gold = adaptive(Midnight.rgb(0xFFC043),0.53,0.34,0)
 enum Midnight {
   static func rgb(_ hex:Int) -> Color {
     Color(.sRGB,red:Double(hex >> 16)/255,green:Double(hex >> 8 & 255)/255,blue:Double(hex & 255)/255)
   }
-  static let window = rgb(0x0D131A)
-  static let card = rgb(0x171F28)
-  static let raised = rgb(0x1D2732)
-  static let first = rgb(0x12252B)
-  static let second = rgb(0x252321)
-  static let border = rgb(0x2A3541)
-  static let label = rgb(0xE6EBF0)
-  static let detail = rgb(0xB7C6D6)
+  static var window: Color { colors.window }
+  static var card: Color { colors.card }
+  static var raised: Color { colors.raised }
+  static var first: Color { colors.first }
+  static var second: Color { colors.second }
+  static var border: Color { colors.border }
+  static var label: Color { colors.label }
+  static var detail: Color { colors.detail }
 }
 
 let plotGridInk=adaptive(Midnight.rgb(0x415063),0.69,0.73,0.77)
 let plotGridStyle=StrokeStyle(lineWidth:0.8,dash:[3,3])
 
+// Explicitly invalidate resolved shape styles when the palette changes.
+private struct ThemeKey: EnvironmentKey { static let defaultValue = ColorTheme.neutral }
+extension EnvironmentValues {
+  var meterTheme: ColorTheme {
+    get { self[ThemeKey.self] }
+    set { self[ThemeKey.self] = newValue }
+  }
+}
 enum TileInk: ShapeStyle {
   case primary, secondary, raised, header
   func resolve(in env:EnvironmentValues) -> some ShapeStyle {
+    let palette = paletteFor(env.meterTheme)
     let dark = env.colorScheme == .dark
     let standard = dark && env.colorSchemeContrast != .increased
     switch self {
-    case .primary: return standard ? AnyShapeStyle(Midnight.label) : AnyShapeStyle(Color.primary)
-    case .secondary: return standard ? AnyShapeStyle(Midnight.detail) : AnyShapeStyle(HierarchicalShapeStyle.secondary)
-    case .raised: return AnyShapeStyle(dark ? Midnight.raised : Color(nsColor:.controlBackgroundColor))
-    case .header: return dark ? AnyShapeStyle(Midnight.raised) : AnyShapeStyle(BackgroundStyle())
+    case .primary: return standard ? AnyShapeStyle(palette.label) : AnyShapeStyle(Color.primary)
+    case .secondary:
+      if standard { return AnyShapeStyle(palette.detail) }
+      if env.meterTheme == .contrast || env.colorSchemeContrast == .increased { return AnyShapeStyle(Color.primary) }
+      return AnyShapeStyle(HierarchicalShapeStyle.secondary)
+    case .raised: return AnyShapeStyle(dark ? palette.raised : Color(nsColor:.controlBackgroundColor))
+    case .header: return dark ? AnyShapeStyle(palette.raised) : AnyShapeStyle(BackgroundStyle())
     }
   }
 }
@@ -64,7 +156,7 @@ struct CardSurface: ViewModifier {
   let verticalPadding: CGFloat
   var horizontalPadding: CGFloat = 18
   private var fill:Color {
-    if tint == aqua { return Midnight.first }
+    if tint == actionInk { return Midnight.first }
     if tint == gold { return Midnight.second }
     return nested ? Midnight.raised : Midnight.card
   }
@@ -115,7 +207,7 @@ enum Ink {
   static let input = adaptive(Midnight.rgb(0x81AFFF),36.0/255,78.0/255,176.0/255)
   static let voltage = adaptive(Midnight.rgb(0x76ED91),0.0/255,101.0/255,59.0/255)
   static let current = adaptive(Midnight.rgb(0xFF974A),133.0/255,73.0/255,0.0/255)
-  static let efficiency = adaptive(Color(red:0.40, green:0.90, blue:0.68),0.01,0.42,0.26)
+  static var efficiency: Color { colors.success }
   static let loss = adaptive(Color(red:1, green:0.75, blue:0.38),0.62,0.31,0.01)
 }
 enum PageLayout {
@@ -151,7 +243,7 @@ struct MeterNavigation: View {
             if !compact { Text(page.rawValue).font(.system(size:12,weight:.semibold)) }
           }
             .frame(width:compact ? 41 : 96,height:26).foregroundStyle(selected == page ? Color.black : (scheme == .dark ? Midnight.label : Color.primary))
-            .background(selected == page ? Color(red:0.30,green:0.87,blue:0.90) : .clear,in:Capsule())
+            .background(selected == page ? selectionInk : .clear,in:Capsule())
             .padding(.vertical,2).contentShape(Rectangle())
         }.buttonStyle(.plain)
           .help(page.rawValue)
@@ -164,7 +256,7 @@ struct MeterMetricStrip: View {
   let watts, wh, volts, amps: Double?
   var body: some View {
     HStack(spacing:12) {
-      metric("Power",number(watts,3),Ink.output,"W")
+      metric("Power",number(watts,3),colorTheme == .original ? Ink.output : readingInk,"W")
       Divider()
       metric("Session energy",number(wh,6),Ink.energy,"Wh")
       Divider()
@@ -175,14 +267,14 @@ struct MeterMetricStrip: View {
   }
   func metric(_ label:String,_ value:String,_ color:Color,_ unit:String) -> some View {
     VStack(alignment:.leading,spacing:5) {
-      Text(label).font(.headline).foregroundStyle(TileInk.secondary)
+      MetricLabel(label,color).font(.headline)
         .frame(maxWidth:.infinity,alignment:.leading)
         .lineLimit(1).minimumScaleFactor(0.7)
       HStack(alignment:.firstTextBaseline,spacing:4) {
         Text(value).font(.system(size:26,weight:.bold,design:.rounded))
 
         Text(unit).font(.system(size:16,weight:.medium,design:.rounded))
-      }.foregroundStyle(color)
+      }.foregroundStyle(metricInk(color))
     }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.62)
       .frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
   }
@@ -197,9 +289,9 @@ struct MoreActions<Content: View>: View {
     Menu(content: content) {
       Image(systemName: "ellipsis")
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(aqua)
+        .foregroundStyle(actionInk)
         .frame(width: 38, height: 24)
-        .background(aqua.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .background(actionInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
     }
     .menuStyle(.button)
@@ -231,13 +323,13 @@ struct SettingsSection<Content:View>:View {
             Button{expanded.toggle()}label:{
                 HStack{
                     Label {
-                        Text(title).font(.system(size:13,weight:.bold)).foregroundStyle(aqua)
+                        Text(title).font(.system(size:13,weight:.bold)).foregroundStyle(headingInk)
                     } icon:{
-                        Image(systemName:icon).font(.system(size:14)).foregroundStyle(aqua).frame(width:18)
+                        Image(systemName:icon).font(.system(size:14)).foregroundStyle(actionInk).frame(width:18)
                     }
                     Spacer()
                     if !expanded{
-                        Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":"Theme","Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
+                        Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":colorTheme.rawValue,"Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
                     }
                     if options != nil{Color.clear.frame(width:38,height:24)}
                     Image(systemName:expanded ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
@@ -280,8 +372,8 @@ struct SettingMenuStyle:ButtonStyle {
             Image(systemName:"chevron.down").font(.caption2.bold()).accessibilityHidden(true)
         }
         .padding(.horizontal,10).frame(width:width,height:24)
-        .foregroundStyle(enabled ? aqua:adaptive(Midnight.detail,0.33,0.36,0.40))
-        .background(aqua.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
+        .foregroundStyle(enabled ? actionInk:adaptive(Midnight.detail,0.33,0.36,0.40))
+        .background(actionInk.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
         .contentShape(Rectangle())
     }
 }

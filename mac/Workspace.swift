@@ -4,10 +4,10 @@ import Combine
 
 func info(_ field:Int32)->String {String(cString:c2info(field))}
 func flag(_ field:Int32)->Bool {c2flag(field) != 0}
-let inks:[Color]=[Ink.voltage,Ink.current,Ink.output,Ink.energy,adaptive(Midnight.rgb(0xff93b1),0.6,0.15,0.33),Ink.input]
+private let chargeInk = adaptive(Midnight.rgb(0xff93b1),0.6,0.15,0.33)
+var inks:[Color] { [Ink.voltage,Ink.current,traceInk,Ink.energy,chargeInk,Ink.input] }
 let channels=["Voltage","Current","Power","Energy","Charge","Resistance"]
 let units=["V","A","W","Wh","mAh","Ω"]
-let surface=adaptive(Midnight.card,1,1,1)
 func num(_ n:Double,_ digits:Int=4)->String{n.isFinite ? String(format:"%.*f",digits,n) : "—"}
 func clockText(_ milliseconds:Double)->String{
     let n=Int(milliseconds.rounded())
@@ -17,7 +17,7 @@ func clockText(_ milliseconds:Double)->String{
     let panel=NSSavePanel()
     panel.allowedContentTypes=[.png];panel.nameFieldStringValue="C2 Link.png"
     guard panel.runModal() == .OK,let url=panel.url else{return}
-    let renderer=ImageRenderer(content:view.frame(width:size.width,height:size.height).background(surface).environment(\.colorScheme,.dark))
+    let renderer=ImageRenderer(content:view.frame(width:size.width,height:size.height).background(surface).environment(\.meterTheme,colorTheme).environment(\.colorScheme,.dark))
     renderer.scale=2
     do{
         guard let image=renderer.cgImage,let data=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]) else{throw CocoaError(.fileWriteUnknown)}
@@ -124,7 +124,7 @@ private struct MenuReading:View {
     @Environment(\.openWindow) var openWindow
     var body:some Scene{
         Window("C2 Link",id:"main"){
-            Workspace(desk:desk,lifecycle:lifecycle).preferredColorScheme(theme)
+            Workspace(desk:desk,lifecycle:lifecycle).environment(\.meterTheme,colorTheme).preferredColorScheme(theme)
                 .background(WindowActivity(visible:$mainVisible))
                 .onChange(of:mainVisible){_,value in Synology.shared.visible=value;if value{Synology.shared.wake();desk.sync()}}
                 .onDisappear{Synology.shared.visible=false}
@@ -148,11 +148,11 @@ private struct MenuReading:View {
             }
         }
         WindowGroup("Recording",id:"viewer",for:String.self){ $key in
-            if let key{ViewerHost(key:key,desk:desk).preferredColorScheme(theme)}
+            if let key{ViewerHost(key:key,desk:desk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme)}
         }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact)
         WindowGroup("Power preview",for:[Recording].self){ $items in
             if let items {
-                Comparison(rows:items,desk:desk).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
+                Comparison(rows:items,desk:desk).tint(actionInk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
 
@@ -214,7 +214,7 @@ struct Workspace:View{
                     .help("View connected USB meters and import recordings")
                     .popover(isPresented:$showUSB){
                         VStack(alignment:.leading,spacing:12){
-                            Text("USB meters").font(.headline).foregroundStyle(aqua)
+                            Text("USB meters").font(.headline).foregroundStyle(headingInk)
                             ForEach(MeterPresentation(c2:desk.usb,km:!km.routes.isEmpty).connected,id:\.self){meter in
                                 Divider()
                                 USBMeterRow(meter:meter){showUSB=false}
@@ -287,7 +287,7 @@ struct Workspace:View{
             }
         }.frame(minWidth:860,maxWidth:.infinity,minHeight:610,maxHeight:.infinity,alignment:.top)
         .clipped()
-        .foregroundStyle(TileInk.primary).tint(aqua)
+        .foregroundStyle(TileInk.primary).tint(actionInk)
         .background((scheme == .dark ? Midnight.window : Color(nsColor:.windowBackgroundColor)).ignoresSafeArea())
         .environmentObject(desk)
         .task{await km.monitor()}
@@ -370,7 +370,7 @@ struct Diagnostics:View{
                                     .font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize()
                             }.frame(maxWidth:.infinity,minHeight:160,maxHeight:190,alignment:.topLeading)
                         }.card(verticalPadding:12)
-                        if !feedback.isEmpty{Text(feedback).foregroundStyle(aqua)}
+                        if !feedback.isEmpty{Text(feedback).foregroundStyle(actionInk)}
                         Text("Newest first · Preview shows 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
                             .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
                     }.padding(.top,8)

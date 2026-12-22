@@ -125,7 +125,7 @@ struct ViewerHost:View {
                     ProgressView("Loading recording…")
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-        }.frame(minWidth:760,minHeight:580).tint(aqua)
+        }.frame(minWidth:760,minHeight:580).tint(actionInk)
         .background(WindowActivity(visible:$visible))
         .task(id:key){
             let path=CsvStore().recent.first{viewerKey($0)==key}

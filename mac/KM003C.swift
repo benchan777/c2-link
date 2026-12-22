@@ -343,7 +343,7 @@ private struct KMProcessedEnergy:View {
         HStack(spacing:3){
             if let path,energy != nil{KMCounterWarning(path:path)}
             Text(energy.map{num($0,6)+" Wh"} ?? "—").lineLimit(1).minimumScaleFactor(0.85)
-        }.foregroundStyle(Ink.energy).frame(width:126,alignment:.trailing)
+        }.foregroundStyle(metricInk(Ink.energy)).frame(width:126,alignment:.trailing)
             .task(id:path){
                 energy=nil
                 guard let path,!UserDefaults.standard.bool(forKey:"km.untimed."+path) else{return}
@@ -387,7 +387,7 @@ struct KMPanel:View {
             Text(entry.sample_count.formatted()).frame(width:76,alignment:.trailing)
             Text("\(entry.interval_ms/1000)s").frame(width:50)
             Text(entry.interval_ms==0 ? "JSON only":String(clockText(Double(entry.duration)).prefix(while:{$0 != "."}))).frame(width:110)
-            Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(Ink.energy).frame(width:116,alignment:.trailing).help("Meter summary · processed totals may differ")
+            Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(metricInk(Ink.energy)).frame(width:116,alignment:.trailing).help("Meter summary · processed totals may differ")
             KMProcessedEnergy(path:path)
             if let path{
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
@@ -428,7 +428,7 @@ struct KMPanel:View {
             Text("Meter Wh").frame(width:116,alignment:.trailing)
             Text("Processed Wh").frame(width:126,alignment:.trailing)
             Text("Status").frame(width:183)
-        }.font(.caption.bold()).foregroundStyle(.secondary)
+        }.font(.caption.bold()).foregroundStyle(TileInk.secondary)
         ForEach(indices,id:\.self){i in Divider();row(i,d,saved[i]).disabled(model.busy)}
         }
     }
@@ -442,7 +442,7 @@ struct KMPanel:View {
             }
             if !model.status.isEmpty{
             HStack{
-                Text(model.status).foregroundStyle(.secondary)
+                Text(model.status).foregroundStyle(TileInk.secondary)
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
                     Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}
                 }
@@ -456,7 +456,7 @@ struct KMPanel:View {
             }
             let all=ordered
             if let d=model.route,!all.isEmpty{catalog(d,all)}
-        }.card(tint:aqua)
+        }.card(tint:actionInk)
         .onChange(of:model.entries.map(\.key)){_,_ in selected=[]}
     }
 }
@@ -499,7 +499,7 @@ struct KMEnergyComparison:View {
                 Text("Difference · "+num(processed-sampled,6)+" Wh")
             }.monospacedDigit()
             Text("Full session. The difference subtracts the sample estimate from the processed change. The estimate averages adjacent power magnitudes over each interval. Saved totals are unchanged.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                .font(.caption).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
 }

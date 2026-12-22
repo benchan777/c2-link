@@ -427,7 +427,7 @@ struct NasPanel:View {
             if sync.busy || (!sync.current && sync.status != "Ready"){
                 HStack{
                     if sync.busy{ProgressView().controlSize(.small)}
-                    Text(sync.status).foregroundStyle(aqua)
+                    Text(sync.status).foregroundStyle(actionInk)
                 }
             }
         }

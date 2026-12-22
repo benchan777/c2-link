@@ -89,7 +89,7 @@ struct LiveTraces:View{
         Date(timeIntervalSinceReferenceDate:t).formatted(date:.omitted,time:.standard)
     }
     var body:some View {
-        Canvas{context,size in
+        Canvas{[inks, surface] context,size in
             _ = refresh
             let inset=self.inset
             let n=c2plotCount()
@@ -207,8 +207,8 @@ private struct MonitorIconStyle:ButtonStyle {
         configuration.label
             .font(.system(size:13,weight:.semibold))
             .frame(width:38,height:24)
-            .foregroundStyle(enabled ? Ink.output : Color.primary.opacity(0.65))
-            .background(Ink.output.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
+            .foregroundStyle(enabled ? actionInk : Color.primary.opacity(0.65))
+            .background(actionInk.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
     }
 }
@@ -266,7 +266,7 @@ struct GraphTimeRanges:View {
                     Text(duration==0 ? "All":"\(Int(duration/60)) min")
                         .font(.system(size:12,weight:.semibold)).frame(width:54,height:24)
                         .foregroundStyle(selected ? Color.black:Color.primary)
-                        .background(selected ? Color(red:0.30,green:0.87,blue:0.90):.clear,in:Capsule())
+                        .background(selected ? selectionInk:.clear,in:Capsule())
                         .contentShape(Capsule())
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
             }
@@ -278,8 +278,8 @@ struct GraphMeasurementLabel:View{
     let title:String
     var body:some View{
             HStack{Text(title).bold();Spacer(minLength:10);Image(systemName:"chevron.down").font(.caption)}
-                .foregroundStyle(aqua).padding(.horizontal,12).frame(minWidth:116,minHeight:24)
-                .background(aqua.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+                .foregroundStyle(actionInk).padding(.horizontal,12).frame(minWidth:116,minHeight:24)
+                .background(actionInk.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
     }
 }
 
@@ -375,8 +375,8 @@ struct MonitorPage:View{
     }
     func summary(_ title:String,_ value:String,_ ink:Color)->some View{
         VStack(alignment:.leading,spacing:5){
-            Text(title).foregroundStyle(TileInk.secondary)
-            Text(value).font(.headline).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.75)
+            MetricLabel(title,ink)
+            Text(value).font(.headline).foregroundStyle(metricInk(ink)).lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func pd(_ i:Int32)->String{c2live() != 0 ? info(i):"—"}
@@ -391,7 +391,7 @@ struct MonitorPage:View{
                 Button{if available{self.details.toggle()}else{showSignals.toggle()}}label:{
                     HStack(spacing:8){
                         Image(systemName:details ? "chevron.down":"chevron.right").frame(width:16)
-                        Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(aqua)
+                        Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(headingInk)
                         Divider().frame(height:14)
                         Text(!available ? "No PD contract":details || contract.summary.isEmpty ? "USB Power Delivery":contract.summary).lineLimit(1)
                     }.contentShape(Rectangle())
@@ -402,8 +402,8 @@ struct MonitorPage:View{
             if details{
                 Divider()
                 if available{HStack{
-                    summary("Protocol",contract.standard,aqua)
-                    summary("Reported PD power",contract.reported,aqua)
+                    summary("Protocol",contract.standard,readingInk)
+                    summary("Reported PD power",contract.reported,readingInk)
                     summary("Negotiated limit",contract.limit.map{String(format:"%.6g W",$0)} ?? "—",Ink.input)
                         .help("Fixed profile voltage × current. Live power is measured separately.")
                     summary("PD voltage",contract.voltage,Ink.voltage)
@@ -421,7 +421,7 @@ struct MonitorPage:View{
                     }.monospacedDigit()
                 }
             }
-        }.card(tint:aqua,verticalPadding:10)
+        }.card(tint:actionInk,verticalPadding:10)
     }
     var timeRanges:some View{
         GraphTimeRanges(seconds:seconds){seconds=$0;follow()}
@@ -527,7 +527,7 @@ struct MonitorPage:View{
                         VStack(spacing:8){
                             if !km.routes.isEmpty{
                                 Text("KM003C connected via USB").bold()
-                                Text("Live monitoring requires a C2 Pro.").foregroundStyle(.secondary)
+                                Text("Live monitoring requires a C2 Pro.").foregroundStyle(TileInk.secondary)
                                 MeterImportButton()
                             }else if flag(12) || flag(2) || flag(19){
                                 Text(info(20)).font(.headline)
@@ -554,9 +554,9 @@ struct MonitorPage:View{
     }
     var liveAverage:some View{
         VStack(alignment:.leading,spacing:9){
-            Text("Live · 5 s average").font(.headline).foregroundStyle(aqua)
+            Text("Live · 5 s average").font(.headline).foregroundStyle(headingInk)
             HStack{
-                summary("Power",value(c2metric(7,2),3,"W"),aqua)
+                summary("Power",value(c2metric(7,2),3,"W"),readingInk)
                 summary("Voltage",value(c2metric(7,0),4,"V"),Ink.voltage)
                 summary("Current",value(c2metric(7,1),4,"A"),Ink.current)
             }
@@ -566,7 +566,7 @@ struct MonitorPage:View{
         let duration=c2metric(4,2),energy=c2metric(4,1)
         return VStack(alignment:.leading,spacing:10){
             HStack{
-                Text("Session totals").font(.headline).foregroundStyle(aqua)
+                Text("Session totals").font(.headline).foregroundStyle(headingInk)
                 Spacer()
                 if c2metric(7,4).isFinite{
                     Label(c2metric(7,5)>0 ? "Gaps excluded":"No gaps recorded",systemImage:c2metric(7,5)>0 ? "exclamationmark.circle":"checkmark.circle")
@@ -575,7 +575,7 @@ struct MonitorPage:View{
             }
             HStack{
                 summary("Energy",flag(6) ? value(energy,6,"Wh"):"—",Ink.energy)
-                summary("Average power",duration>0 ? value(3600*energy/duration,3,"W"):"—",aqua).help("Time-weighted over active readings")
+                summary("Average power",duration>0 ? value(3600*energy/duration,3,"W"):"—",readingInk).help("Time-weighted over active readings")
                 summary("Peak power",value(c2metric(3,2),3,"W"),Ink.loss)
                 summary("Coverage",value(c2metric(7,4),2,"%"),c2metric(7,5)>0 ? Ink.loss:Ink.efficiency)
             }
@@ -583,7 +583,7 @@ struct MonitorPage:View{
             HStack{
                 summary("Active",clockText(duration*1000),.primary)
                 summary("Elapsed",clockText(c2metric(4,3)),.primary)
-                summary("Excluded",clockText(c2metric(7,5)*1000),aqua)
+                summary("Excluded",clockText(c2metric(7,5)*1000),readingInk)
                 summary("Estimated energy","None",.secondary)
                 if c2metric(7,8)>0{summary("Bluetooth interruptions",clockText(c2metric(7,8)*1000),Ink.input)}
                 if c2metric(7,5)>c2metric(7,8){summary("Other gaps",clockText(max(0,c2metric(7,5)-c2metric(7,8))*1000),Ink.loss)}
@@ -599,7 +599,7 @@ struct MonitorPage:View{
     var sampling:some View{
         HStack{
             summary("Requested",value(c2metric(7,9),2,"SPS"),.primary)
-            summary("Received · 5 s",receivedRateText(compact:true),aqua)
+            summary("Received · 5 s",receivedRateText(compact:true),readingInk)
             summary("Samples",num(c2metric(4,4),0),.primary)
             summary("Excluded intervals",num(c2metric(7,6),0),Ink.loss)
             summary("Link losses",num(c2metric(7,7),0),Ink.input)
@@ -678,7 +678,7 @@ struct MonitorPage:View{
                             .onChange(of:c2plotEpoch()){_,_ in follow()}
                         }
                         if !expanded {
-                            if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : aqua).monospacedDigit()}
+                            if flag(16){Text(info(19)).foregroundStyle(flag(16) ? Color.orange : actionInk).monospacedDigit()}
                             if !info(6).isEmpty{Text(info(6)).foregroundStyle(TileInk.secondary)}
                             if flag(6) || recording || flag(16) || c2metric(5,4)>0 {
                             VStack(alignment:.leading,spacing:12){
@@ -714,7 +714,7 @@ struct MonitorPage:View{
                                         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                                         }
                                     }.padding(.top,6)
-                                }.tint(aqua).card(verticalPadding:12)
+                                }.tint(actionInk).card(verticalPadding:12)
                                 }
                             }.card()
                             }

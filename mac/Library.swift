@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 private struct Sparkline:View{
     let r:Recording
     var body:some View{
-        Canvas{context,size in
+        Canvas{[traceInk] context,size in
             let low=min(0,r.watts.min() ?? 0),high=max(0.01,r.peak)
             var path=Path(),area=Path()
             let zero=1+(size.height-2)*high/(high-low)
@@ -15,7 +15,7 @@ private struct Sparkline:View{
                 let point=CGPoint(x:x,y:y)
                 if i==0 || r.segments[i] != r.segments[i-1]{
                     if i+1==r.ticks.count || r.segments[i+1] != r.segments[i]{
-                        context.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y-1.5,width:3,height:3)),with:.color(aqua))
+                        context.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y-1.5,width:3,height:3)),with:.color(traceInk))
                     }
                     path.move(to:point);area.move(to:CGPoint(x:x,y:zero))
                 }else{path.addLine(to:point)}
@@ -24,8 +24,8 @@ private struct Sparkline:View{
                     area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
                 }
             }
-            context.fill(area,with:.linearGradient(Gradient(colors:[aqua.opacity(0.30),aqua.opacity(0.12),aqua.opacity(0.015)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
-            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:aqua),lineWidth:1.65)
+            context.fill(area,with:.linearGradient(Gradient(colors:[traceInk.opacity(0.30),traceInk.opacity(0.12),traceInk.opacity(0.015)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:traceInk),lineWidth:1.65)
         }.accessibilityLabel("Power preview")
     }
 }
@@ -59,7 +59,7 @@ struct Comparison:View {
                 .lineStyle(StrokeStyle(lineWidth:1.6))
         }
     }
-    private var colors:[Color]{[aqua,.orange,.green,.purple,.pink,.yellow,.blue,.mint]}
+    private var colors:[Color]{[traceInk,.orange,.green,.purple,.pink,.yellow,.blue,.mint]}
     private var plot:some View{
         Chart{
             ForEach(rows.indices,id:\.self){i in series(rows[i],i)}
@@ -130,10 +130,10 @@ struct SessionPreview:View {
     var body:some View{
         VStack(alignment:.leading,spacing:8){
             VStack(alignment:.leading,spacing:6){
-                Text("Session totals").font(.headline).foregroundStyle(aqua)
+                Text("Session totals").font(.headline).foregroundStyle(headingInk)
                 HStack{
                     metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
-                    metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",aqua)
+                    metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",readingInk)
                         .help("Average across all saved power samples")
                     metric("Peak power",num(r.peak,3)+" W",Ink.loss)
                     metric("Elapsed",clockText(r.seconds*1000),.primary)
@@ -171,9 +171,9 @@ struct SessionPreview:View {
             DisclosureGroup("Sampling"){
                 HStack{
                     metric("Samples",r.samples.formatted(),.primary)
-                    if r.seconds>0{metric("Overall rate",num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS",aqua)}
+                    if r.seconds>0{metric("Overall rate",num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS",readingInk)}
                 }.padding(.top,6)
-            }.tint(aqua).card(verticalPadding:9)
+            }.tint(actionInk).card(verticalPadding:9)
             if let stats=r.electrical,stats.count==3,stats[2].count==r.samples{
                 DisclosureGroup("Advanced electrical statistics"){
                     Grid(alignment:.trailing,horizontalSpacing:24,verticalSpacing:8){
@@ -197,14 +197,14 @@ struct SessionPreview:View {
                         }
                     }.monospacedDigit().padding(.top,6)
                     if r.origin=="KM003C"{KMLibraryComparison(path:r.id,count:r.samples,energy:r.energy)}
-                }.tint(aqua).card(verticalPadding:9)
+                }.tint(actionInk).card(verticalPadding:9)
             }
         }
     }
     func metric(_ label:String,_ value:String,_ color:Color)->some View{
         VStack(alignment:.leading,spacing:4){
-            Text(label).foregroundStyle(TileInk.secondary)
-            Text(value).foregroundStyle(color).bold().monospacedDigit()
+            MetricLabel(label,color)
+            Text(value).foregroundStyle(metricInk(color)).bold().monospacedDigit()
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }
@@ -463,7 +463,7 @@ struct Library:View {
                 Image(systemName:sourceFilter=="All" && syncFilter==0 ? "line.3.horizontal.decrease.circle":"line.3.horizontal.decrease.circle.fill")
                 if sourceFilter != "All"{Text(sourceFilter)}
                 if syncFilter != 0{Text(syncFilter==1 ? "Synced":"Unverified")}
-            }.foregroundStyle(sourceFilter=="All" && syncFilter==0 ? Color.primary:aqua)
+            }.foregroundStyle(sourceFilter=="All" && syncFilter==0 ? Color.primary:actionInk)
         }.help("Filter by recording source and sync status").accessibilityLabel("Recording filters")
         .onChange(of:syncFilter){_,_ in selection=[];anchor=nil}
         .onChange(of:sourceFilter){_,_ in selection=[];anchor=nil}
@@ -520,7 +520,7 @@ struct Library:View {
                 }
             }else{
                 HStack(spacing:10){
-                Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(.secondary)
+                Button("Clear selection",systemImage:"xmark.circle.fill"){selection=[];anchor=nil}.labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size:16)).foregroundStyle(TileInk.secondary)
                 Text("\(selection.count) of \(displayed.count) selected").bold().monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Spacer()
                 syncBadge
@@ -565,7 +565,7 @@ struct Library:View {
         switch source{
         case "BLE":(icon,label,hint,color)=("antenna.radiowaves.left.and.right","Bluetooth","Recorded with C2 Pro over Bluetooth",Ink.input)
         case "KM003C":(icon,label,hint,color)=("externaldrive","KM003C · USB","POWER-Z offline recording",Ink.energy)
-        case "USB":(icon,label,hint,color)=("cable.connector","C2 Pro · USB","Imported from C2 Pro storage over USB",aqua)
+        case "USB":(icon,label,hint,color)=("cable.connector","C2 Pro · USB","Imported from C2 Pro storage over USB",actionInk)
         case "Merged":(icon,label,hint,color)=("arrow.triangle.merge","Merged","Merged recording",Ink.energy)
         case "CSV":(icon,label,hint,color)=("doc","CSV","Imported CSV",Color.secondary)
         default:(icon,label,hint,color)=("questionmark.circle","Unknown","Original capture method unknown",Color.secondary)
@@ -580,7 +580,7 @@ struct Library:View {
         let failure=id != nil && nas.failedID==id
         let symbol=locked(r.id) ? "circle.fill":sending ? "arrow.triangle.2.circlepath":failure ? "exclamationmark.icloud":sent ? "checkmark.icloud":"arrow.up.circle"
         let hint=locked(r.id) ? "Waiting for recording to finish":sending ? "Syncing":failure ? nas.status:sent ? "Verified at last sync · "+(nas.last?.formatted() ?? ""):"Sync pending or unverified. Choose Sync now."
-        let tint:Color=locked(r.id) ? Ink.efficiency:sending ? aqua:failure ? .red:sent ? Ink.efficiency:.orange
+        let tint:Color=locked(r.id) ? Ink.efficiency:sending ? actionInk:failure ? .red:sent ? Ink.efficiency:.orange
         return Image(systemName:symbol).font(locked(r.id) ? .system(size:7):.body).symbolEffect(.pulse,isActive:sending).foregroundStyle(tint).frame(width:20,height:16).help(hint).accessibilityLabel(hint)
     }
     private func recordingHeading(_ r:Recording)->some View{
@@ -604,7 +604,7 @@ struct Library:View {
                 Spacer()
                 Text(r.id==info(16)||r.id==info(18) && flag(15) ? "Recording":"Session").foregroundStyle(Ink.efficiency).font(.caption)
             }
-            if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(aqua)}
+            if field($stars,r.id).wrappedValue=="1"{Image(systemName:"star.fill").foregroundStyle(actionInk)}
         }
     }
     private func recordingStats(_ r:Recording)->some View{
@@ -612,7 +612,7 @@ struct Library:View {
             Button{expanded=expanded==r.id ? nil:r.id}label:{
                 Image(systemName:expanded==r.id ? "chevron.down":"chevron.right").frame(width:12,height:22).contentShape(Rectangle())
             }.accessibilityLabel("Toggle preview").buttonStyle(.plain)
-            Text(num(r.peak,2)+" W peak").foregroundStyle(aqua).frame(width:135,alignment:.leading)
+            Text(num(r.peak,2)+" W peak").foregroundStyle(readingInk).frame(width:135,alignment:.leading)
             Spacer().frame(maxWidth:130)
             Text(r.samples.formatted()+" samples").monospacedDigit().foregroundStyle(TileInk.secondary).readingColumn(115,alignment:.leading)
         }
@@ -650,7 +650,7 @@ struct Library:View {
                     }
                     Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
                 }.frame(height:16)
-                Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(Ink.energy).readingColumn(105)
+                Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(metricInk(Ink.energy)).readingColumn(105)
             }
         }.contentShape(Rectangle())
         .onTapGesture{
@@ -722,8 +722,8 @@ struct Library:View {
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }
-        }.card(tint:locked(r.id) ? Ink.efficiency:open ? aqua:.clear,verticalPadding:10)
-        .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(aqua.opacity(selected ? 1:editing==r.id ? 0.8:open ? 0.55:0),lineWidth:selected ? 2:1.5))
+        }.card(tint:locked(r.id) ? Ink.efficiency:open ? actionInk:.clear,verticalPadding:10)
+        .overlay(RoundedRectangle(cornerRadius:20).strokeBorder(actionInk.opacity(selected ? 1:editing==r.id ? 0.8:open ? 0.55:0),lineWidth:selected ? 2:1.5))
         .contextMenu{secondaryActions(r)}
         .padding(.bottom,open ? 12:0)
     }
@@ -733,7 +733,7 @@ struct Library:View {
             actions(displayed)
 
             if !selection.isEmpty,let reason=blockReason {
-                Text(reason).font(.caption).foregroundStyle(.secondary)
+                Text(reason).font(.caption).foregroundStyle(TileInk.secondary)
             }
             if let ref=reference{Button("Clear comparison · "+title(ref)){reference=nil}}
             if !notice.isEmpty{

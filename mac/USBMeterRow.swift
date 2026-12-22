@@ -79,7 +79,7 @@ struct MeterOverview:View{
             Button("Import recordings…",systemImage:"square.and.arrow.down"){
                 desk.openImport(meter)
             }.buttonStyle(.borderedProminent).accessibilityLabel("Import recordings from "+meter.rawValue)
-        }.card(tint:aqua)
+        }.card(tint:actionInk)
         .task(id:paths+entries.map(\.key)){
             let files=paths,keys=entries.map(\.key),isKM=meter == .km
             checked=false

@@ -71,9 +71,9 @@ struct MergeSheet:View{
                 DatePicker("Start",selection:date,displayedComponents:[.date,.hourAndMinute])
                 TextField("s",value:seconds,format:.number).frame(width:35);Text("s")
                 TextField("ms",value:ms,format:.number).frame(width:48)
-                Text("ms").foregroundStyle(.secondary)
+                Text("ms").foregroundStyle(TileInk.secondary)
                 Spacer()
-                Text(source.samples.formatted()+" samples").foregroundStyle(.secondary)
+                Text(source.samples.formatted()+" samples").foregroundStyle(TileInk.secondary)
             }
             if source.uncertain{
                 Toggle("I’ve checked this estimated start time",isOn:item.confirmed)
@@ -83,27 +83,27 @@ struct MergeSheet:View{
     }
     private var inputs:some View{
         VStack(alignment:.leading,spacing:10){
-            Text("Check the first sample’s local time. File dates can reflect an export or USB download. Correct estimates before continuing.").foregroundStyle(.secondary)
+            Text("Check the first sample’s local time. File dates can reflect an export or USB download. Correct estimates before continuing.").foregroundStyle(TileInk.secondary)
             ScrollView{
                 VStack(alignment:.leading,spacing:10){
                     ForEach($sources){item in editor(item)}
                 }
             }.frame(height:min(330,Double(sources.count)*104))
             Toggle("Remove gaps",isOn:$compact)
-            Text("Skip time between recordings. Keep pauses within each recording.").font(.callout).foregroundStyle(.secondary)
+            Text("Skip time between recordings. Keep pauses within each recording.").font(.callout).foregroundStyle(TileInk.secondary)
         }
     }
     private func review(_ output:MergeProduct)->some View{
         VStack(alignment:.leading,spacing:10){
             Text(output.map.rows.formatted()+" samples   ·   "+clockText(Double(output.elapsed))).bold()
-            Text(num(output.wh,6)+" Wh   ·   "+num(output.mah,3)+" mAh").foregroundStyle(aqua).font(.title3.bold())
+            Text(num(output.wh,6)+" Wh   ·   "+num(output.mah,3)+" mAh").foregroundStyle(actionInk).font(.title3.bold())
             Text(compact ? "Time between parts removed":"Time between parts preserved")
             ScrollView{
                 ForEach(output.map.spans,id:\.source){part in
                     HStack{
                         Text(sources.first{$0.identity==part.source}?.name ?? "").lineLimit(1)
                         Spacer()
-                        if part.shared{Text("Shared endpoint").foregroundStyle(.secondary)}
+                        if part.shared{Text("Shared endpoint").foregroundStyle(TileInk.secondary)}
                         Text(clockText(Double(part.offset))).monospacedDigit()
                     }
                 }
