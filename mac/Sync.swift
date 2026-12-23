@@ -210,6 +210,7 @@ struct SyncLedger {
     var eligible = Set<String>()
     // Only a new hardware import may advance past a deletion. Existing files,
     // downloads and stale replicas still take the ordinary deletion path.
+    var verifiedImports=Set<String>()
     for header in local.history where local.freshImport(header.id) && !local.locked(header.id) {
       let base=header.id
       var next=base, generation=0
@@ -218,6 +219,7 @@ struct SyncLedger {
         let markerName=prefix+key+".deleted"
         if groups[key]?.contains(markerName)==true {
           _ = try await remote.verified(markerName)
+          verifiedImports.insert(key)
         } else if !archived.contains(key) && !deleted(key) { break }
         generation+=1
         next=try Wire.restored(base,generation)
@@ -241,26 +243,36 @@ struct SyncLedger {
       let files = groups[id] ?? []
       let base = prefix + id
       let tomb = base + ".deleted"
-      if headers[id] == nil && files.isEmpty && archived.contains(id)
-        && value("delete." + id) == "sent"
-      {
-        continue
-      }
-      if uploadOnly && (files.contains(tomb) || archived.contains(id) || deleted(id)) { continue }
-      if files.contains(tomb) || archived.contains(id) || deleted(id) {
-        progress(uuid)
-        if files.contains(tomb) {
-          _ = try await remote.verified(tomb)
-          let first = number("seen." + id)
-          if archived.contains(id) || (first > 0 && now - first >= 604800) {
-            eligible.insert(id)
-          } else if first == 0 || first > now {
-            save("seen." + id, String(now))
+      let marked=files.contains(tomb), indexed=archived.contains(id)
+      let deletion=value("delete."+id)
+      if marked || indexed || !deletion.isEmpty {
+        if uploadOnly {continue}
+        let markerOnly=marked && files.count==1
+        let settled=headers[id]==nil && (markerOnly || (indexed && files.isEmpty))
+          && deletion=="sent" && number("dirty."+id)==0
+        if !settled {
+          progress(uuid)
+          if marked {
+            // Reuse import verification only when there is nothing to erase.
+            if !markerOnly || headers[id] != nil || !verifiedImports.contains(id) {
+              _ = try await remote.verified(tomb)
+            }
+          } else if !indexed {
+            try await remote.publish(tomb, marker(id))
           }
-        } else if !archived.contains(id) {
-          try await remote.publish(tomb, marker(id))
-          save("seen." + id, String(now))
         }
+        // Manual cleanup re-lists and verifies the markers itself.
+        if !deferCompaction {
+          if marked {
+            let first = number("seen." + id)
+            if indexed || (first > 0 && now - first >= 604800) {
+              eligible.insert(id)
+            } else if first == 0 || first > now {
+              save("seen." + id, String(now))
+            }
+          } else if !indexed {save("seen." + id, String(now))}
+        }
+        if settled {continue}
         if local.locked(uuid) { continue }
         if headers[id] != nil { try await local.erase(uuid) }
         save("delete." + id, "sent")
@@ -280,7 +292,7 @@ struct SyncLedger {
         if bin == nil || value("key." + id) != bin || value("revision." + id) != revision {
           progress(uuid)
           let s = try await local.load(uuid)
-          let (bytes,suffix) = try await Task.detached(priority: .utility) { (try Wire.encode(s),try Wire.suffix(s)) }.value
+          let (bytes,suffix) = try await Task.detached(priority: .utility) { try Wire.packet(s) }.value
           let digest = await Task.detached(priority:.utility){bytes.fingerprint}.value
           let key = base + "-" + digest + suffix
           if let bin {
@@ -306,9 +318,7 @@ struct SyncLedger {
         transfer(false,false)
         let bytes = try await remote.verified(bin)
         let s = try await Task.detached(priority: .utility) {
-          let decoded=try Wire.decode(bytes,id:uuid)
-          try checkedSync(try bin.hasSuffix(Wire.suffix(decoded)))
-          return decoded
+          try Wire.decode(bytes,id:uuid,name:bin)
         }
           .value
 
@@ -340,9 +350,12 @@ struct SyncLedger {
       }
       guard !deleted(id),!local.locked(uuid) else{continue}
       let latest = files.lazy.filter { $0.hasSuffix(".name") }.max()
-      let text = local.title(uuid)
-      if latest == nil && !text.isEmpty && number("dirty." + id) == 0 { renamed(id) }
-      let dirty = number("dirty." + id)
+      var dirty = number("dirty." + id)
+      let text = latest == nil || dirty > 0 ? local.title(uuid) : ""
+      if latest == nil && !text.isEmpty && dirty == 0 {
+        renamed(id)
+        dirty = number("dirty." + id)
+      }
       if dirty > 0 {
         let bytes = Data(("title:" + text).utf8)
         try checkedSync(bytes.count <= 4096, "Shorten the recording name to sync it.")

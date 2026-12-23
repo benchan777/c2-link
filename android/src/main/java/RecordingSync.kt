@@ -68,7 +68,6 @@ internal class RecordingSync(
     private fun deleted(id:String) = ledger.contains("delete.$id")
     private fun locked(id:String) = app.locked(id)
     private val validId = Regex(UUID_PATTERN)
-    private fun sealed(id:String) = false
     private fun candidates() = app.index()
     private fun complete(ids:Set<String>) = ids.filterTo(hashSetOf()){ !locked(it) }
 
@@ -265,6 +264,7 @@ internal class RecordingSync(
         val local = main { complete(candidates) }
         // Resolve explicit meter imports once against the verified destination
         // history. Ordinary cached copies and NAS downloads never advance.
+        val verifiedImports=mutableSetOf<String>()
         for(base in local.toList()){
             if(!app.freshImport(base))continue
             var next=base
@@ -272,7 +272,10 @@ internal class RecordingSync(
             while(true){
                 checkActive()
                 val tomb="$PREFIX$next.deleted"
-                if(tomb in groups[next].orEmpty())remote.checked(tomb)
+                if(tomb in groups[next].orEmpty()){
+                    remote.checked(tomb)
+                    verifiedImports.add(next)
+                }
                 else if(next !in archived && !deleted(next))break
                 next=UsbIdentity.restored(base,++generation)
             }
@@ -289,47 +292,37 @@ internal class RecordingSync(
         val all=(deletes + groups.keys + local).distinct()
         val (removed,remaining)=all.partition{it in archived || deleted(it) || "$PREFIX$it.deleted" in groups[it].orEmpty()}
         for (id in removed+remaining) {
-            if (
-                id in archived &&
-                    id !in groups &&
-                    id !in local &&
-                    ledger.getBoolean("delete.$id", false)
-            )
-                continue
             checkActive()
-            // Check current protection and report progress in one main-thread turn.
-            val remoteDeletion = id in archived || "$PREFIX$id.deleted" in groups[id].orEmpty()
-            val uploadOnly = main {
-                val sealed = sealed(id)
-                val skip = if (sealed) remoteDeletion || deleted(id) else locked(id)
-                if (skip) null
-                else { progress(id); sealed }
-            } ?: continue
             val names = groups[id].orEmpty()
             val tomb = "$PREFIX$id.deleted"
-            if (tomb in names) {
+            val marked = tomb in names
+            val indexed = id in archived
+            val settled = (marked && names.size == 1 || indexed && names.isEmpty()) &&
+                id !in local && ledger.getBoolean("delete.$id", false) &&
+                !ledger.contains("dirty.$id") && !file(id).exists()
+            if (settled && (!marked || deferCompaction)) continue
+            val busy = main {
+                val active = locked(id)
+                if (!active && !settled) progress(id)
+                active
+            }
+            if (busy) continue
+            // A confirmed deletion still ages toward automatic compaction. Manual
+            // cleanup re-lists all markers and does its own verification.
+            if (marked && !deferCompaction) {
                 val since = ledger.getLong("seen.$id", 0)
-                if (id in archived || (since > 0 && time - since >= GRACE_MS)) eligible.add(id)
+                if (indexed || (since > 0 && time - since >= GRACE_MS)) eligible.add(id)
                 else if (since <= 0 || since > time) ledger.edit().putLong("seen.$id", time).apply()
             }
-            if (
-                tomb in names &&
-                    names.size == 1 &&
-                    ledger.getBoolean("delete.$id", false) &&
-                    !file(id).exists()
-            )
-                continue
-            if (id in archived || tomb in names || deleted(id)) {
-                if (tomb in names) {
-                    if (
-                        !ledger.getBoolean("delete.$id", false) ||
-                            names.size > 1 ||
-                            file(id).exists()
-                    )
+            if (settled) continue
+            if (indexed || marked || deleted(id)) {
+                if (marked) {
+                    // Recheck before removing anything, even if import resolution saw this marker.
+                    if (id !in verifiedImports || names.size > 1 || id in local || file(id).exists() || file(id).isKm)
                         remote.checked(tomb)
-                } else if (id !in archived) {
+                } else if (!indexed) {
                     remote.publish(tomb, marker(id))
-                    ledger.edit().putLong("seen.$id", time).apply()
+                    if (!deferCompaction) ledger.edit().putLong("seen.$id", time).apply()
                 }
                 checkActive()
                 main {
@@ -379,8 +372,7 @@ internal class RecordingSync(
                 val bytes = remote.checked(remoteData)
                 checkActive()
                 if(remoteData.kmData()){
-                    verify(remoteData.endsWith(if(KmStore.id(bytes)==id)".km" else ".rkm"))
-                    app.installKm(id,bytes){checkActive();main{!locked(id) && !deleted(id)}}
+                    app.installKm(id,remoteData,bytes){checkActive();main{!locked(id) && !deleted(id)}}
                     downloads++
                     ledger.edit().putString("data.$id",remoteData).putString("stamp.$id",app.stamp(f)).apply()
                 }else{
@@ -399,7 +391,7 @@ internal class RecordingSync(
                 } finally { tmp.delete() }
                 }
             } else continue
-            if (deleted(id) || uploadOnly) continue
+            if (deleted(id)) continue
             checkActive()
             // Only an original may backfill a legacy recording. Never promote a download date.
             val suffix=if(f.isKm)".kmtime" else ".origin"
@@ -407,13 +399,13 @@ internal class RecordingSync(
             val prefs=app.prefs
             if(f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
                 val kind=prefs.localKind(f)
+                val cached=if(origin!=null || f.isKm) prefs.capture(f) else null
                 val info=if(origin!=null){
-                    val cached=prefs.capture(f)
                     if(cached!=null && cached.bytes().digest()==origin.hashPart())cached
                     else CaptureOrigin.decode(remote.checked(origin))
-                }else if(f.isKm && (f.name.endsWith("-import.csv") || prefs.capture(f)!=null) ||
+                }else if(f.isKm && (f.name.endsWith("-import.csv") || cached!=null) ||
                          !f.isKm && !f.name.startsWith("C2-Sync-")){
-                    val local=if(f.isKm) prefs.capture(f) ?: CaptureOrigin(f.lastModified(),kind,true)
+                    val local=if(f.isKm) cached ?: CaptureOrigin(f.lastModified(),kind,true)
                               else CaptureOrigin(Review.start(f).time,kind,kind=="USB"||kind=="CSV")
                     val data=local.bytes()
                     CaptureOrigin.decode(data)
@@ -423,13 +415,16 @@ internal class RecordingSync(
                 if(info!=null && !deleted(id)){
                     verify(f.isKm==(info.kind=="KM003C"))
                     verify((kind=="USB")==(info.kind=="USB"))
-                    prefs.edit().putString("origin:$id",info.bytes().decodeToString()).apply()
+                    if(info!=cached) prefs.edit().putString("origin:$id",info.bytes().decodeToString()).apply()
                 }
             }
             checkActive()
             val title = names.filter { it.endsWith(".name") }.maxOrNull()
             val known = ledger.getString("name.$id", null)
-            val (text, dirty) = main { app.recordingName(id) to ledger.getLong("dirty.$id", 0) }
+            val (text, dirty) = main {
+                val pending=ledger.getLong("dirty.$id", 0)
+                (if(pending>0 || title==null) app.recordingName(id) else "") to pending
+            }
             if (dirty > 0 || title == null && text.isNotEmpty()) {
                 val bytes = ("title:" + text).toByteArray()
                 if (bytes.size > 4096) throw NasError("Shorten the recording name to sync it.")

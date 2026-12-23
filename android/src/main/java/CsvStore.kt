@@ -124,13 +124,17 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
         files.remove(id)
         files[next]=f
     }
+    // Validate the packet identity and select the matching wire format in one pass.
+    private fun kmExtension(id:String,bytes:ByteArray):String {
+        val base=KmStore.id(bytes)
+        require(UsbIdentity.matches(base,id))
+        return if(base==id) ".km" else ".rkm"
+    }
     fun encode(id:String,f:File):Pair<ByteArray,String> {
         val key="sync:"+f.name
         if(f.isKm){
             val bytes=KmStore.packet(f)
-            val base=KmStore.id(bytes)
-            require(UsbIdentity.matches(base,id))
-            return bytes to (if(base==id)".km" else ".rkm")
+            return bytes to kmExtension(id,bytes)
         }
         val packet=Packet(prefs.getBoolean("usb:$key",false),prefs.getLong("time:$key",0),f.readBytes())
         return CsvWire.encode(id,packet) to packet.extension(id)
@@ -148,8 +152,8 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
         }
         files[id]=f
     }
-    fun installKm(id:String,bytes:ByteArray,allowed:()->Boolean){
-        require(UsbIdentity.matches(KmStore.id(bytes),id))
+    fun installKm(id:String,name:String,bytes:ByteArray,allowed:()->Boolean){
+        require(name.endsWith(kmExtension(id,bytes)))
         val data=KmStore.restore(bytes)
         files[id]=KmStore.install(dir,prefs,data,id,allowed=allowed)
     }

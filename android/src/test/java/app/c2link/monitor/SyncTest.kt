@@ -18,7 +18,11 @@ class SyncTest {
         var fail=false
         var afterPut:((String)->Unit)?=null
         override fun names()=blobs.keys.toSet()
-        override fun fetch(name:String)=blobs.getValue(name)
+        var markerReads=0
+        override fun fetch(name:String):ByteArray {
+            if(name.endsWith(".deleted")) markerReads++
+            return blobs.getValue(name)
+        }
         override fun put(name:String,bytes:ByteArray){
             check(blobs.putIfAbsent(name,bytes)==null)
             afterPut?.invoke(name)
@@ -124,7 +128,9 @@ class SyncTest {
                 assertTrue(saved.exists() && client.store.freshImport(uuid))
                 folder.blobs[tomb]=valid
             }
+            folder.markerReads=0
             client.sync.run(folder)
+            assertEquals(1,folder.markerReads)
             assertEquals(saved,client.store.file(restored))
             assertEquals(saved,KmStore.install(client.store.dir,client.prefs,data,hardware=true))
             assertFalse(client.store.freshImport(restored))
@@ -229,6 +235,34 @@ class SyncTest {
         assertTrue(runCatching{a.sync.run(folder)}.isFailure)
         assertEquals(2,folder.blobs.keys.count{it.endsWith(".bin")})
         assertArrayEquals(csv,a.store.file(id).readBytes())
+    }
+    @Test fun settledDeletionStillCompactsAndRechecksReturningCopies(){
+        val a=Client("settled");val f=Folder()
+        var time=1000L
+        val sync=RecordingSync(a.store,a.ledger){time}
+        a.seed();sync.run(f)
+        assertTrue(sync.deleteLocal(id));sync.run(f)
+        f.markerReads=0
+        sync.run(f,progress={assertNull(it)})
+        assertEquals(0,f.markerReads)
+        val tomb=f.blobs.keys.single{it.endsWith(".deleted")}
+        val valid=f.blobs.getValue(tomb)
+        a.seed();f.blobs[tomb]=byteArrayOf()
+        assertTrue(runCatching{sync.run(f)}.isFailure)
+        assertTrue(a.store.file(id).exists())
+        f.blobs[tomb]=valid
+        sync.run(f)
+        time+=604800000L
+        sync.run(f)
+        assertTrue(f.blobs.keys.single().endsWith(".idx"))
+    }
+    @Test fun manualCleanupDefersBookkeeping(){
+        val a=Client("manual");val f=Folder()
+        a.seed();a.sync.run(f)
+        assertTrue(a.sync.deleteLocal(id));a.sync.run(f,deferCompaction=true)
+        assertFalse(a.ledger.contains("seen.$id"))
+        a.sync.cleanup(f)
+        assertTrue(f.blobs.keys.single().endsWith(".idx"))
     }
     @Test fun invalidDeletionDoesNotErase(){
         val a=Client("three");val f=Folder()

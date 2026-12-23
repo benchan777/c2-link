@@ -3,14 +3,18 @@ import Foundation
 final class Fixture: SyncFolder {
     var files=[String:Data]()
     var fail=true
-    var lists=0
+    var lists=0, markerReads=0
     func names() async throws -> Set<String> {lists+=1;return Set(files.keys)}
     func put(_ name:String,_ bytes:Data)async throws {
         precondition(name==revisionName || files[name]==nil)
         files[name]=bytes
         if fail {fail=false;throw SyncFailure("Interrupted after PUT")}
     }
-    func fetch(_ name:String)async throws -> Data {try checkedSync(files[name] != nil);return files[name]!}
+    func fetch(_ name:String)async throws -> Data {
+        if name.hasSuffix(".deleted"){markerReads+=1}
+        try checkedSync(files[name] != nil)
+        return files[name]!
+    }
     func remove(_ name:String)async throws {files.removeValue(forKey:name)}
 }
 @MainActor final class Replica:LocalLibrary {
@@ -122,7 +126,10 @@ final class Fixture: SyncFolder {
                     precondition(a.imported && a.sample?.id==uuid)
                     folder.files[tomb]=valid
                 }
-                try await first.run(folder,a);try await second.run(folder,b)
+                folder.markerReads=0
+                try await first.run(folder,a)
+                if generation==1 {precondition(folder.markerReads==1)}
+                try await second.run(folder,b)
                 let expected=try Wire.restored(uuid,generation)
                 precondition(a.sample?.id==expected && b.sample?.id==expected && b.sample?.csv==body)
                 precondition(folder.files.keys.filter{$0.hasSuffix(".rkm")}.count==1)
@@ -139,6 +146,30 @@ final class Fixture: SyncFolder {
         precondition(bytes.fingerprint=="535b15b32a8fc740b01fc46b226c437ebad3e6413c9871a87df4a5ffbf6972cc")
         let name=UUID().uuidString, prefs=UserDefaults(suiteName:name)!
         defer{prefs.removePersistentDomain(forName:name)}
+        do {
+            let ledger=SyncLedger("markers",prefs:prefs),client=Replica(),store=Fixture()
+            store.fail=false
+            let record=Session(id:id,usb:true,time:0,csv:csv)
+            client.sample=record
+            try await ledger.run(store,client)
+            ledger.save("delete."+key,"pending")
+            try await ledger.run(store,client,now:1)
+            store.markerReads=0
+            try await ledger.run(store,client,now:2,progress:{precondition($0==nil)})
+            precondition(store.markerReads==0)
+            let tomb="c2link-v1-"+key+".deleted"
+            let valid=store.files[tomb]!
+            client.sample=record
+            store.files[tomb]=Data()
+            do{try await ledger.run(store,client,now:3);fatalError("Invalid deletion accepted")}catch{}
+            precondition(client.sample != nil)
+            store.files[tomb]=valid
+            try await ledger.run(store,client,now:4)
+            precondition(client.sample==nil)
+            try await ledger.run(store,client,now:604801)
+            precondition(store.files.count==1 && store.files.keys.first!.hasSuffix(".idx"))
+            do{_=try Wire.decode(bytes,id:id,name:"wrong.rusb");fatalError("Wrong suffix accepted")}catch{}
+        }
         let first=SyncLedger("one",prefs:prefs),second=SyncLedger("two",prefs:prefs)
         do{try await first.run(folder,a);fatalError("Should fail")}catch{}
         precondition(first.value("key."+key).isEmpty)
@@ -166,7 +197,8 @@ final class Fixture: SyncFolder {
         folder.files.removeValue(forKey:conflict)
         first.save("delete."+key,"pending")
         precondition(!first.matchesRemote(a.history[0]))
-        try await first.run(folder,a)
+        try await first.run(folder,a,deferCompaction:true)
+        precondition(first.value("seen."+key).isEmpty)
         folder.fail=true
         do{_=try await first.cleanup(folder);fatalError("Interrupted index write accepted")}catch{}
         precondition(folder.files.keys.contains{$0.hasSuffix(".deleted")})

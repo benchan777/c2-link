@@ -50,11 +50,6 @@ enum Wire {
         guard let n=Int(id.uuidString.prefix(4),radix:16) else{return false}
         return (try? restored(base,n))==id
     }
-    static func suffix(_ s:Session)throws->String {
-        if s.km{return try kmID(s.csv)==s.id ? ".km":".rkm"}
-        if s.usb,try validate(s.csv,usb:true) != s.id{return ".rusb"}
-        return ".bin"
-    }
     static let kmHeader=Data("C2KM1\n".utf8)
     static func kmID(_ body:Data)throws -> UUID {
         try checkedSync(body.starts(with:kmHeader) && body.count>=70)
@@ -95,23 +90,34 @@ enum Wire {
         return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(hex[$0])}.joined(separator:"-"))
     }
     static func encode(_ s:Session)throws -> Data {
-        if s.km {try checkedSync(try matches(kmID(s.csv),s.id));return s.csv}
+        try packet(s).bytes
+    }
+    // The validated identity also determines the extension. Avoid a second CSV scan.
+    static func packet(_ s:Session)throws -> (bytes:Data,suffix:String) {
+        if s.km {
+            let base=try kmID(s.csv)
+            try checkedSync(matches(base,s.id))
+            return (s.csv,base==s.id ? ".km":".rkm")
+        }
         let id=try validate(s.csv,usb:s.usb)
         try checkedSync(!s.usb || id.map{matches($0,s.id)}==true)
         let data=Data("C2LINK1 \(s.usb ? "usb" : "capture") \(s.usb ? 0:s.time)\n".utf8)+s.csv
         try checkedSync(data.count<=limit,"Recording exceeds the 16 MiB sync limit.")
-        return data
+        return (data,s.usb && id != s.id ? ".rusb":".bin")
     }
-    static func decode(_ bytes:Data,id:UUID)throws -> Session {
+    static func decode(_ bytes:Data,id:UUID,name:String?=nil)throws -> Session {
+        let s:Session
         if bytes.starts(with:kmHeader){
-            try checkedSync(try matches(kmID(bytes),id))
-            return Session(id:id,usb:false,time:0,csv:bytes)
+            s=Session(id:id,usb:false,time:0,csv:bytes)
+        }else{
+            guard let n=bytes.firstIndex(of:10),n<64,bytes.count<=limit else{throw SyncFailure("Invalid C2 Link recording.")}
+            let fields=String(decoding:bytes[..<n],as:UTF8.self).split(separator:" ")
+            guard fields.count==3,fields[0]=="C2LINK1",["usb","capture"].contains(String(fields[1])),let time=Int64(fields[2]),time>=0 else {throw SyncFailure("Unknown recording format.")}
+            s=Session(id:id,usb:fields[1]=="usb",time:time,csv:Data(bytes.dropFirst(n+1)))
         }
-        guard let n=bytes.firstIndex(of:10),n<64,bytes.count<=limit else{throw SyncFailure("Invalid C2 Link recording.")}
-        let fields=String(decoding:bytes[..<n],as:UTF8.self).split(separator:" ")
-        guard fields.count==3,fields[0]=="C2LINK1",["usb","capture"].contains(String(fields[1])),let time=Int64(fields[2]),time>=0 else {throw SyncFailure("Unknown recording format.")}
-        let s=Session(id:id,usb:fields[1]=="usb",time:time,csv:Data(bytes.dropFirst(n+1)))
-        try checkedSync(try encode(s)==bytes)
+        let encoded=try packet(s)
+        try checkedSync(encoded.bytes==bytes)
+        if let name{try checkedSync(name.hasSuffix(encoded.suffix))}
         return s
     }
     static func equivalent(_ a:Data,_ b:Data,_ id:UUID)throws -> Bool {
