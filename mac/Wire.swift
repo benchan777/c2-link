@@ -130,7 +130,7 @@ struct CaptureOrigin:Equatable,Sendable {
         try checkedSync(data.count<=48)
         let fields=String(decoding:data,as:UTF8.self).components(separatedBy:" ")
         guard fields.count==4,let start=Int64(fields[1]),(1...253402300799999).contains(start),
-              ["USB","BLE","CSV","Merged"].contains(fields[2]) else{throw SyncFailure("Invalid recording origin.")}
+              ["USB","BLE","CSV","Merged","KM003C"].contains(fields[2]) else{throw SyncFailure("Invalid recording origin.")}
         let info=Self(start:start,kind:fields[2],estimated:fields[3]=="1")
         try checkedSync(info.bytes==data)
         return info

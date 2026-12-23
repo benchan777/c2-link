@@ -6,7 +6,7 @@ import Foundation
 
 let metadata = "C2 Link Metadata"
 func helper(_ s: String) -> Bool {
-  s == revisionName || s.hasSuffix(".origin") || s.hasSuffix(".deleted") || s.hasSuffix(".idx") || s.hasSuffix(".name")
+  s == revisionName || s.hasSuffix(".origin") || s.hasSuffix(".kmtime") || s.hasSuffix(".deleted") || s.hasSuffix(".idx") || s.hasSuffix(".name")
 }
 private let prefix = "c2link-v1-"
 private let indexPrefix = "c2link-deletions-v1-"
@@ -20,7 +20,7 @@ private func recordingID(_ name: String) -> String? {
   guard validID(id) else { return nil }
   let suffix = String(name.dropFirst(prefix.count + 36))
   return suffix.range(
-    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin)))$",
+    of: "^(?:[.]deleted|-(?:[0-9]{15}-[0-9a-f]{64}[.]name|[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin|kmtime)))$",
     options: .regularExpression) != nil ? id : nil
 }
 func legacyHelper(_ name: String) -> Bool {
@@ -321,16 +321,21 @@ struct SyncLedger {
         continue
       }
       if uploadOnly || deleted(id) || local.locked(uuid) { continue }
-      let originFile=files.filter{$0.hasSuffix(".origin")}.min()
+      // Keep KM import times separate so older clients ignore the new metadata.
+      let dataKey=bin ?? value("key."+id)
+      let km=dataKey.hasSuffix(".km") || dataKey.hasSuffix(".rkm")
+      let suffix=km ? ".kmtime":".origin"
+      let originFile=files.filter{$0.hasSuffix(suffix)}.min()
       let cached=await local.origin(uuid,original:originFile==nil)
       guard !deleted(id),!local.locked(uuid) else{continue}
       if let originFile {
         if cached?.bytes.fingerprint != digestPart(originFile){
           let info=try CaptureOrigin.decode(try await remote.verified(originFile))
+          try checkedSync(km == (info.kind=="KM003C"))
           if !deleted(id),!local.locked(uuid){try local.setOrigin(info,uuid)}
         }
       }else if let cached {
-        try await remote.publish(base+"-"+cached.bytes.fingerprint+".origin",cached.bytes)
+        try await remote.publish(base+"-"+cached.bytes.fingerprint+suffix,cached.bytes)
         if !deleted(id),!local.locked(uuid){try local.setOrigin(cached,uuid)}
       }
       guard !deleted(id),!local.locked(uuid) else{continue}

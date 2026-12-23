@@ -208,7 +208,8 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         }
         if path.contains("/C2 Link/KM003C/Library/"){
             origin="KM003C";estimated=true
-            date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? date
+            // The shared import date is metadata, never a measured start or finish.
+            if captureBytes==nil{date=finish ?? date}
             finish=nil
         }
         if origin=="USB"{

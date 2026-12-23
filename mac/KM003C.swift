@@ -156,6 +156,7 @@ enum KMStore {
         let store=CsvStore(),path=url.path
         if store.recent.contains(path){return}
         let key=CsvStore.key(path)
+        if hardware{store.prefs.removeObject(forKey:key+".time")}
         store.prefs.set(hardware ? CsvStore.stamp(path):nil,forKey:key+".import")
         store.prefs.set(String(url.deletingPathExtension().lastPathComponent.dropFirst(3)),forKey:key)
         store.prefs.set(CsvStore.stamp(path),forKey:key+".stamp")

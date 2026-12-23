@@ -126,8 +126,17 @@ import Foundation
     }
     func origin(_ id:UUID,original:Bool) async -> CaptureOrigin? {
         guard let p=paths[id],let stamp=prefs.string(forKey:Self.key(p)+".stamp") else{return nil}
-        if KMStore.owns(p){return nil}
         if let cached=Recording.capture(p,revision:stamp){return cached}
+        if KMStore.owns(p){
+            // Legacy downloads have an explicit zero packet time. Hardware imports
+            // registered their stamp without a time, or were indexed with a file date.
+            let time=prefs.object(forKey:Self.key(p)+".time") as? NSNumber
+            guard original,time?.int64Value != 0,Self.stamp(p)==stamp,
+                  let date=URL(fileURLWithPath:p).fileDate else{return nil}
+            let ms=Int64((date.timeIntervalSince1970*1000).rounded())
+            guard (1...253402300799999).contains(ms) else{return nil}
+            return CaptureOrigin(start:ms,kind:"KM003C",estimated:true)
+        }
         guard original,!p.contains("/C2 Link/Synced/") else{return nil}
         return await Task.detached(priority:.utility){ () -> CaptureOrigin? in
             let row=Recording(p)
@@ -140,6 +149,7 @@ import Foundation
     func setOrigin(_ info:CaptureOrigin,_ id:UUID)throws{
         guard let p=paths[id] else{return}
         let k=Self.key(p)
+        try checkedSync(KMStore.owns(p) == (info.kind=="KM003C"))
         try checkedSync(prefs.bool(forKey:k+".usb") == (info.kind=="USB"))
         prefs.set(info.bytes,forKey:"c2sync.origin."+id.uuidString.lowercased())
     }
