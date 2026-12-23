@@ -28,10 +28,15 @@ struct USBMeterRow:View {
                         .foregroundStyle(inventory.connected ? Ink.efficiency:Color.secondary)
                 }
                 Spacer(minLength:8)
-                Button("Import recordings…"){
-                    dismissMenu()
-                    desk.openImport(meter)
-                }.fixedSize().accessibilityLabel("Import recordings from "+meter.rawValue)
+                if inventory.connected{
+                    Button("Import recordings…"){
+                        dismissMenu()
+                        desk.openImport(meter)
+                    }.fixedSize().accessibilityLabel("Import recordings from "+meter.rawValue)
+                }else{
+                    Text(meter == .km ? "Connect the HID/PC port with a USB data cable.":"Connect the PC port with a USB data cable.")
+                        .font(.callout).foregroundStyle(TileInk.secondary)
+                }
             }
         }
     }

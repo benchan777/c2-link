@@ -7,12 +7,17 @@ private struct Sparkline:View{
     var body:some View{
         Canvas{[traceInk] context,size in
             let low=min(0,r.watts.min() ?? 0),high=max(0.01,r.peak)
-            var path=Path(),area=Path()
+            var path=Path(),area=Path(),interruptions=Path()
             let zero=1+(size.height-2)*high/(high-low)
             for i in r.ticks.indices{
                 let x=size.width*r.ticks[i]/max(0.001,r.seconds)
                 let y=1+(size.height-2)*(high-r.watts[i])/(high-low)
                 let point=CGPoint(x:x,y:y)
+                // Give subpixel dips a visible endpoint without stretching time or joining gaps.
+                if i>0 && i+1<r.ticks.count && r.segments[i-1]==r.segments[i] && r.segments[i]==r.segments[i+1] &&
+                    abs(r.watts[i]) < min(abs(r.watts[i-1]),abs(r.watts[i+1]))*0.25 {
+                    interruptions.addEllipse(in:CGRect(x:x-1.7,y:y-1.7,width:3.4,height:3.4))
+                }
                 if i==0 || r.segments[i] != r.segments[i-1]{
                     if i+1==r.ticks.count || r.segments[i+1] != r.segments[i]{
                         context.fill(Path(ellipseIn:CGRect(x:x-1.5,y:y-1.5,width:3,height:3)),with:.color(traceInk))
@@ -24,8 +29,9 @@ private struct Sparkline:View{
                     area.addLine(to:CGPoint(x:x,y:zero));area.closeSubpath()
                 }
             }
-            context.fill(area,with:.linearGradient(Gradient(colors:[traceInk.opacity(0.30),traceInk.opacity(0.12),traceInk.opacity(0.015)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
-            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:traceInk),lineWidth:1.65)
+            context.fill(area,with:.linearGradient(Gradient(colors:[traceInk.opacity(0.15),traceInk.opacity(0.05),traceInk.opacity(0.005)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
+            context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:traceInk),style:StrokeStyle(lineWidth:1.65,lineCap:.round,lineJoin:.round))
+            context.fill(interruptions,with:.color(traceInk))
         }.accessibilityLabel("Power preview")
     }
 }
@@ -648,7 +654,7 @@ struct Library:View {
                     if r.origin=="KM003C" && !UserDefaults.standard.bool(forKey:"km.untimed."+r.id){
                         KMCounterWarning(path:r.id)
                     }
-                    Text("Energy").font(.caption).foregroundStyle(TileInk.secondary)
+                    Text("Energy").font(.callout.weight(.medium)).foregroundStyle(TileInk.secondary)
                 }.frame(height:16)
                 Text(num(r.energy,3)+" Wh").help(num(r.energy,6)+" Wh").font(.system(size:14,weight:.bold)).foregroundStyle(metricInk(Ink.energy)).readingColumn(105)
             }
@@ -698,7 +704,7 @@ struct Library:View {
                 if untimed{
                     Button("Export JSON",systemImage:"square.and.arrow.up"){openGraph(r)}.labelStyle(.iconOnly).help("Export JSON")
                 }else{
-                Button("Open graph",systemImage:"chart.xyaxis.line"){openGraph(r)}.labelStyle(.iconOnly).buttonStyle(.borderedProminent).disabled(r.samples==0).help("Open graph")
+                Button("Open graph",systemImage:"chart.xyaxis.line"){openGraph(r)}.labelStyle(.iconOnly).buttonStyle(.bordered).disabled(r.samples==0).help("Open graph")
                 if !compact{Button("CSV"){copyCSV(r)}.help("Save CSV copy")}
                 }
                 if !compact{Button("Remove",systemImage:"trash"){requestDelete([r.id])}.labelStyle(.iconOnly).disabled(locked(r.id) || disabled).opacity(locked(r.id) ? 0:1).help("Remove from Recordings")}
@@ -706,7 +712,7 @@ struct Library:View {
                     if compact && !untimed{Button("Save CSV copy…"){copyCSV(r)}}
                     secondaryActions(r)
                 }
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.bordered).tint(TileInk.secondary)
             if open{
                 HStack{
                     if r.origin=="KM003C"{Text(UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "").foregroundStyle(TileInk.secondary)}

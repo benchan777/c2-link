@@ -311,7 +311,7 @@ struct KMDiagnostics:View {
                 Button("Copy report"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(model.log.joined(separator:"\n"),forType:.string)}
                 ShareLink(item:model.log.joined(separator:"\n"))
                 Button("Clear log"){model.log=[]}
-            }
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
             ScrollView{Text(model.log.joined(separator:"\n")).textSelection(.enabled).font(.caption.monospaced()).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:180)
         }
     }

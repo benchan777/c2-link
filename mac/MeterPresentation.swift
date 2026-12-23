@@ -57,3 +57,26 @@ struct KMImportList {
             + " · \(fresh.count) new · \(ordered.count-fresh.count) imported"
     }
 }
+
+enum LogFilter:String,CaseIterable {
+    case all="All",warnings="Warnings",errors="Errors"
+    static func category(_ event:String)->Self {
+        if ["Checksum failure","Decode failed","Connect failed","Write failed","Notification failed","Silence timeout"].contains(where:event.hasPrefix){return .errors}
+        if ["Retry ","EXCLUDED ","Long interval","Ignored frame","Slow reading","Timer interval","Delayed ","Write blocked","Expired ","RSSI unavailable","Disconnected"].contains(where:event.hasPrefix){return .warnings}
+        return .all
+    }
+}
+
+struct LogPreviewRow {
+    let elapsed:String,signal:String,event:String
+    let category:LogFilter
+    init(_ line:Substring){
+        // bleEvent separates the three fields with two or more spaces.
+        let words=line.split(separator:" ",omittingEmptySubsequences:false)
+        elapsed=String(words.first ?? "")
+        let rest=words.dropFirst().drop(while:{$0.isEmpty})
+        signal=rest.prefix(while:{!$0.isEmpty}).joined(separator:" ")
+        event=rest.drop(while:{!$0.isEmpty}).drop(while:{$0.isEmpty}).joined(separator:" ")
+        category=LogFilter.category(event)
+    }
+}

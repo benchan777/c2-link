@@ -234,13 +234,18 @@ struct Workspace:View{
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
                         VStack(alignment:.leading,spacing:8){
                             Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
-                            Text(info(4)).foregroundStyle(info(20)=="Failed" ? Color.orange:Color.primary).fixedSize(horizontal:false,vertical:true)
+                            let message=info(4)
+                            if !message.isEmpty && message != info(20) && message != info(20)+"."{
+                                Text(message).foregroundStyle(info(20)=="Failed" ? Color.orange:Color.primary).fixedSize(horizontal:false,vertical:true)
+                            }
                             if hasUSB && !live{
                                 Text("USB import works independently of C2 Pro Bluetooth.").font(.callout)
                             }
                             if !linked && !scanning && saved {
+                                Divider()
+                                Text("Saved meter").font(.callout).foregroundStyle(TileInk.secondary)
                                 Text(UserDefaults.standard.string(forKey:"LastWorkingName") ?? "C2 Pro").bold()
-                                Button("Reconnect"){showConnection=false;c2action(119)}.disabled(!flag(3))
+                                Button("Reconnect"){showConnection=false;c2action(119)}.buttonStyle(.borderedProminent).disabled(!flag(3))
                                 Button("Scan for another meter…"){showConnection=false;desk.go(0);c2action(103)}.disabled(!flag(3))
                             }
                             if flag(13){
@@ -283,7 +288,7 @@ struct Workspace:View{
             case 1:ScrollView{DevicePage(requested:$desk.importMeter){desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:
-                VStack(spacing:0){
+                VStack(spacing:8){
                     HStack{
                         Image(systemName:"magnifyingglass").foregroundStyle(TileInk.secondary)
                         TextField("Search settings",text:$query).textFieldStyle(.plain)
@@ -341,6 +346,26 @@ struct Diagnostics:View{
     @State private var feedback=""
     @State private var expanded=true
     @State private var frozen:String?
+    @State private var filter=LogFilter.all
+    @State private var wrap=true
+    private func preview(_ lines:String)->some View{
+        let rows=lines.split(separator:"\n").map(LogPreviewRow.init).filter{filter == .all || $0.category==filter}
+        return ScrollView(wrap ? .vertical:[.horizontal,.vertical]){
+            VStack(alignment:.leading,spacing:5){
+                if rows.isEmpty{Text(lines.isEmpty ? "Waiting for Bluetooth events…":"No matches in the latest 80 events.")}
+                ForEach(rows.indices,id:\.self){i in
+                    let row=rows[i]
+                    HStack(alignment:.top,spacing:12){
+                        Text(row.elapsed).frame(minWidth:86,alignment:.leading)
+                        Text(row.signal).frame(width:194,alignment:.leading)
+                        Text(row.event).fontWeight(row.category == .all ? .regular:.semibold)
+                            .fixedSize(horizontal:!wrap,vertical:true)
+                    }
+                }
+            }.font(.system(size:12,design:.monospaced)).foregroundStyle(TileInk.primary)
+             .textSelection(.enabled).padding(8).frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(height:190).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:8))
+    }
     private func saveReport(){
         let snapshot=info(28)
         let panel=NSSavePanel()
@@ -381,11 +406,14 @@ struct Diagnostics:View{
                                 Button("Clear log"){c2action(120);frozen=nil;feedback="Log cleared"}
                             }
                             Text(info(26)).monospacedDigit()
-                            let lines=frozen ?? info(27)
-                            ScrollView([.horizontal,.vertical]){
-                                Text(lines.isEmpty ? "Waiting for Bluetooth events…":lines)
-                                    .font(.system(size:12,design:.monospaced)).textSelection(.enabled).fixedSize()
-                            }.frame(maxWidth:.infinity,minHeight:160,maxHeight:190,alignment:.topLeading)
+                            HStack{
+                                Picker("Events",selection:$filter){
+                                    ForEach(LogFilter.allCases,id:\.self){item in Text(item.rawValue).tag(item)}
+                                }.pickerStyle(.segmented).frame(width:300)
+                                Spacer()
+                                Toggle("Wrap lines",isOn:$wrap).toggleStyle(.checkbox)
+                            }
+                            preview(frozen ?? info(27))
                         }.card(verticalPadding:12)
                         if !feedback.isEmpty{Text(feedback).foregroundStyle(actionInk)}
                         Text("Newest first · Preview shows 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
@@ -413,7 +441,7 @@ struct C2USBDiagnostics:View {
                         Button("Save USB report…"){c2action(41)}.disabled(!flag(9))
                     }
                     Text("Save before scanning. USB reports include USB identifiers and omit sample values.").foregroundStyle(TileInk.secondary)
-                }.padding(.top,8)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
             }
         }
     }

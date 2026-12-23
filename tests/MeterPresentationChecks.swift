@@ -1,5 +1,9 @@
 @main struct MeterPresentationChecks {
     static func main(){
+        let row=LogPreviewRow("+00001.234  -79 dBm age 20 ms          Checksum failure on channel 1")
+        precondition(row.elapsed=="+00001.234" && row.signal=="-79 dBm age 20 ms" && row.category == .errors)
+        precondition(LogPreviewRow("+00001.222  signal unavailable         Retry 1").category == .warnings)
+        precondition(LogFilter.category("Reply #1") == .all)
         let unchecked=USBInventory(connected:true,busy:false,count:nil)
         precondition(unchecked.countSuffix.isEmpty)
         precondition(!unchecked.empty && unchecked.summary=="Connected")
