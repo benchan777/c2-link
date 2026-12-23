@@ -15,6 +15,11 @@ import Foundation
         precondition(comparison.previewSample(at:1)==nil && comparison.previewSample(at:8)==nil)
         precondition(comparison.previewSample(at:2.8)==1 && comparison.previewSample(at:4)==nil)
         precondition(comparison.previewSample(at:6)==2 && comparison.previewSample(at:7)==3)
+        precondition(comparison.previewCursor(fraction:0.2,domain:2...7)==1)
+        precondition(comparison.previewCursor(fraction:0.5,domain:2...7)==nil)
+        precondition(comparison.previewCursor(fraction:1,domain:6...7)==3)
+        precondition(comparison.previewCursor(fraction:0,domain:6.2...7)==nil)
+        precondition(comparison.previewCursor(fraction:-0.1,domain:2...7)==nil)
         let names:[(Double,Double,String)]=[
             (0,0,"Idle session"),
             (0,0.001,"0.00 W charging session"),

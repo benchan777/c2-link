@@ -2,11 +2,63 @@ import SwiftUI
 import Charts
 import UniformTypeIdentifiers
 
+// Keep tracking state in the overlay so mouse movement never rebuilds chart marks.
+private struct RecordingCursor:View{
+    let r:Recording
+    let channel:Int
+    let domain:ClosedRange<Double>
+    let proxy:ChartProxy?
+    var sparklineLow=0.0
+    @State private var pointer:Double?
+    @State private var held:Double?
+
+    private func sample(_ fraction:Double)->Int?{
+        r.previewCursor(fraction:fraction,domain:domain)
+    }
+    var body:some View{
+        GeometryReader{geo in
+            let width=max(1,geo.size.width)
+            let compact=proxy==nil
+            let tracking=Canvas{context,size in
+                guard let i=held.flatMap({r.previewSample(at:$0)}) ?? pointer.flatMap(sample),
+                      domain.contains(r.ticks[i]) else{return}
+                let t=r.ticks[i]
+                let value=(channel==0 ? r.voltage:channel==1 ? r.current:r.watts)[i]
+                guard value.isFinite else{return}
+                let x:Double,y:Double
+                if let proxy{
+                    guard let px=proxy.position(forX:t),let py=proxy.position(forY:value) else{return}
+                    x=px;y=py
+                }else{
+                    let high=max(0.01,r.peak),low=sparklineLow
+                    x=size.width*t/max(0.001,r.seconds)
+                    y=1+(size.height-2)*(high-value)/(high-low)
+                }
+                TraceCursor.rule(&context,x:x,top:0,bottom:size.height)
+                TraceCursor.dot(&context,x:x,y:y,color:inks[channel],background:surface)
+                let elapsed=clockText(t*1000)
+                let stamp=compact ? String(elapsed.dropLast(4)):(held == nil ? "Elapsed  ":"Held  ")+elapsed
+                TraceCursor.tooltip(&context,size,x,stamp:stamp,rows:[channel],compact:compact){_ in value}
+            }.contentShape(Rectangle()).onContinuousHover{phase in
+                guard held==nil else{return}
+                if case .active(let point)=phase{pointer=point.x/width}else{pointer=nil}
+            }.onDisappear{pointer=nil;held=nil}
+            if compact{tracking}else{
+                tracking.onTapGesture{p in
+                    if held != nil{held=nil;pointer=nil}
+                    else if let i=sample(p.x/width){held=r.ticks[i];pointer=nil}
+                }.accessibilityHint("Hover to inspect. Click to hold or release.")
+            }
+        }
+    }
+}
+
 private struct Sparkline:View{
     let r:Recording
     var body:some View{
+        let low=min(0,r.trough ?? r.watts.min() ?? 0)
         Canvas{[traceInk] context,size in
-            let low=min(0,r.watts.min() ?? 0),high=max(0.01,r.peak)
+            let high=max(0.01,r.peak)
             var path=Path(),area=Path(),interruptions=Path()
             let zero=1+(size.height-2)*high/(high-low)
             for i in r.ticks.indices{
@@ -32,6 +84,8 @@ private struct Sparkline:View{
             context.fill(area,with:.linearGradient(Gradient(colors:[traceInk.opacity(0.15),traceInk.opacity(0.05),traceInk.opacity(0.005)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
             context.stroke(path,with:.color(r.peak==0 && low==0 ? Color.secondary:traceInk),style:StrokeStyle(lineWidth:1.65,lineCap:.round,lineJoin:.round))
             context.fill(interruptions,with:.color(traceInk))
+        }.overlay{
+            RecordingCursor(r:r,channel:2,domain:0...max(0.001,r.seconds),proxy:nil,sparklineLow:low)
         }.accessibilityLabel("Power preview")
     }
 }
@@ -154,6 +208,7 @@ struct SessionPreview:View {
                     }label:{GraphMeasurementLabel(title:traces[channel])}
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     Spacer()
+                    Text("Hover to inspect · Click to hold or release").font(.caption).foregroundStyle(TileInk.secondary)
                     GraphTimeRanges(seconds:Double(range)){range=Int($0)}
                 }
                 let points=values
@@ -172,7 +227,18 @@ struct SessionPreview:View {
                         AxisGridLine(stroke:StrokeStyle(lineWidth:1,dash:[3,4]))
                         AxisValueLabel()
                     }
-                }.chartYScale(domain:.automatic(includesZero:true)).frame(maxWidth:.infinity).frame(height:230)
+                }.chartYScale(domain:.automatic(includesZero:true))
+                .chartOverlay{proxy in
+                    GeometryReader{geo in
+                        if let frame=proxy.plotFrame{
+                            let plot=geo[frame]
+                            RecordingCursor(r:r,channel:channel,domain:domain,proxy:proxy)
+                                .id(range)
+                                .frame(width:plot.width,height:plot.height)
+                                .position(x:plot.midX,y:plot.midY)
+                        }
+                    }
+                }.frame(maxWidth:.infinity).frame(height:230)
             }.card(verticalPadding:10)
             DisclosureGroup("Sampling"){
                 HStack{
@@ -648,7 +714,7 @@ struct Library:View {
                 else if editing==nil{openGraph(r)}
             }label:{Sparkline(r:r).frame(width:preview,height:42).contentShape(Rectangle())}
                 .buttonStyle(.plain).accessibilityLabel("Open graph")
-                .help(previewHelp(r)).padding(.trailing,6)
+                .accessibilityValue(previewHelp(r)).padding(.trailing,6)
             VStack(alignment:.trailing,spacing:4){
                 HStack(spacing:3){
                     if r.origin=="KM003C" && !UserDefaults.standard.bool(forKey:"km.untimed."+r.id){

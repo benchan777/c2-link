@@ -32,6 +32,12 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         guard segments[low-1]==segments[low] else{return nil}
         return seconds-ticks[low-1]<=ticks[low]-seconds ? low-1:low
     }
+    func previewCursor(fraction:Double,domain:ClosedRange<Double>)->Int?{
+        guard (0...1).contains(fraction) else{return nil}
+        let time=domain.lowerBound+fraction*(domain.upperBound-domain.lowerBound)
+        guard let i=previewSample(at:time),domain.contains(ticks[i]) else{return nil}
+        return i
+    }
     var previewEnd:Double{ticks.last ?? 0}
     func previewDomain(seconds:Int)->ClosedRange<Double>{
         let first=ticks.first ?? 0

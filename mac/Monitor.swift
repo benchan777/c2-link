@@ -20,6 +20,45 @@ private final class LiveGeometry {
         didSet{if oldValue != key{shapes.removeAll(keepingCapacity:true);bounds.removeAll(keepingCapacity:true)}}
     }
 }
+// Live and recording views share cursor geometry, units and reading precision.
+enum TraceCursor {
+    static func rule(_ context:inout GraphicsContext,x:Double,top:Double,bottom:Double){
+        var line=Path()
+        line.move(to:CGPoint(x:x,y:top))
+        line.addLine(to:CGPoint(x:x,y:bottom))
+        context.stroke(line,with:.color(.primary.opacity(0.6)),lineWidth:1)
+    }
+    static func dot(_ context:inout GraphicsContext,x:Double,y:Double,color:Color,background:Color){
+        let point=Path(ellipseIn:CGRect(x:x-4,y:y-4,width:8,height:8))
+        context.fill(point,with:.color(color))
+        context.stroke(point,with:.color(background),lineWidth:1.5)
+    }
+    static func tooltip(_ context:inout GraphicsContext,_ size:CGSize,_ x:Double,
+                        stamp:String,rows:[Int],compact:Bool=false,value:(Int)->Double){
+        let w=compact ? 92.0:196.0
+        let h=compact ? 38.0:32.0+Double(rows.count)*19
+        let left=compact ? (x<size.width/2 ? size.width-w:0) :
+            (x+w+14<size.width ? x+12:max(0,x-w-12))
+        let top=(size.height-h)/2
+        let box=Path(roundedRect:CGRect(x:left,y:top,width:w,height:h),cornerRadius:compact ? 6:10)
+        context.fill(box,with:.color(surface.opacity(0.96)))
+        context.stroke(box,with:.color(.secondary.opacity(0.3)))
+        if compact,let k=rows.first{
+            let center=left+w/2
+            context.draw(Text(stamp).font(.caption.monospacedDigit()),at:CGPoint(x:center,y:top+11))
+            context.draw(Text(num(value(k),liveDigits[k])+" "+liveUnits[k]).font(.caption.bold().monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:center,y:top+26))
+            return
+        }
+        context.draw(Text(stamp).font(.caption.bold()),at:CGPoint(x:left+10,y:top+15),anchor:.leading)
+        for (row,k) in rows.enumerated(){
+            let v=value(k)
+            let label=v.isFinite ? num(v,liveDigits[k])+" "+liveUnits[k]:"—"
+            let y=top+34+Double(row)*19
+            context.draw(Text(liveNames[k]).font(.caption).foregroundColor(inks[k]),at:CGPoint(x:left+10,y:y),anchor:.leading)
+            context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:left+w-10,y:y),anchor:.trailing)
+        }
+    }
+}
 struct LiveTraces:View{
     @State private var geometry=LiveGeometry()
     var inset:Double {
@@ -42,24 +81,6 @@ struct LiveTraces:View{
         let tolerance=max(span*8/width,0.55)
         guard abs(time-c2plot(a,0,0))<=tolerance else{return nil}
         return a
-    }
-    private func tooltip(_ context:inout GraphicsContext,_ size:CGSize,_ index:Int32,_ x:Double){
-        let rows=(0..<6).filter{bits & (1<<$0) != 0}
-        let w=196.0,h=32.0+Double(rows.count)*19
-        let left=x+w+14<size.width ? x+12:max(0,x-w-12)
-        let top=(size.height-22-h)/2
-        let box=Path(roundedRect:CGRect(x:left,y:top,width:w,height:h),cornerRadius:10)
-        context.fill(box,with:.color(surface.opacity(0.96)))
-        context.stroke(box,with:.color(.secondary.opacity(0.3)))
-        let stamp=Date(timeIntervalSinceReferenceDate:c2plot(index,0,1)).formatted(.dateTime.hour().minute().second().secondFraction(.fractional(3)))
-        context.draw(Text(stamp).font(.caption.bold()),at:CGPoint(x:left+10,y:top+15),anchor:.leading)
-        for (row,k) in rows.enumerated(){
-            let v=c2plot(index,Int32(k),6)
-            let label=v.isFinite ? num(v,liveDigits[k])+" "+liveUnits[k]:"—"
-            let y=top+34+Double(row)*19
-            context.draw(Text(liveNames[k]).font(.caption).foregroundColor(inks[k]),at:CGPoint(x:left+10,y:y),anchor:.leading)
-            context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(inks[k]),at:CGPoint(x:left+w-10,y:y),anchor:.trailing)
-        }
     }
     var bits:Int
     var seconds:Double
@@ -104,10 +125,7 @@ struct LiveTraces:View{
             let selected=gap == nil ? inspection(pointer,start,span,width,first,last):nil
             let cross=selected.map{inset+width*(c2plot($0,0,0)-start)/span} ?? 0
             if selected != nil{
-                var rule=Path()
-                rule.move(to:CGPoint(x:cross,y:5))
-                rule.addLine(to:CGPoint(x:cross,y:size.height-27))
-                context.stroke(rule,with:.color(.primary.opacity(0.6)),lineWidth:1)
+                TraceCursor.rule(&context,x:cross,top:5,bottom:size.height-27)
             }
             let lanes=max(1,bits.nonzeroBitCount)
             let height=(Double(size.height)-22)/Double(lanes)
@@ -176,9 +194,7 @@ struct LiveTraces:View{
                 if let selected{
                     let v=c2plot(selected,channel,6)
                     if v.isFinite{
-                        let dot=Path(ellipseIn:CGRect(x:cross-4,y:level(v)-4,width:8,height:8))
-                        context.fill(dot,with:.color(inks[k]))
-                        context.stroke(dot,with:.color(surface),lineWidth:1.5)
+                        TraceCursor.dot(&context,x:cross,y:level(v),color:inks[k],background:surface)
                     }
                 }
             }
@@ -188,7 +204,13 @@ struct LiveTraces:View{
                     context.fill(Path(roundedRect:box,cornerRadius:9),with:.color(surface.opacity(0.97)))
                     context.draw(Text(gap).font(.callout.monospacedDigit()),at:CGPoint(x:box.midX,y:box.midY))
                 }
-                if let selected{tooltip(&context,size,selected,cross)}
+                if let selected{
+                    let stamp=Date(timeIntervalSinceReferenceDate:c2plot(selected,0,1)).formatted(.dateTime.hour().minute().second().secondFraction(.fractional(3)))
+                    let rows=(0..<6).filter{bits & (1<<$0) != 0}
+                    TraceCursor.tooltip(&context,CGSize(width:size.width,height:size.height-22),cross,stamp:stamp,rows:rows){
+                        c2plot(selected,Int32($0),6)
+                    }
+                }
                 for tick in 0...4{
                     let t=start+span*Double(tick)/4
                     let j=min(last,max(first,c2plotBound(t,0)))
