@@ -104,6 +104,10 @@ class SyncTest {
         }
         assertArrayEquals(wire,folder.blobs.values.single())
         assertTrue(folder.blobs.keys.single().endsWith(".km"))
+        val date="C2Origin1 1797991380000 KM003C 1".toByteArray()
+        folder.blobs["$METADATA_DIR/c2link-v1-$uuid-${date.digest()}.kmtime"]=date
+        b.sync.run(folder)
+        assertEquals(1797991380000L,b.prefs.recorded(b.store.file(uuid)))
         a.store.setTitle(uuid,"Meter");a.sync.rename(uuid);a.sync.run(folder);b.sync.run(folder)
         assertEquals("Meter",b.store.recordingName(uuid))
         val local=b.store.file(uuid)

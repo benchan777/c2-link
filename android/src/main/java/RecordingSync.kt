@@ -31,7 +31,7 @@ private val indexName = Regex("c2link-deletions-v1-[0-9a-f]{64}[.]idx")
 private const val PREFIX = "c2link-v1-"
 private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 private val managed =
-    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
+    Regex("$PREFIX($UUID_PATTERN)(?:-[0-9a-f]{64}[.](?:bin|km|rkm|rusb|origin|kmtime)|-[0-9]{15}-[0-9a-f]{64}[.]name|[.]deleted)")
 
 private fun String.recordingData()=endsWith(".km") || endsWith(".bin") || endsWith(".rkm") || endsWith(".rusb")
 private fun String.kmData()=endsWith(".km") || endsWith(".rkm")
@@ -402,22 +402,26 @@ internal class RecordingSync(
             if (deleted(id) || uploadOnly) continue
             checkActive()
             // Only an original may backfill a legacy recording. Never promote a download date.
-            val origin=names.filter{it.endsWith(".origin")}.minOrNull()
+            val suffix=if(f.isKm)".kmtime" else ".origin"
+            val origin=names.filter{it.endsWith(suffix)}.minOrNull()
             val prefs=app.prefs
-            if(!f.isKm && f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
+            if(f.exists() && !main{locked(id)} && prefs.getString("sync:"+f.name,null)==id){
                 val kind=prefs.localKind(f)
                 val info=if(origin!=null){
                     val cached=prefs.capture(f)
                     if(cached!=null && cached.bytes().digest()==origin.hashPart())cached
                     else CaptureOrigin.decode(remote.checked(origin))
-                }else if(!f.name.startsWith("C2-Sync-")){
-                    val local=CaptureOrigin(Review.start(f).time,kind,kind=="USB"||kind=="CSV")
+                }else if(f.isKm && (f.name.endsWith("-import.csv") || prefs.capture(f)!=null) ||
+                         !f.isKm && !f.name.startsWith("C2-Sync-")){
+                    val local=if(f.isKm) prefs.capture(f) ?: CaptureOrigin(f.lastModified(),kind,true)
+                              else CaptureOrigin(Review.start(f).time,kind,kind=="USB"||kind=="CSV")
                     val data=local.bytes()
                     CaptureOrigin.decode(data)
-                    remote.publish("$PREFIX$id-${data.digest()}.origin",data)
+                    remote.publish("$PREFIX$id-${data.digest()}$suffix",data)
                     local
                 }else null
                 if(info!=null && !deleted(id)){
+                    verify(f.isKm==(info.kind=="KM003C"))
                     verify((kind=="USB")==(info.kind=="USB"))
                     prefs.edit().putString("origin:$id",info.bytes().decodeToString()).apply()
                 }

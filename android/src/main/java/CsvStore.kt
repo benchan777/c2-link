@@ -164,7 +164,7 @@ internal data class CaptureOrigin(val start:Long,val kind:String,val estimated:B
         fun decode(bytes:ByteArray):CaptureOrigin{
             require(bytes.size<=48)
             val fields=bytes.decodeToString().split(' ')
-            require(fields.size==4 && fields[2] in setOf("USB","BLE","CSV","Merged"))
+            require(fields.size==4 && fields[2] in setOf("USB","BLE","CSV","Merged","KM003C"))
             val info=CaptureOrigin(fields[1].toLong(),fields[2],fields[3]=="1")
             require(info.start in 1..253402300799999L && info.bytes().contentEquals(bytes))
             return info
@@ -189,4 +189,4 @@ internal fun SharedPreferences.localKind(f:File):String=when{
     else->"BLE"
 }
 
-internal fun SharedPreferences.recorded(f:File)=if(f.isKm)f.lastModified() else capture(f)?.start?:Review.start(f).time
+internal fun SharedPreferences.recorded(f:File)=capture(f)?.start ?: if(f.isKm)f.lastModified() else Review.start(f).time
