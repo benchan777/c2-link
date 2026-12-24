@@ -1,0 +1,21 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/live_power" style="@style/LiveValue"
+            android:layout_weight="1" android:textStyle="bold"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
+        <TextView android:id="@+id/live_energy" style="@style/LiveValue"
+            android:gravity="end|center_vertical" android:textColor="@color/live_energy" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="4dp">
+        <TextView android:id="@+id/live_voltage" style="@style/LiveValue"
+            android:layout_marginEnd="4dp" android:background="@drawable/live_voltage"
+            android:textColor="@color/live_voltage" android:gravity="center" />
+        <TextView android:id="@+id/live_current" style="@style/LiveValue"
+            android:layout_marginStart="4dp" android:background="@drawable/live_current"
+            android:textColor="@color/live_current" android:gravity="center" />
+    </LinearLayout>
+</LinearLayout>

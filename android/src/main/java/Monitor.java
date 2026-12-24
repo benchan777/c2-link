@@ -4,6 +4,7 @@ import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
+import android.widget.RemoteViews;
 import java.io.*;
 import java.util.*;
 import java.text.SimpleDateFormat;
@@ -314,11 +315,37 @@ public class Monitor extends Service {
  }
  boolean fresh(){return running&&phase==6&&!e.paused&&e.latest!=null&&!e.cut&&now()-last<=1500;}
  String status(){if(testing)return "Checking device recordings";return phase==6&&now()-last>1500?"Waiting for data":state;}
+ static String noticeDuration(long elapsed){
+  long t=Math.max(0,elapsed/1000);
+  if(t>=3600)return fmt("%dh%02dm%02ds",t/3600,t/60%60,t%60);
+  return t>=60?fmt("%dm%02ds",t/60,t%60):t+"s";
+ }
  Notification notice(){
-  String t=fresh()?fmt("%.4f V    %.4f A    %.3f W",e.latest.v[0],e.latest.v[1],e.latest.v[2]):status();
-  Totals x=e.recording?e.rec:e.all;
-  Notification.Builder builder=new Notification.Builder(this,"meter").setSmallIcon(R.drawable.bolt).setContentTitle(t)
-   .setContentText(e.recording?(e.paused?"Paused":"Manual")+fmt(" · %.5f Wh · %s",x.wh,duration(x.elapsed)):activityStatus());
+  Notification.Builder builder=new Notification.Builder(this,"meter").setSmallIcon(R.drawable.bolt);
+  boolean current=fresh();
+  boolean automatic=armed()&&gate.active&&gate.remaining==0&&!gate.failed;
+  if(current&&!testing&&(e.recording||automatic)){
+   // Only the expanded body is custom. Android owns the header, actions and compact view.
+   Totals session=e.recording?e.rec:e.all;
+   String mode=e.recording?"Manual":detecting()?"Recording":"Continuous";
+   String power=fmt("%.3f W",e.latest.v[2]);
+   String voltage=fmt("%.4f V",e.latest.v[0]);
+   String amps=fmt("%.4f A",e.latest.v[1]);
+   boolean saved=!e.recording&&archive.file!=null;
+   String energy=e.recording?fmt("%.5f Wh",session.wh):fmt("%.6f Wh",saved?archive.totals.wh:session.wh);
+   RemoteViews body=new RemoteViews(getPackageName(),R.layout.live_recording);
+   body.setTextViewText(R.id.live_power,power);
+   body.setTextViewText(R.id.live_energy,energy);
+   body.setContentDescription(R.id.live_energy,(saved?"Saved energy ":"Session energy ")+energy);
+   body.setTextViewText(R.id.live_voltage,voltage);
+   body.setTextViewText(R.id.live_current,amps);
+   builder.setShowWhen(false).setSubText(mode+" · "+noticeDuration(session.elapsed))
+    .setContentTitle(power).setContentText(voltage+" · "+amps+" · "+energy)
+    .setStyle(new Notification.DecoratedCustomViewStyle()).setCustomBigContentView(body);
+  }else{
+   builder.setContentTitle(current?fmt("%.4f V    %.4f A    %.3f W",e.latest.v[0],e.latest.v[1],e.latest.v[2]):status())
+    .setContentText(e.recording?(e.paused?"Paused":"Manual")+fmt(" · %.5f Wh · %s",e.rec.wh,duration(e.rec.elapsed)):activityStatus());
+  }
   if(e.paused||prefs.getBoolean("AdvancedRecording",false))
    builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,e.paused?"Resume":"Pause",PendingIntent.getService(this,5,
     new Intent(this,Monitor.class).setAction(e.paused?"resume":"pause"),PendingIntent.FLAG_IMMUTABLE)).build());
