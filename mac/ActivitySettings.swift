@@ -37,7 +37,7 @@ struct ActivityField:View {
         }
         return n<=maximum && (key != "Timeout" || n>0) ? n:nil
     }
-    func display(_ n:Double)->String{key=="Threshold" ? thresholdText(n):num(n,0)+"s"}
+    func display(_ n:Double)->String{key=="Threshold" ? thresholdText(n):num(n,0)+" s"}
     private func edit(){draft=String(format:"%.8g",value);editing=true}
     var body:some View{
         HStack(spacing:12){
@@ -86,6 +86,7 @@ struct ActivitySettings:View {
     var body:some View{
         let summary = enabled ? thresholdText(threshold)+" threshold · "+num(timeout,0)+" s idle" : "Continuous mode"
         SettingsSection(title:"Recording activity",icon:"waveform",summary:summary){
+            Text(enabled ? summary+" timeout" : summary).font(.callout.weight(.medium)).foregroundStyle(actionInk)
             HStack{
                 SettingTitle("Automatic idle detection",flag(1) ? "Stop manual recording to enable this option." : "Skip long pauses between sessions.")
                 SettingsInfo(title:"Automatic session reset",text:"With idle detection off, continuous local saving includes idle time when enabled in Storage. After an idle timeout, the recording is saved and live totals restart. Manual recording runs until you stop it.")
@@ -111,15 +112,15 @@ struct ActivitySettings:View {
             if enabled{
                 Divider()
                 ActivityField("Threshold","Activity threshold","Start above this power in either direction.",[0,0.01,0.05,0.1,0.2,0.5,1],0.1,30000)
-                ActivityField("Confirm","Start confirmation","Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
-                ActivityField("Timeout","Idle timeout","Shorter pauses stay in the session.",[1,15,30,60,120,300,600],120,3600)
+                ActivityField("Confirm","Start confirmation","How long power must exceed the threshold. Set to zero for an immediate start.",[0,1,2,3,5,10,30],3,300)
+                ActivityField("Timeout","Idle timeout","End the session after this much idle time. Shorter pauses stay in the session.",[1,15,30,60,120,300,600],120,3600)
                 Divider()
                 VStack(alignment:.leading,spacing:12){
-                    Label("Recording buffers",systemImage:"clock.arrow.circlepath").font(.headline)
-                    ActivityField("Before","Before activity","Keep readings before charging starts.",[0,2,5,10,15],5,600)
-                    ActivityField("After","After activity","Keep readings after charging stops.",[0,2,5,10,15],5,600)
+                    SettingsText("Recording buffers").font(.subheadline.weight(.semibold))
+                    ActivityField("Before","Before activity","Keep readings leading up to the first active sample.",[0,2,5,10,15],5,600)
+                    ActivityField("After","After activity","Keep readings after the last active sample.",[0,2,5,10,15],5,600)
                     if after>=timeout{Text("The idle timeout takes priority over the after buffer.").foregroundStyle(.orange)}
-                }.padding(12).background(TileInk.raised,in:RoundedRectangle(cornerRadius:12)).padding(.horizontal,-12)
+                }
                 Divider()
                 HStack{
                     SettingTitle("Discard idle-only recordings","Skip recordings that never reach confirmed activity.")
@@ -128,7 +129,7 @@ struct ActivitySettings:View {
                 }
             }
             Divider()
-            DisclosureGroup("Advanced recording"){
+            DisclosureGroup {
                 if flag(1) || flag(0) || flag(22){
                     HStack{
                         Toggle("Show manual controls and graph export",isOn:$advanced).labelsHidden().disabled(true)
@@ -148,7 +149,7 @@ struct ActivitySettings:View {
                         }
                     }
                 }
-            }
+            } label:{SettingsText("Advanced recording")}
         }
     }
 }

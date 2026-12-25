@@ -119,6 +119,27 @@ struct DevicePage:View {
         }
     }
 }
+struct SettingsSummary:View {
+    let title:String
+    let value:String
+    var body:some View {
+        switch title {
+        case "USB meters", "Diagnostics", "Connection":
+            TimelineView(.periodic(from:.now,by:1)){_ in
+                if title == "USB meters" {
+                    let meters = [c2usb() != 0 ? "C2 Pro":nil, KMModel.shared.routes.isEmpty ? nil:"KM003C"].compactMap{$0}
+                    Text(meters.isEmpty ? "Disconnected":meters.joined(separator:" + ")+" connected")
+                } else if title == "Diagnostics" {
+                    Text("Bluetooth · "+info(20))
+                } else {
+                    Text(value+" · "+num(c2metric(7,9),2)+" SPS")
+                }
+            }
+        default: Text(value)
+        }
+    }
+}
+
 struct Preferences:View {
     @AppStorage("lowCurrentA") var lowCurrent=0.0
     @State private var previousAlerts:(Double,Double)?
@@ -150,22 +171,18 @@ struct Preferences:View {
     }
     private func preference(_ title:String,_ hint:String,isOn:Binding<Bool>)->some View{
         HStack{
-            Text(title)
+            SettingsText(title)
             Spacer()
             Toggle(title,isOn:isOn).labelsHidden().accessibilityLabel(title).controlSize(.small)
         }.help(hint)
     }
     private var storage:some View{
-        SettingsSection(title:"Storage",icon:"internaldrive"){
+        SettingsSection(title:"Storage",icon:"internaldrive",summary:localUsage.isEmpty ? "Local recordings":localUsage){
             HStack{
                 SettingTitle("Recording previews",usage).help("Clearing previews keeps recordings and sync settings.")
-                    .task{
-                        usage=await PreviewCache.shared.usage()
-                        localUsage=await PreviewCache.shared.localUsage()
-                    }
                 Spacer()
                 Text(cacheStatus).font(.caption).foregroundStyle(TileInk.secondary)
-                Button("Clear Cache",action:clearPreviews).disabled(clearing)
+                Button("Clear Cache",action:clearPreviews).buttonStyle(SettingsActionStyle()).disabled(clearing)
                     .help("Previews will be rebuilt when you open Recordings.")
             }
             Divider()
@@ -182,12 +199,15 @@ struct Preferences:View {
                     let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
                     let folder=root.appendingPathComponent("C2 Link")
                     NSWorkspace.shared.open(FileManager.default.fileExists(atPath:folder.path) ? folder:root)
-                }
+                }.buttonStyle(SettingsActionStyle())
             }
+        }.task{
+            localUsage=await PreviewCache.shared.localUsage()
+            usage=await PreviewCache.shared.usage()
         }
     }
     private var connection:some View{
-        SettingsSection(title:"Connection",icon:"antenna.radiowaves.left.and.right",options:{
+        SettingsSection(title:"Connection",icon:"antenna.radiowaves.left.and.right",summary:noRetry ? "Manual reconnect":"Automatic reconnect",options:{
                 MoreActions(title:"Connection options"){
                 Button("Restore connection defaults"){
                     previousConnection=(manual,noRetry)
@@ -213,9 +233,13 @@ struct Preferences:View {
             }.help("Received rate uses up to five seconds of consecutive Bluetooth readings.")
         }
     }
+    private var alertSummary:String {
+        let active=[limit>0 ? "High power":nil,lowCurrent>0 ? "Low current":nil].compactMap{$0}
+        return active.isEmpty ? "Disabled":active.joined(separator:" · ")
+    }
     let search:SettingsSearch
     var body:some View {
-        VStack(alignment:.leading,spacing:10){
+        VStack(alignment:.leading,spacing:16){
             if !search.hasResults {
                 ContentUnavailableView.search(text:search.query)
             }
@@ -223,7 +247,7 @@ struct Preferences:View {
                 ActivitySettings()
                 NasPanel()
             }
-            SettingsSection(title:"Appearance",icon:"display"){
+            SettingsSection(title:"Appearance",icon:"display",summary:(appearance==1 ? "Light":appearance==2 ? "Dark":"System")+" · "+colorTheme.rawValue){
                 HStack(spacing:16){
                     SettingTitle("Mode","Contrast, transparency and motion follow macOS.")
                     Spacer()
@@ -250,7 +274,7 @@ struct Preferences:View {
                     KMDiagnostics()
                     Text("Imported recordings stay on the original meter.").font(.callout).foregroundStyle(TileInk.secondary)
                 }
-                SettingsSection(title:"Alerts",icon:"bell",options:{
+                SettingsSection(title:"Alerts",icon:"bell",summary:alertSummary,options:{
                         MoreActions(title:"Alert options"){
                         Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
                         if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent)=old;previousAlerts=nil}}
@@ -273,7 +297,7 @@ struct Preferences:View {
             }
             Group{
                 Diagnostics(includeUSB:false)
-                SettingsSection(title:"About",icon:"info.circle"){
+                SettingsSection(title:"About",icon:"info.circle",summary:Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String){
                     HStack{
                         SettingTitle("C2 Link","C2 Pro Bluetooth monitoring and USB imports from C2 Pro and KM003C.")
                         Spacer()

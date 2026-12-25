@@ -58,7 +58,7 @@ struct DisconnectPreference:View {
     var body:some View{
         VStack(alignment:.leading,spacing:6){
             HStack{
-                Text("Notify on unexpected disconnect")
+                SettingsText("Notify on unexpected disconnect")
                 Spacer()
                 Toggle("Notify on unexpected disconnect",isOn:Binding(get:{enabled},set:change))
                     .labelsHidden().controlSize(.small).disabled(requesting)

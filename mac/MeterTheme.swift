@@ -121,12 +121,26 @@ extension EnvironmentValues {
     set { self[ThemeKey.self] = newValue }
   }
 }
+private struct SettingsScope:EnvironmentKey { static let defaultValue=false }
+private extension EnvironmentValues {
+    var insideSettings:Bool {
+        get { self[SettingsScope.self] }
+        set { self[SettingsScope.self]=newValue }
+    }
+}
 enum TileInk: ShapeStyle {
   case primary, secondary, raised, header
   func resolve(in env:EnvironmentValues) -> some ShapeStyle {
     let palette = paletteFor(env.meterTheme)
     let dark = env.colorScheme == .dark
     let standard = dark && env.colorSchemeContrast != .increased
+    if standard && env.insideSettings && env.meterTheme == .neutral {
+      switch self {
+      case .primary: return AnyShapeStyle(Midnight.rgb(0xE6EBF0))
+      case .secondary: return AnyShapeStyle(Midnight.rgb(0xA5B2C0))
+      default: break
+      }
+    }
     switch self {
     case .primary: return standard ? AnyShapeStyle(palette.label) : AnyShapeStyle(Color.primary)
     case .secondary:
@@ -303,26 +317,51 @@ struct MoreActions<Content: View>: View {
   }
 }
 
+struct SettingsText:View {
+    let label:String
+    init(_ label:String){ self.label=label }
+    @Environment(\.settingsSearch) private var search
+    private var marked:AttributedString {
+        var result=AttributedString(label)
+        for match in search.highlights(in:label) {
+            if let range=Range(match,in:result) {
+                result[range].backgroundColor=actionInk.opacity(0.24)
+                result[range].underlineStyle = .single
+            }
+        }
+        return result
+    }
+    var body:some View { Text(marked) }
+}
+
 struct SettingsSection<Content:View>:View {
     let title:String
     let icon:String
     @ViewBuilder let content:()->Content
     @AppStorage private var expanded:Bool
     @Environment(\.settingsSearch) private var search
+    @State private var hovered=false
     @State private var collapsedQuery:String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var titleColor:Color {
+        colorTheme == .neutral && scheme == .dark && contrast == .standard ? Midnight.rgb(0xF2F4F7):headingInk
+    }
     private var summary:String?
     private var options:AnyView?
     private var showing:Bool { search.active ? collapsedQuery != search.query : expanded }
-    init<Options:View>(title:String,icon:String,@ViewBuilder options:()->Options,@ViewBuilder content:@escaping ()->Content){
-        self.init(title:title,icon:icon,content:content)
+    init<Options:View>(title:String,icon:String,summary:String,@ViewBuilder options:()->Options,@ViewBuilder content:@escaping ()->Content){
+        self.init(title:title,icon:icon,summary:summary,content:content)
         self.options=AnyView(options())
     }
     init(title:String,icon:String,summary:String?=nil,@ViewBuilder content:@escaping ()->Content){
         self.title=title;self.icon=icon;self.content=content;self.summary=summary
-        _expanded=AppStorage(wrappedValue:true,"settings.expanded."+title)
+        _expanded=AppStorage(wrappedValue:true,SettingsSearch.expansionKey(title))
     }
     var body:some View {
-        if search.matches(title) { section }
+        if search.matches(title) {
+            section.onChange(of:search.query){collapsedQuery=nil}
+        }
     }
     private var section:some View {
         VStack(alignment:.leading,spacing:12){
@@ -333,18 +372,21 @@ struct SettingsSection<Content:View>:View {
             }label:{
                 HStack{
                     Label {
-                        Text(title).font(.system(size:13,weight:.bold)).foregroundStyle(headingInk)
+                        SettingsText(title).font(.headline).foregroundStyle(titleColor)
                     } icon:{
                         Image(systemName:icon).font(.system(size:14)).foregroundStyle(actionInk).frame(width:18)
                     }
                     Spacer()
-                    if let summary{Text(summary).font(.callout).foregroundStyle(TileInk.secondary)}else if !showing{
-                        Text(["Storage":"Recordings and previews","Connection":"Launch and reconnect","Appearance":colorTheme.rawValue,"Recording activity":"Timing and buffers","Recording sync":"Synology","Diagnostics":"Logs and reports","Alerts":"Power and current"][title] ?? "Show details").font(.caption).foregroundStyle(TileInk.secondary)
+                    if !showing {
+                        SettingsSummary(title:title,value:summary ?? "")
+                            .font(.callout).foregroundStyle(TileInk.secondary).lineLimit(1)
                     }
                     if options != nil{Color.clear.frame(width:38,height:24)}
                     Image(systemName:showing ? "chevron.down":"chevron.right").font(.system(size:11,weight:.semibold)).foregroundStyle(TileInk.secondary).frame(width:16,height:16)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(showing ? "Expanded":"Collapsed")
+            .background(RoundedRectangle(cornerRadius:7).fill(actionInk.opacity(hovered ? 0.08:0)).padding(-5))
+            .onHover{hovered=$0}
             .overlay(alignment:.trailing){
                 if let options{options.padding(.trailing,24)}
             }
@@ -354,8 +396,10 @@ struct SettingsSection<Content:View>:View {
                 VStack(alignment:.leading,spacing:12){content()}
             }
         }
-        .font(.system(size:13))
-        .modifier(CardSurface(tint:.clear,verticalPadding:16,horizontalPadding:16))
+        .font(.body)
+        .foregroundStyle(TileInk.primary)
+        .environment(\.insideSettings,true)
+        .modifier(CardSurface(tint:.clear,verticalPadding:18))
     }
 }
 
@@ -365,10 +409,20 @@ struct SettingTitle:View {
     init(_ label:String,_ detail:String){self.label=label;self.detail=detail}
     var body:some View{
         VStack(alignment:.leading,spacing:3){
-            Text(label)
-            Text(detail).font(.system(size:12)).foregroundStyle(TileInk.secondary)
+            SettingsText(label)
+            SettingsText(detail).font(.callout).foregroundStyle(TileInk.secondary)
                 .fixedSize(horizontal:false,vertical:true)
         }.accessibilityElement(children:.combine)
+    }
+}
+
+struct SettingsActionStyle:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View{
+        configuration.label.padding(.horizontal,12).frame(minHeight:24)
+            .foregroundStyle(actionInk)
+            .background(actionInk.opacity(configuration.isPressed ? 0.18:0.08),in:RoundedRectangle(cornerRadius:6))
+            .opacity(enabled ? 1:0.55)
     }
 }
 

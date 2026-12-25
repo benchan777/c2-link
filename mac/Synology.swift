@@ -319,7 +319,8 @@ struct NasPanel:View {
     @State private var otp=""
     @State private var preview=""
     @State private var cleanup=false
-    @State private var expanded=false
+    // Keep previously revealed account information behind the disclosure on reopening.
+    @State private var expanded=(UserDefaults.standard.object(forKey:"c2nas.hideDetails") as? Bool) ?? true
     @AppStorage("c2nas.hideDetails") private var hideDetails=true
     @State private var turningOff=false
     private var syncInfo:some View{
@@ -329,13 +330,19 @@ struct NasPanel:View {
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
             if expanded{
-            DisclosureGroup("Connection details",isExpanded:Binding(get:{!hideDetails},set:{hideDetails = !$0})){
+            Toggle(isOn:$hideDetails){SettingsText("Hide connection details")}.controlSize(.small)
+            if !hideDetails {
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}
                 GridRow{Text("Folder").foregroundStyle(TileInk.secondary);Text(t.folder)}
                 GridRow{Text("DSM account").foregroundStyle(TileInk.secondary);Text(t.user)}
 
             }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,7)
+            }
+            HStack(spacing:20){
+                SettingsText("Last synced").foregroundStyle(TileInk.secondary)
+                Text(sync.last.map{syncTimestamp($0)} ?? "Never")
+                Spacer()
             }
             if !sync.recent.isEmpty{
                 DisclosureGroup("Recent syncs on this Mac"){
@@ -347,8 +354,8 @@ struct NasPanel:View {
             }
         }label:{
             HStack{
-                Text("Synology File Station").bold()
-                if let last=sync.last{Text("Last synced "+syncTimestamp(last)).foregroundStyle(TileInk.secondary)}
+                SettingsText("Synology File Station")
+                if !expanded,let last=sync.last{Text("Last synced "+syncTimestamp(last)).foregroundStyle(TileInk.secondary)}
                 Spacer()
                 if sync.current && !sync.busy{
                     Label("Up to date",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)
@@ -362,9 +369,9 @@ struct NasPanel:View {
             Divider()
             HStack{
                 VStack(alignment:.leading,spacing:4){
-                    Text("Automatic sync").bold()
+                    SettingsText("Automatic sync").bold()
                     HStack(spacing:6){
-                        Text("Automatically sync recordings, names and deletions.").font(.system(size:12)).foregroundStyle(TileInk.secondary)
+                        SettingsText("Automatically sync recordings, names and deletions.").font(.callout).foregroundStyle(TileInk.secondary)
                         syncInfo
                     }
                 }
@@ -373,16 +380,15 @@ struct NasPanel:View {
             }
             HStack(spacing:8){
                 Button("Sync now",systemImage:"arrow.triangle.2.circlepath"){sync.run()}.buttonStyle(.borderedProminent)
-                MoreActions(title:"More sync options"){
-                    Button("Sign in again…"){credentials=true}
-                    Button("Clean up NAS metadata…"){cleanup=true}
-                    Divider()
-                    Button("Turn off sync…",role:.destructive){turningOff=true}
-                }
+                Button("Clean up NAS metadata…"){cleanup=true}.buttonStyle(SettingsActionStyle())
+                Button("Turn off sync…"){turningOff=true}.buttonStyle(SettingsActionStyle())
                 .confirmationDialog("Turn off sync and remove saved credentials from this Mac?",isPresented:$turningOff){
                     Button("Turn off sync",role:.destructive){sync.disconnect()}
                     Button("Cancel",role:.cancel){}
                 }message:{Text("Recordings on the Mac and NAS will be kept.")}
+                MoreActions(title:"More sync options"){
+                    Button("Sign in again…"){credentials=true}
+                }
             }.disabled(sync.busy || sync.editingLibrary)
             .confirmationDialog("Consolidate deletion history and remove obsolete title revisions?",isPresented:$cleanup){Button("Clean up"){sync.run(cleanup:true)}}
             .sheet(isPresented:$credentials,onDismiss:{password="";otp=""}){
@@ -403,8 +409,14 @@ struct NasPanel:View {
             }
         }
     }
+    private var summary:String {
+        if sync.busy {return "Syncing…"}
+        guard sync.target != nil else{return "Off"}
+        let mode=sync.automatic ? "Automatic":"Manual"
+        return mode+" · "+(sync.current ? "Up to date":sync.status)
+    }
     var body:some View{
-        SettingsSection(title:"Recording sync",icon:"externaldrive.connected.to.line.below"){
+        SettingsSection(title:"Recording sync",icon:"externaldrive.connected.to.line.below",summary:summary){
             if let t=sync.target{
                 controls(t)
             } else {

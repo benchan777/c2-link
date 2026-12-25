@@ -189,6 +189,7 @@ struct Workspace:View{
     @Environment(\.colorScheme) var scheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var query=""
+    @FocusState private var searchingSettings:Bool
     @State var settingsPosition=ScrollPosition(edge:.top)
     @State var showUSB=false
     @State var showConnection=false
@@ -290,20 +291,29 @@ struct Workspace:View{
             case 3:
                 VStack(spacing:8){
                     HStack{
-                        Image(systemName:"magnifyingglass").foregroundStyle(TileInk.secondary)
+                        Button("Search settings",systemImage:"magnifyingglass"){searchingSettings=true}
+                            .labelStyle(.iconOnly).buttonStyle(.plain).keyboardShortcut("f")
+                            .help("Search settings (⌘F)").foregroundStyle(TileInk.secondary)
                         TextField("Search settings",text:$query).textFieldStyle(.plain)
+                            .focused($searchingSettings)
                             .onExitCommand{query=""}
                         if !query.isEmpty{
                             Button("Clear search",systemImage:"xmark.circle.fill"){query=""}
                                 .labelStyle(.iconOnly).buttonStyle(.plain)
                         }
+                        Divider().frame(height:16)
+                        HStack(spacing:8) {
+                            Button("Expand All"){SettingsSearch.setAll(true)}
+                            Button("Collapse All"){SettingsSearch.setAll(false)}
+                        }.buttonStyle(SettingsActionStyle())
+                        .disabled(!query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     }.padding(10).background(TileInk.raised,in:RoundedRectangle(cornerRadius:10))
                         .padding(.horizontal,12).padding(.top,8)
                     ScrollView{
                         Preferences(search:SettingsSearch(query:query.trimmingCharacters(in:.whitespacesAndNewlines)))
                     }.scrollPosition($settingsPosition)
                      .onChange(of:query){settingsPosition.scrollTo(edge:.top)}
-                }.frame(maxWidth:920)
+                }.frame(maxWidth:.infinity)
             case 4:ScrollView{Diagnostics().padding(12)}
             default:MonitorPage()
             }
