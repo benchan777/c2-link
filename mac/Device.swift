@@ -130,9 +130,9 @@ struct SettingsSummary:View {
                     let meters = [c2usb() != 0 ? "C2 Pro":nil, KMModel.shared.routes.isEmpty ? nil:"KM003C"].compactMap{$0}
                     Text(meters.isEmpty ? "Disconnected":meters.joined(separator:" + ")+" connected")
                 } else if title == "Diagnostics" {
-                    Text("Bluetooth · "+info(20))
+                    Text("Bluetooth · "+diagnosticTitle(info(20),detail:info(4)))
                 } else {
-                    Text(value+" · "+num(c2metric(7,9),2)+" SPS")
+                    Text(value+" · "+requestedRate(c2metric(7,9)))
                 }
             }
         default: Text(value)
@@ -140,9 +140,36 @@ struct SettingsSummary:View {
     }
 }
 
+private struct AlertThresholdRow:View {
+    let title:String
+    let hint:String
+    @Binding var active:Double
+    @Binding var saved:Double
+    private var threshold:AlertThreshold { AlertThreshold(active:active,saved:saved) }
+    private func update(_ change:(inout AlertThreshold)->Void){
+        var value=threshold
+        change(&value)
+        saved=value.saved
+        active=value.active
+    }
+    var body:some View {
+        HStack(spacing:12){
+            SettingTitle(title,hint)
+            Spacer()
+            TextField(title,value:Binding(get:{threshold.displayed},set:{n in update{$0.edit(n)}}),format:.number)
+                .frame(width:116).accessibilityLabel(title+" threshold")
+                .help("Enter a positive threshold. Zero turns the alert off. The switch restores the last positive value.")
+            Toggle(title,isOn:Binding(get:{threshold.enabled},set:{on in update{$0.setEnabled(on)}}))
+                .labelsHidden().controlSize(.small).accessibilityLabel(title+" alert")
+        }
+    }
+}
+
 struct Preferences:View {
     @AppStorage("lowCurrentA") var lowCurrent=0.0
-    @State private var previousAlerts:(Double,Double)?
+    @AppStorage("savedLimitW") private var savedPower=20.0
+    @AppStorage("savedLowCurrentA") private var savedCurrent=0.1
+    @State private var previousAlerts:(Double,Double,Double,Double)?
     @State private var previousConnection:(Bool,Bool)?
     private func connectionPolicy(_ launchDisabled:Bool,_ retryDisabled:Bool){
         if manual != launchDisabled{c2action(102)}
@@ -156,7 +183,7 @@ struct Preferences:View {
     @AppStorage("Appearance") var appearance=0
     @State private var clearing=false
     @State private var cacheStatus=""
-    @State private var usage=""
+    @State private var usage:String?
     @State private var localUsage=""
 
     private func clearPreviews(){
@@ -179,10 +206,10 @@ struct Preferences:View {
     private var storage:some View{
         SettingsSection(title:"Storage",icon:"internaldrive",summary:localUsage.isEmpty ? "Local recordings":localUsage){
             HStack{
-                SettingTitle("Recording previews",usage).help("Clearing previews keeps recordings and sync settings.")
+                SettingTitle("Recording previews",usage ?? "No cached previews").help("Clearing previews keeps recordings and sync settings.")
                 Spacer()
                 Text(cacheStatus).font(.caption).foregroundStyle(TileInk.secondary)
-                Button("Clear Cache",action:clearPreviews).buttonStyle(SettingsActionStyle()).disabled(clearing)
+                Button("Clear Cache",action:clearPreviews).buttonStyle(SettingsActionStyle()).disabled(clearing || usage==nil)
                     .help("Previews will be rebuilt when you open Recordings.")
             }
             Divider()
@@ -226,7 +253,7 @@ struct Preferences:View {
             Divider()
             HStack{
                 TimelineView(.periodic(from:.now,by:1)){_ in
-                    SettingTitle("Sample rate",number(c2metric(7,9),2)+" SPS requested · "+receivedRateText())
+                    SettingTitle("Sample rate",requestedRate(c2metric(7,9))+" requested · "+receivedRateText())
                 }
                 Spacer()
                 RatePicker()
@@ -276,23 +303,16 @@ struct Preferences:View {
                 }
                 SettingsSection(title:"Alerts",icon:"bell",summary:alertSummary,options:{
                         MoreActions(title:"Alert options"){
-                        Button("Restore alert defaults"){previousAlerts=(limit,lowCurrent);limit=0;lowCurrent=0}
-                        if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent)=old;previousAlerts=nil}}
+                        Button("Restore alert defaults"){
+                            previousAlerts=(limit,lowCurrent,savedPower,savedCurrent)
+                            limit=0;lowCurrent=0;savedPower=20;savedCurrent=0.1
+                        }
+                        if let old=previousAlerts{Button("Undo alert reset"){(limit,lowCurrent,savedPower,savedCurrent)=old;previousAlerts=nil}}
                     }
                 }){
-                    HStack{
-                        SettingTitle("High power (W)","Play a sound at this limit. Set to zero to turn off.")
-                        Spacer()
-                        TextField("Watts",value:$limit,format:.number).frame(width:116)
-                            .onChange(of:limit){_,v in if !v.isFinite || v<0{limit=0}}
-                    }
+                    AlertThresholdRow(title:"High power (W)",hint:"When enabled, play a sound at or above this power.",active:$limit,saved:$savedPower)
                     Divider()
-                    HStack{
-                        SettingTitle("Low current (A)","Play a sound when current magnitude falls below this limit. Zero turns it off.")
-                        Spacer()
-                        TextField("Amps",value:$lowCurrent,format:.number).frame(width:116)
-                            .onChange(of:lowCurrent){_,v in if !v.isFinite || v<0{lowCurrent=0}}
-                    }
+                    AlertThresholdRow(title:"Low current (A)",hint:"When enabled, play a sound below this current magnitude.",active:$lowCurrent,saved:$savedCurrent)
                 }
             }
             Group{

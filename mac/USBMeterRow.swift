@@ -26,6 +26,10 @@ struct USBMeterRow:View {
                     Text(meter.rawValue).font(.headline)
                     Text(inventory.summary).font(.callout)
                         .foregroundStyle(inventory.connected ? Ink.efficiency:Color.secondary)
+                    if !inventory.connected {
+                        Text(meter == .km ? "Connect the HID/PC port with a USB data cable.":"Connect the PC port with a USB data cable.")
+                            .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
                 }
                 Spacer(minLength:8)
                 if inventory.connected{
@@ -33,9 +37,6 @@ struct USBMeterRow:View {
                         dismissMenu()
                         desk.openImport(meter)
                     }.fixedSize().accessibilityLabel("Import recordings from "+meter.rawValue)
-                }else{
-                    Text(meter == .km ? "Connect the HID/PC port with a USB data cable.":"Connect the PC port with a USB data cable.")
-                        .font(.callout).foregroundStyle(TileInk.secondary)
                 }
             }
         }

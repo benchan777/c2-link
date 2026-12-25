@@ -20,7 +20,11 @@ import Foundation
         precondition(rate(.nan,compact:true)=="Measuring…")
         precondition(rate(.nan,"Delayed")=="Readings delayed")
         precondition(rate(1,paused:true)=="Paused")
-        precondition(rate(1,"Disconnected")=="Disconnected")
+        precondition(rate(1,"Disconnected")=="Waiting for connection")
+        precondition(rate(1,"Disconnected",compact:true)=="Disconnected")
+        precondition(rateDescription(0,paused:false,live:false,status:"Failed",compact:false)=="Waiting for connection")
+        precondition(requestedRate(1)=="1 SPS")
+        precondition(requestedRate(3.33)==number(3.33,2)+" SPS")
         print("Reading precision and connected, waiting, delayed, paused and disconnected rate labels passed")
     }
 }

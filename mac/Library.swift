@@ -284,13 +284,14 @@ struct SessionPreview:View {
 actor PreviewCache{
     static let shared=PreviewCache()
     private var entries=[String:Recording]()
-    func usage()->String{
+    func usage()->String?{
+        guard !entries.isEmpty else{return nil}
         var bytes=0
         for row in entries.values{
             bytes += (row.watts.count+row.ticks.count+row.voltage.count+row.current.count)*MemoryLayout<Double>.stride
         }
         let size=ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.memory)
-        return "\(entries.count) cached previews · \(size) of sample data"
+        return "\(entries.count) cached "+(entries.count == 1 ? "preview":"previews")+" · "+size+" of sample data"
     }
     func localUsage()->String{
         let paths=Set(UserDefaults.standard.stringArray(forKey:"C2RecentCSV") ?? [])

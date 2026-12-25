@@ -190,6 +190,7 @@ struct Workspace:View{
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var query=""
     @FocusState private var searchingSettings:Bool
+    @State private var settingsWidth:CGFloat?
     @State var settingsPosition=ScrollPosition(edge:.top)
     @State var showUSB=false
     @State var showConnection=false
@@ -289,7 +290,7 @@ struct Workspace:View{
             case 1:ScrollView{DevicePage(requested:$desk.importMeter){desk.go(desk.storageOrigin)}}
             case 2:Library()
             case 3:
-                VStack(spacing:8){
+                VStack(alignment:.leading,spacing:2){
                     HStack{
                         Button("Search settings",systemImage:"magnifyingglass"){searchingSettings=true}
                             .labelStyle(.iconOnly).buttonStyle(.plain).keyboardShortcut("f")
@@ -309,8 +310,10 @@ struct Workspace:View{
                         .disabled(!query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     }.padding(10).background(TileInk.raised,in:RoundedRectangle(cornerRadius:10))
                         .padding(.horizontal,12).padding(.top,8)
+                        .frame(maxWidth:settingsWidth)
                     ScrollView{
                         Preferences(search:SettingsSearch(query:query.trimmingCharacters(in:.whitespacesAndNewlines)))
+                            .onGeometryChange(for:CGFloat.self){$0.size.width}action:{settingsWidth=$0}
                     }.scrollPosition($settingsPosition)
                      .onChange(of:query){settingsPosition.scrollTo(edge:.top)}
                 }.frame(maxWidth:.infinity)
@@ -358,8 +361,11 @@ struct Diagnostics:View{
     @State private var frozen:String?
     @State private var filter=LogFilter.all
     @State private var wrap=true
+    @State private var logExpanded=true
+    @State private var logHeight:CGFloat=60
     private func preview(_ lines:String)->some View{
         let rows=lines.split(separator:"\n").map(LogPreviewRow.init).filter{filter == .all || $0.category==filter}
+        let showSignal=rows.contains{$0.hasSignal}
         return ScrollView(wrap ? .vertical:[.horizontal,.vertical]){
             VStack(alignment:.leading,spacing:5){
                 if rows.isEmpty{Text(lines.isEmpty ? "Waiting for Bluetooth events…":"No matches in the latest 80 events.")}
@@ -367,14 +373,49 @@ struct Diagnostics:View{
                     let row=rows[i]
                     HStack(alignment:.top,spacing:12){
                         Text(row.elapsed).frame(minWidth:86,alignment:.leading)
-                        Text(row.signal).frame(width:194,alignment:.leading)
+                        if showSignal{Text(row.hasSignal ? row.signal:"—").frame(width:194,alignment:.leading)}
                         Text(row.event).fontWeight(row.category == .all ? .regular:.semibold)
                             .fixedSize(horizontal:!wrap,vertical:true)
                     }
                 }
             }.font(.system(size:12,design:.monospaced)).foregroundStyle(TileInk.primary)
              .textSelection(.enabled).padding(8).frame(maxWidth:.infinity,alignment:.leading)
-        }.frame(height:190).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:8))
+             .onGeometryChange(for:CGFloat.self){min(190,max(44,$0.size.height.rounded(.up)+16))}action:{logHeight=$0}
+        }.frame(height:logHeight).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:8))
+    }
+    private var bluetoothLog:some View {
+        DisclosureGroup(isExpanded:$logExpanded){
+            VStack(alignment:.leading,spacing:10){
+                if logExpanded{
+                    let counters=info(26).split(separator:"\n")
+                    HStack(alignment:.top,spacing:24){
+                        ForEach(counters.indices,id:\.self){i in
+                            VStack(alignment:.leading,spacing:3){
+                                Text(i==0 ? "Activity":"Interruptions and errors").font(.caption.bold()).foregroundStyle(TileInk.secondary)
+                                Text(String(counters[i])).monospacedDigit().fixedSize(horizontal:false,vertical:true)
+                            }
+                        }
+                        Spacer(minLength:0)
+                    }
+                    HStack{
+                        Picker("Events",selection:$filter){
+                            ForEach(LogFilter.allCases,id:\.self){item in Text(item.rawValue).tag(item)}
+                        }.pickerStyle(.segmented).frame(width:300)
+                        Spacer()
+                        Toggle("Wrap lines",isOn:$wrap).toggleStyle(.checkbox)
+                        Button(frozen == nil ? "Freeze view":"Resume view"){
+                            frozen=frozen == nil ? info(27):nil
+                        }.help("Only freezes the preview. Logging and exports continue.")
+                        Button("Clear log"){c2action(120);frozen=nil;feedback="Log cleared"}
+                    }
+                    preview(frozen ?? info(27))
+                    Text("Newest first · Preview shows up to 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
+                        .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
+                }
+            }.padding(.top,8)
+        }label:{
+            SettingsText(frozen == nil ? "Bluetooth log":"Bluetooth log · Frozen").bold()
+        }.card(verticalPadding:12)
     }
     private func saveReport(){
         let snapshot=info(28)
@@ -393,9 +434,11 @@ struct Diagnostics:View{
             DisclosureGroup("Connection log and checks",isExpanded:$expanded){
                 TimelineView(.periodic(from:.now,by:1)){_ in
                     VStack(alignment:.leading,spacing:10){
+                        let state=info(20), detail=info(4), signal=info(5)
                         HStack{
-                            Text(info(20)).bold()
-                            Text(info(5)).foregroundStyle(TileInk.secondary)
+                            if state=="Failed"{Circle().fill(.red).frame(width:8,height:8)}
+                            Text(diagnosticTitle(state,detail:detail)).bold()
+                            if signal.contains("dBm"){Text(signal).foregroundStyle(TileInk.secondary)}
                             Spacer()
                             Button("Copy report"){
                                 let report=info(28)
@@ -404,30 +447,10 @@ struct Diagnostics:View{
                             }.buttonStyle(.borderedProminent)
                             Button("Save report…"){saveReport()}
                         }
-                        Text(info(4))
-                        Text(info(25)).foregroundStyle(TileInk.secondary)
-                        VStack(alignment:.leading,spacing:8){
-                            HStack{
-                                Text("Bluetooth log").bold()
-                                Spacer()
-                                Button(frozen == nil ? "Freeze view":"Resume view"){
-                                    frozen=frozen == nil ? info(27):nil
-                                }.help("Only freezes the preview. Logging and exports continue.")
-                                Button("Clear log"){c2action(120);frozen=nil;feedback="Log cleared"}
-                            }
-                            Text(info(26)).monospacedDigit()
-                            HStack{
-                                Picker("Events",selection:$filter){
-                                    ForEach(LogFilter.allCases,id:\.self){item in Text(item.rawValue).tag(item)}
-                                }.pickerStyle(.segmented).frame(width:300)
-                                Spacer()
-                                Toggle("Wrap lines",isOn:$wrap).toggleStyle(.checkbox)
-                            }
-                            preview(frozen ?? info(27))
-                        }.card(verticalPadding:12)
+                        Text(state=="Failed" && detail.hasPrefix("Connection timed out. ") ? String(detail.dropFirst("Connection timed out. ".count)):detail)
+                        Text(info(25)).monospacedDigit().foregroundStyle(TileInk.secondary)
+                        bluetoothLog
                         if !feedback.isEmpty{Text(feedback).foregroundStyle(actionInk)}
-                        Text("Newest first · Preview shows 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
-                            .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
                     }.padding(.top,8)
                 }
             }

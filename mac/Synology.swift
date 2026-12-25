@@ -330,7 +330,11 @@ struct NasPanel:View {
     private func details(_ t:Destination)->some View{
         DisclosureGroup(isExpanded:$expanded){
             if expanded{
-            Toggle(isOn:$hideDetails){SettingsText("Hide connection details")}.controlSize(.small)
+            HStack {
+                SettingsText("Hide connection details")
+                Spacer()
+                Toggle("Hide connection details",isOn:$hideDetails).labelsHidden().controlSize(.small)
+            }.frame(maxWidth:.infinity)
             if !hideDetails {
             Grid(alignment:.leading,horizontalSpacing:24,verticalSpacing:7){
                 GridRow{Text("Server").foregroundStyle(TileInk.secondary);Text(t.ip+":"+t.port)}

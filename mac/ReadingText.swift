@@ -5,9 +5,17 @@ func number(_ x: Double?, _ places: Int = 1) -> String {
   return x.formatted(.number.precision(.fractionLength(places)))
 }
 
+func requestedRate(_ rate:Double)->String {
+    guard rate.isFinite else{return "—"}
+    return rate.formatted(.number.precision(.fractionLength(0...2)))+" SPS"
+}
+
 func rateDescription(_ sps:Double,paused:Bool,live:Bool,status:String,compact:Bool)->String{
     if paused{return "Paused"}
-    guard live else{return status}
+    guard live else{
+        if !compact && (status=="Failed" || status=="Disconnected"){return "Waiting for connection"}
+        return status
+    }
     if sps.isFinite && sps>0{return number(sps,2)+(compact ? " SPS":" SPS received")}
     if status=="Delayed"{return "Readings delayed"}
     return compact ? "Measuring…":"Waiting for consecutive readings"

@@ -67,7 +67,13 @@ enum LogFilter:String,CaseIterable {
     }
 }
 
+func diagnosticTitle(_ state:String,detail:String)->String {
+    guard state=="Failed" else{return state}
+    return detail.hasPrefix("Connection timed out.") ? "Connection timed out":"Connection failed"
+}
+
 struct LogPreviewRow {
+    var hasSignal:Bool { !signal.isEmpty && signal != "signal unavailable" }
     let elapsed:String,signal:String,event:String
     let category:LogFilter
     init(_ line:Substring){
@@ -78,5 +84,23 @@ struct LogPreviewRow {
         signal=rest.prefix(while:{!$0.isEmpty}).joined(separator:" ")
         event=rest.drop(while:{!$0.isEmpty}).drop(while:{$0.isEmpty}).joined(separator:" ")
         category=LogFilter.category(event)
+    }
+}
+
+// Keep the alarm engine's existing convention: only positive active limits fire.
+struct AlertThreshold {
+    var active:Double
+    var saved:Double
+    var enabled:Bool { active.isFinite && active>0 }
+    var displayed:Double { enabled ? active:saved }
+    mutating func setEnabled(_ on:Bool){
+        if enabled {saved=active}
+        active=on ? saved:0
+    }
+    mutating func edit(_ value:Double){
+        guard value.isFinite,value>=0 else{return}
+        if value==0 {setEnabled(false);return}
+        if enabled {active=value}
+        saved=value
     }
 }
