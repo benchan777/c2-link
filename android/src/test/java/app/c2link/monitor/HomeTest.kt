@@ -337,6 +337,9 @@ class HomeTest {
         kotlinx.coroutines.runBlocking{
             val batch=listOf(DeleteRequest(a),DeleteRequest(b))
             batch.forEach{it.capture()}
+            assertEquals(id,batch.first().id)
+            assertEquals(b,batch.first().peer)
+            assertEquals(a,batch.last().peer)
             assertNotNull(removeConfirmed(h,batch))
             assertNotNull(removeConfirmed(h,batch.takeLast(1),true))
             assertTrue(a.exists() && b.exists())

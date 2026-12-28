@@ -56,7 +56,7 @@ internal class DeleteRequest(val file:File){
         }
     }
     fun blocked(h:Home):String?=when{
-        !checked || id!=Synology.recordingId(file)->"Library changed. Review before removing."
+        !checked || id!=h.prefs.getString("sync:"+file.name,null) || id!=Synology.recordingId(file)->"Library changed. Review before removing."
         account!=Synology.target->"Sync account changed. Reopen the confirmation."
         Synology.busy->"Wait for synchronization to finish."
         h.isOpen(file)->"Finish the active recording first."

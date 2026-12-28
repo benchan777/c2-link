@@ -165,7 +165,7 @@ internal object Synology {
         }
     }
     fun start(c:Context){
-        if(::context.isInitialized)return
+        if(::context.isInitialized && context===c.applicationContext)return
         context=c.applicationContext
         restoreAccount(prefs)
         runCatching{
