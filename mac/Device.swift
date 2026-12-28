@@ -5,7 +5,7 @@ import SwiftUI
 public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
     let data=Data(bytes:bytes,count:Int(length))
     let store=CsvStore(),nas=Synology.shared
-    let files=store.recent
+    let files=store.recent,verifyOnly=c2flag(27)==1
     guard !nas.busy,!nas.editingLibrary else{
         c2archiveDone(nil,"Library busy. Retry after sync finishes.")
         return
@@ -16,7 +16,7 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
         do{
             let result=try await Task.detached(priority:.userInitiated){
                 let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link/Recordings")
-                return try SlotArchive.resolve(data,slot:slot,paths:files,directory:dir)
+                return try SlotArchive.resolve(data,slot:slot,paths:files,directory:dir,verifyOnly:verifyOnly)
             }.value
             let path=result.path,prefs=store.prefs
             guard files==store.recent,!CsvStore.active(path),CsvStore.stamp(path)==result.stamp else{
@@ -40,6 +40,11 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
 private struct SlotCard:View {
     @EnvironmentObject private var desk:Desk
     let slot:Int32,count:Double,duration:String,busy:Bool
+    let imports:[Recording]
+    private func badge(_ text:String,_ icon:String,_ tint:Color)->some View{
+        Label(text,systemImage:icon).font(.callout.weight(.medium)).foregroundStyle(tint)
+            .padding(.horizontal,9).padding(.vertical,4).background(tint.opacity(0.12),in:Capsule())
+    }
     @State private var review=false
     @State private var details=false
     @State private var alertText=""
@@ -66,6 +71,7 @@ private struct SlotCard:View {
         let available=listed && revision==stamp
         let saved=available && same
         let changed=listed && !same
+        let candidate=imports.first{$0.slotCandidate(samples:Int(count),period:c2device(slot,1),wh:c2device(slot,2),mah:c2device(slot,3))}
         let working=busy && c2flag(24)==number
         VStack(alignment:.leading,spacing:10){
             HStack{
@@ -73,21 +79,25 @@ private struct SlotCard:View {
                 if count==0{Label("Empty",systemImage:"tray").foregroundStyle(TileInk.secondary)}
                 Spacer()
                 if count>0 && !working{
-                    if saved{Label("Previously imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency)}
-                    else if changed{Text("Slot changed").foregroundStyle(actionInk)}
-                    else if same && revision==nil{Text("Local copy missing").foregroundStyle(actionInk)}
-                    else if same{Text("Local copy changed").foregroundStyle(actionInk)}
-                    else{Text("Ready to import").foregroundStyle(TileInk.secondary)}
+                    if saved{badge("Already imported","checkmark.circle.fill",Ink.efficiency)}
+                    else if same && revision==nil{badge("Local copy missing","exclamationmark.circle",.red)}
+                    else if same{badge("Local copy changed","exclamationmark.triangle",.orange)}
+                    else if candidate != nil{badge("Possible match","magnifyingglass",Ink.input)}
+                    else if changed{badge("Recording changed","arrow.triangle.2.circlepath",.orange)}
+                    else{badge("Ready to import","arrow.down.circle",actionInk)}
                 }
             }
             if count>0{
                 HStack(spacing:12){
                     value("Meter energy",String(format:"%.6f Wh",c2device(slot,2)),Ink.energy)
-                    value("Meter charge",String(format:"%.3f mAh",c2device(slot,3)),Color.pink)
+                    value("Meter charge",String(format:"%.3f mAh",c2device(slot,3)),adaptive(Midnight.rgb(0xFFADC9),0.67,0.12,0.36))
                     value("Duration",duration,.primary)
                     value("Samples",Int(count).formatted(),.primary)
+                    value("Sample rate",String(format:"%.3g SPS",1000/max(1,c2device(slot,1))),.primary)
                 }
-                if available {
+                if !same,let candidate{
+                    Text("Possible match · "+Recording.resolve(Recording.savedLabel(candidate.id),fallback:candidate.name)).lineLimit(1)
+                }else if available {
                     let title=Recording.savedLabel(path) ?? URL(fileURLWithPath:path).deletingPathExtension().lastPathComponent
                     Text((changed ? "Previous recording: ":"Saved as: ")+title+(Synology.shared.synced(path,revision:revision) ? " · Synced":" · Local copy")).lineLimit(2)
                 }
@@ -98,6 +108,9 @@ private struct SlotCard:View {
                     HStack{
                         Button("Export CSV…"){c2action(12+slot*2)}
                         Spacer()
+                        if !same && candidate != nil{
+                            Button("Verify Match"){c2action(60+slot)}.help("Compare all downloaded samples without importing a new recording.")
+                        }
                         if saved{
                             Button("Show in Recordings"){show(path)}
                             Button("Open Recording"){verify(path,stamp,open:true)}.buttonStyle(.glassProminent)
@@ -116,7 +129,7 @@ private struct SlotCard:View {
                             }
                             Button("Download Again…"){read(false)}
                             Button("View Recording Details"){details=true}
-                        }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).fixedSize().accessibilityLabel("More slot actions")
+                        }label:{Image(systemName:"ellipsis").frame(width:26,height:20)}.controlSize(.regular).frame(height:24).menuIndicator(.hidden).fixedSize().accessibilityLabel("More slot actions")
                     }
                 }
             }
@@ -148,6 +161,8 @@ struct MeterImportButton:View {
 }
 
 struct DevicePage:View {
+    @EnvironmentObject private var desk:Desk
+    @State private var imports=[Recording]()
     @State private var helpShown=false
     @Binding var requested:ImportMeter?
     let back:()->Void
@@ -204,13 +219,48 @@ struct DevicePage:View {
                                 let slot=Int32(i)
                                 let count=c2device(slot,0)
                                 let period=c2device(slot,1)
-                                SlotCard(slot:slot,count:count,duration:duration(max(0,count-1)*period)+String(format:" · %.3g SPS",1000/max(1,period)),busy:busy)
+                                SlotCard(slot:slot,count:count,duration:duration(max(0,count-1)*period),busy:busy,imports:imports)
                             }
                         }
                     }.card(tint:actionInk)
+                    if !imports.isEmpty{
+                        VStack(alignment:.leading,spacing:10){
+                Text("Recent imports").font(.headline)
+                ForEach(Array(imports.prefix(3))){r in
+                    Divider()
+                    Button{desk.showRecording(r.id)}label:{
+                        HStack(spacing:16){
+                            VStack(alignment:.leading,spacing:4){
+                                Text(Recording.resolve(Recording.savedLabel(r.id),fallback:r.name)).bold().lineLimit(1)
+                                Text(durationLabel(Int(r.seconds))+" · "+r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary)
+                            }
+                            Spacer()
+                            Sparkline(r:r).frame(width:230,height:46)
+                            Text(num(r.energy,3)+" Wh").bold().foregroundStyle(metricInk(Ink.energy)).frame(width:110,alignment:.trailing)
+                            Image(systemName:"chevron.right")
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Open recording graph")
+                }
+            }
+                        .card(tint:actionInk)
+                    }
                 }
                 Spacer()
             }.padding(12)
+            .task(id:CsvStore().recent+[String(busy),String(cString:c2slotKey(0)),String(cString:c2slotKey(1))]){
+                guard !busy else{return}
+                let paths=CsvStore().recent
+                let result=await Task.detached(priority:.utility){
+                    var rows=[Recording]()
+                    let prefs=UserDefaults.standard
+                    for path in paths where path.contains("/C2 Link/Recordings/USB Slot ") || prefs.bool(forKey:"C2USB."+path) || prefs.bool(forKey:CsvStore.key(path)+".usb"){
+                        let row=await PreviewCache.shared.read(path,revision:MeterMerge.stamp(path),live:false)
+                        if row.samples>0 && row.origin=="USB"{rows.append(row)}
+                    }
+                    return rows.sorted{($0.finish ?? $0.date)>($1.finish ?? $1.date)}
+                }.value
+                if !Task.isCancelled{imports=result}
+            }
         }
     }
 }

@@ -68,6 +68,9 @@ enum KMStore {
         func resolve(_ data:Data,_ paths:[String],_ slot:Int32=1)throws->SlotArchive.Result{
             try SlotArchive.resolve(data,slot:slot,paths:paths,directory:dir)
         }
+        precondition(row.slotCandidate(samples:1,period:1000,wh:0,mah:0))
+        precondition(!row.slotCandidate(samples:2,period:1000,wh:0,mah:0))
+        do{_=try SlotArchive.resolve(bytes,slot:1,paths:[],directory:dir,verifyOnly:true);fatalError()}catch{}
         let archive=try resolve(bytes,[])
         let repeatImport=try resolve(bytes,[archive.path])
         precondition(!archive.reused && repeatImport.reused && repeatImport.path==archive.path)

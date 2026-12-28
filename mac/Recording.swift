@@ -279,3 +279,12 @@ struct LocatedCSV:Sendable {
         return Self(revision:stamp,meterPrefix:String(format:"C2Meter-%016llx-",hash),fingerprint:data.fingerprint)
     }
 }
+
+extension Recording {
+    // A metadata hit can offer verification, never establish sample identity.
+    func slotCandidate(samples count:Int,period:Double,wh:Double,mah:Double)->Bool {
+        guard count>0,samples==count,abs(seconds*1000-Double(count-1)*period)<0.5 else{return false}
+        guard let meterSummary else{return true}
+        return meterSummary.contains(String(format:"%.6f Wh",wh)) && meterSummary.contains(String(format:"%.3f mAh",mah))
+    }
+}

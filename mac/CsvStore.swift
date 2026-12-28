@@ -245,7 +245,7 @@ enum SlotArchive {
         let path:String,stamp:String,hash:String,digest:String
         let reused:Bool
     }
-    static func resolve(_ data:Data,slot:Int32,paths:[String],directory:URL)throws->Result {
+    static func resolve(_ data:Data,slot:Int32,paths:[String],directory:URL,verifyOnly:Bool=false)throws->Result {
         guard let base=try Wire.validate(data,usb:true) else{throw SyncFailure("Invalid USB recording.")}
         let hash=String(data.fingerprint.prefix(24))
         let url=directory.appendingPathComponent("USB Slot \(slot) • \(hash).csv")
@@ -279,6 +279,7 @@ enum SlotArchive {
             if match==nil || known{match=Result(path:p,stamp:stamp,hash:hash,digest:existing.fingerprint,reused:true)}
         }
         if let match{return match}
+        if verifyOnly{throw SyncFailure("No identical recording found. Nothing imported.")}
         guard !unavailable else{throw SyncFailure("Matching file unavailable. Locate it in Recordings before importing.")}
         let target=restoreURL ?? url
         try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)

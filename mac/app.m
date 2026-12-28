@@ -106,6 +106,7 @@ static void watch(void){
  }
 static void act(int a){
  if(a<5){navigate(a);return;}
+ if((a==60||a==61)&&!usbBusy&&shown[a-60].n){usbBatch=0;viewUSB=3;usbBegin(a-60);}
  if(a==10&&!usbBusy)usbBegin(USB_LIST);
  if(a==11&&usbBusy&&!checkingArchive)atomic_store(&usbStop,1);
  if(a>=16&&a<=18&&!usbBusy){
@@ -666,6 +667,7 @@ int c2flag(int key){
  case 24:return usbBusy&&usbJob?usbJob->selected+1:0;
  case 25:return checkingArchive;
  case 26:return atomic_load(&usbRows);
+ case 27:return viewUSB==3;
  case 23:return slotsChecked;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;
