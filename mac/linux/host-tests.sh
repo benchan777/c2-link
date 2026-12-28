@@ -21,6 +21,8 @@ swiftc -parse-as-library mac/ViewerData.swift tests/ViewerChecks.swift -o "$tmp/
 swiftc -frontend -parse mac/*.swift
 swiftc -parse-as-library mac/{Wire,Merge,LiveScale,Recording}.swift tests/MergeChecks.swift -lcrypto -o "$tmp/merge"
 "$tmp/merge"
+swiftc -parse-as-library mac/{Wire,Merge,LiveScale,Recording,Sync,CsvStore}.swift tests/LibraryChecks.swift -lcrypto -o "$tmp/library"
+HOME="$tmp" XDG_CONFIG_HOME="$tmp" "$tmp/library"
 swiftc -parse-as-library mac/{Wire,Sync}.swift tests/SyncChecks.swift -lcrypto -o "$tmp/sync"
 "$tmp/sync"
 rustc --edition=2024 --test km/project.rs -o "$tmp/km"

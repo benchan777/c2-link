@@ -48,6 +48,14 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
     var voltage:[Double]=[],current:[Double]=[]
     var energy=0.0,seconds=0.0,peak=0.0
     var date=Date.distantPast
+    var fileIssue:FileIssue? = .unavailable
+    enum FileIssue:String,Codable,Sendable {
+        case unavailable="File unavailable"
+        case empty="No readable samples"
+    }
+    var displayedDate:String {
+        date == .distantPast ? "Date unavailable" : date.formatted(date:.abbreviated,time:.shortened)
+    }
     var trough:Double?
     var peakMagnitude:Double{max(abs(trough ?? 0),abs(peak))}
     var localOnly:Bool{
@@ -124,7 +132,10 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
         revision=MeterMerge.stamp(path)
         let url=URL(fileURLWithPath:path)
         date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        guard let data=try? Data(contentsOf:url) else{return}
+        guard revision != nil, FileManager.default.isReadableFile(atPath:path),
+              (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true,
+              let data=try? Data(contentsOf:url) else{return}
+        fileIssue = .empty
         let map=MergeMap.read(path)
         let breaks=Set(map?.breaks ?? [])
         let prefs=UserDefaults.standard
@@ -184,7 +195,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             flush()
         }
         // Match the full viewer. Never average the downsampled sparkline.
-        if samples>0{averageWatts=power.mean;electrical=[volts,amps,power]}
+        if samples>0{fileIssue=nil;averageWatts=power.mean;electrical=[volts,amps,power]}
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="yyyy-MM-dd HH.mm.ss.SSS"
@@ -199,8 +210,7 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             date=d
         }else{
             estimated=true
-            finish=date
-            date=date.addingTimeInterval(-seconds)
+            if date != .distantPast{finish=date;date=date.addingTimeInterval(-seconds)}
         }
         if let info=Self.capture(path,revision:revision){
             captureBytes=info.bytes
@@ -222,5 +232,50 @@ struct Recording:Identifiable,Sendable,Codable,Hashable {
             let hash=data.reduce(UInt64(14695981039346656037)){($0 ^ UInt64($1)) &* 1099511628211}
             meterSummary=prefs.string(forKey:String(format:"C2Meter-%016llx-",hash)+path)
         }
+    }
+}
+
+// Decide against the snapshot that was confirmed. Only a verified, readable
+// recording can request a remote deletion. Missing paths never create tombstones.
+enum RecordingRemoval:Equatable {
+    case local, synced, skip(String)
+    static func decide(_ row:Recording,current:String?,listed:Bool,protected:Bool,
+                       syncID:String?,savedRevision:String?) -> Self {
+        guard listed else{return .skip("already removed")}
+        guard !protected else{return .skip("active recording or comparison reference")}
+        guard current==row.revision else{return .skip("file changed since selection")}
+        if row.fileIssue != nil{return .local}
+        guard let current else{return .skip("file no longer accessible")}
+        guard let id=syncID else{return .local}
+        guard UUID(uuidString:id) != nil, savedRevision==current else{return .skip("sync revision differs, sync and retry")}
+        return .synced
+    }
+}
+
+struct LocatedCSV:Sendable {
+    let revision:String
+    let meterPrefix:String
+    let fingerprint:String
+    static func verify(_ path:String,identity:String?,usb:Bool,time:Int64,remoteKey:String)throws -> Self {
+        let url=URL(fileURLWithPath:path)
+        let attrs=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+        guard attrs.isRegularFile==true,let size=attrs.fileSize,size<=Wire.limit,
+              let stamp=MeterMerge.stamp(path) else{throw SyncFailure("Choose a regular C2 CSV up to 16 MiB.")}
+        let data=try Data(contentsOf:url)
+        guard !data.starts(with:Wire.kmHeader) else{throw SyncFailure("Select the original CSV.")}
+        if let identity {
+            guard let id=UUID(uuidString:identity) else{throw SyncFailure("Invalid sync identity.")}
+            let bytes=try Wire.encode(Session(id:id,usb:usb,time:time,csv:data))
+            if remoteKey.isEmpty {
+                guard usb else{throw SyncFailure("Cannot verify this recording. Restore it at its original path.")}
+            }else{
+                guard remoteKey.contains("-"+bytes.fingerprint+".") else{throw SyncFailure("This CSV differs from the synced recording.")}
+            }
+        }else{
+            _=try Wire.validate(data,usb:usb)
+        }
+        guard MeterMerge.stamp(path)==stamp else{throw SyncFailure("CSV changed during verification.")}
+        let hash=data.reduce(UInt64(14695981039346656037)){($0 ^ UInt64($1)) &* 1099511628211}
+        return Self(revision:stamp,meterPrefix:String(format:"C2Meter-%016llx-",hash),fingerprint:data.fingerprint)
     }
 }

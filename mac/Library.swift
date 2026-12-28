@@ -170,7 +170,7 @@ struct Comparison:View {
                                 Spacer()
                                 Button("Open full graph"){desk.showRecording(r.id,title:title(r))}
                             }
-                            Text(r.date.formatted(date:.abbreviated,time:.shortened)+" · "+durationLabel(Int(r.seconds)))
+                            Text(r.displayedDate+" · "+durationLabel(Int(r.seconds)))
                             Text(num(r.energy,6)+" Wh · "+(r.averageWatts.map{num($0,3)+" W avg"} ?? "— W avg")+" · "+num(r.peak,3)+" W peak")
                             Text(position.map{reading(r,$0)} ?? " ").foregroundStyle(colors[i%colors.count])
                         }.frame(width:322,alignment:.leading).monospacedDigit()
@@ -372,10 +372,11 @@ actor PreviewCache{
         return count
     }
     private var order=[String]()
-    func read(_ path:String,revision:String?,live:Bool)->Recording{
-        if !live,let cached=entries[path],cached.revision==revision,cached.captureBytes==Recording.capture(path,revision:revision)?.bytes{return cached}
+    func read(_ path:String,revision:String?,live:Bool,refresh:Bool=false)->Recording{
+        if refresh{entries.removeValue(forKey:path);order.removeAll{$0==path}}
+        if !live,let cached=entries[path],cached.fileIssue==nil,cached.revision==revision,cached.captureBytes==Recording.capture(path,revision:revision)?.bytes{return cached}
         let row=Recording(path,activeManual:live ? path:nil)
-        if !live && revision != nil && row.revision==revision{
+        if !live && row.fileIssue==nil && revision != nil && row.revision==revision{
             entries[path]=row;order.removeAll{$0==path};order.append(path)
             if order.count>64{entries.removeValue(forKey:order.removeFirst())}
         }
@@ -394,10 +395,14 @@ struct Library:View {
     @EnvironmentObject private var desk:Desk
     @State private var syncFilter=0
     @State private var sourceFilter="All"
+    @State private var auditID=0
+    @State private var checking=false
+    private func unavailable(_ r:Recording)->Bool{r.fileIssue != nil && !locked(r.id)}
     private func matches(_ r:Recording,_ active:Set<String>)->Bool{
+        if sourceFilter=="Unavailable" && !unavailable(r){return false}
         let kind=active.contains(r.id) ? "BLE":r.origin
         if syncFilter != 0 {
-            let synced = !locked(r.id) && nas.synced(r.id,revision:r.revision)
+            let synced = !unavailable(r) && !locked(r.id) && nas.synced(r.id,revision:r.revision)
             if synced != (syncFilter==1){return false}
         }
         switch sourceFilter{
@@ -437,7 +442,7 @@ struct Library:View {
         let key=LibraryOrder(version:cacheState.version,active:active,source:sourceFilter,sort:sort,favorites:favorites,stars:favorites ? stars:Data())
         if reusable && cacheState.order==key{return cacheState.displayed}
         let star=dictionary(stars),names=dictionary(labels),memo=dictionary(notes)
-        let result=rows.filter{r in matches(r,active) && (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "",names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.date.formatted(date:.abbreviated,time:.shortened)].joined(separator:" ").localizedCaseInsensitiveContains(query))}
+        let result=rows.filter{r in matches(r,active) && (!favorites || star[r.id]=="1") && (query.isEmpty || [r.name,UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "",names[r.id] ?? "",memo[r.id] ?? "",r.origin ?? "CSV",r.origin=="BLE" ? "Bluetooth":"",r.displayedDate,r.fileIssue?.rawValue ?? ""].joined(separator:" ").localizedCaseInsensitiveContains(query))}
         .sorted{a,b in
             if active.contains(a.id) != active.contains(b.id){return active.contains(a.id)}
             switch sort{
@@ -479,6 +484,7 @@ struct Library:View {
     @State private var scrollTo:String?
     @State private var usbWorking=false
     private var blockReason:String?{
+        if checking{return "Checking library…"}
         if nas.busy{return "Waiting for sync to finish."}
         if nas.editingLibrary{return "Updating recordings…"}
         if usbWorking || c2busy() != 0{return "Waiting for USB transfer to finish."}
@@ -521,25 +527,38 @@ struct Library:View {
         guard !disabled else{return}
         commit()
         targets=rows.filter{ids.contains($0.id)}
-        guard !targets.isEmpty,targets.allSatisfy({!protected($0.id)}) else{notice="Clear the comparison reference or deselect protected recordings.";return}
+        guard !targets.isEmpty else{notice="The selected recordings are no longer listed.";return}
+        if targets.contains(where:{locked($0.id)}){notice="Deselect the active recording before removing entries.";return}
+        if targets.contains(where:{reference?.id==$0.id}){notice="Clear the comparison reference before removing it.";return}
         removalScope=nas.target?.identity
         deleting=true
     }
     private var warning:String{
         let marked=targets.filter{dictionary(stars)[$0.id]=="1" || !(dictionary(notes)[$0.id] ?? "").isEmpty}.count
-        let scope=nas.target==nil ? "Remove from this Mac’s history.":"Remove from this Mac and synced libraries on the next sync."
-        return scope+" \(marked) with favorites or notes. Original CSV files remain on disk. Meter memory will not change."+(nas.target==nil ? "":" Verify that any merged copy has synced first.")
+        let stale=targets.filter{$0.fileIssue != nil}.count
+        var scope=nas.target==nil ? "Remove recordings from this Mac’s history." : "Available recordings will also be removed from synced libraries on the next sync."
+        if stale==targets.count{scope=""}
+        if stale>0{scope+=" Remove \(stale) unavailable entries from this Mac only. Synced copies may return on the next sync."}
+        return scope+" \(marked) with favorites or notes. Original CSV files and meter memory are kept."
     }
     private func remove(){
         guard nas.target?.identity==removalScope else{notice="Sync account changed. Nothing removed.";return}
-        guard !disabled else{notice="Wait for sync or USB to finish.";return}
+        guard !disabled else{notice=blockReason ?? "Library busy.";return}
         var recent=CsvStore().recent
         var removed=Set<String>()
+        var skipped=[String]()
         for r in targets{
-            guard recent.contains(r.id),!protected(r.id),r.revision==MeterMerge.stamp(r.id) else{selection.insert(r.id);continue}
-            if nas.target != nil, CsvStore.id(r.id) != nil{
-                guard UserDefaults.standard.string(forKey:CsvStore.key(r.id)+".stamp")==r.revision else{selection.insert(r.id);continue}
-                nas.remove(r.id)
+            let current=MeterMerge.stamp(r.id)
+            if r.fileIssue==nil && !FileManager.default.isReadableFile(atPath:r.id){
+                skipped.append(title(r)+" — file no longer accessible, check the library");continue
+            }
+            let action=RecordingRemoval.decide(r,current:current,listed:recent.contains(r.id),
+                protected:protected(r.id),syncID:nas.target==nil ? nil:CsvStore.id(r.id),
+                savedRevision:UserDefaults.standard.string(forKey:CsvStore.key(r.id)+".stamp"))
+            switch action{
+            case .skip(let why):skipped.append(title(r)+" — "+why);continue
+            case .synced:nas.remove(r.id)
+            case .local:break
             }
             removed.insert(r.id)
         }
@@ -548,7 +567,32 @@ struct Library:View {
         selection.subtract(removed);cacheState.version+=1;rows.removeAll{removed.contains($0.id)}
         anchor=nil
         removalNotice=UUID()
-        notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."+(removed.count<targets.count ? " Changed or protected recordings were skipped.":"")
+        if let expanded,removed.contains(expanded){self.expanded=nil}
+        let reasons=skipped.prefix(3).joined(separator:" · ")
+        notice="Removed \(removed.count) of \(targets.count) recordings. Originals kept."
+        if !skipped.isEmpty{notice+=" \(skipped.count) skipped. "+reasons}
+    }
+    private func locate(_ r:Recording){
+        guard !disabled,!protected(r.id) else{return}
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.commaSeparatedText]
+        panel.prompt="Reconnect"
+        panel.message="Choose the original CSV for "+title(r)+". Its notes and favorite will follow the new path. For an unverified local file, confirm you have the correct recording."
+        guard panel.runModal() == .OK,let url=panel.url,!disabled else{return}
+        let path=url.standardizedFileURL.path
+        if path==r.id{checking=true;auditID+=1;return}
+        let account=nas.target?.identity
+        nas.editingLibrary=true
+        Task{
+            defer{nas.editingLibrary=false}
+            do{
+                try await CsvStore().locate(r,at:path,ledger:nas.ledger){
+                    protected(r.id) || protected(path) || nas.busy || nas.target?.identity != account || c2busy() != 0
+                }
+                selection.remove(r.id);clearFilters();auditID+=1
+                notice="Reconnected "+url.lastPathComponent+". Original files kept."
+            }catch{notice="Could not reconnect. "+error.localizedDescription}
+        }
     }
     @ViewBuilder private var fileActions:some View{
         if nas.target != nil{
@@ -589,9 +633,12 @@ struct Library:View {
         Menu{
             Section("Recording source"){
                 Picker("Source",selection:$sourceFilter){
-                    ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C"],id:\.self){Text($0)}
+                    ForEach(["All","C2 Pro","Bluetooth","C2 Pro USB","KM003C","Unavailable"],id:\.self){Text($0)}
                 }.pickerStyle(.inline).labelsHidden()
             }
+            Button(checking ? "Checking library…":"Check Library"){
+                checking=true;auditID+=1
+            }.disabled(checking || disabled)
             Section("Sync status"){
                 Picker("Sync status",selection:$syncFilter){
                     Text("Any status").tag(0);Text("Synced").tag(1);Text("Unverified").tag(2)
@@ -664,7 +711,9 @@ struct Library:View {
                 Spacer()
                 syncBadge
                 selectAll
-                if selection.count==1,let r=rows.first(where:{selection.contains($0.id)}){
+                if displayed.contains(where:{selection.contains($0.id) && unavailable($0)}){
+                    Image(systemName:"exclamationmark.triangle").help("Unavailable entries are removed locally only.")
+                }else if selection.count==1,let r=rows.first(where:{selection.contains($0.id)}){
                     Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).keyboardShortcut("r")
                 }else{
                     Button("Merge",systemImage:"arrow.triangle.merge"){merge()}.keyboardShortcut("m",modifiers:[.command,.shift]).disabled(disabled)
@@ -757,6 +806,7 @@ struct Library:View {
         }
     }
     private func recordingTime(_ r:Recording)->String{
+        if r.date == .distantPast{return "Date unavailable · "+duration(r.seconds)}
         let day=r.date.formatted(date:.abbreviated,time:.omitted)
         let time=r.date.formatted(date:.omitted,time:.shortened)
         return (r.origin=="KM003C" ? "Imported " : r.estimated ? "≈ ":"")+[day,time,duration(r.seconds)].joined(separator:" · ")
@@ -770,7 +820,7 @@ struct Library:View {
                 recordingHeading(r)
                 HStack(spacing:8){
                     sourceBadge(r)
-                    Text(compact ? (r.estimated ? "≈ ":"")+r.date.formatted(date:.numeric,time:.shortened):recordingTime(r))
+                    Text(compact ? (r.date == .distantPast ? "Date unavailable":(r.estimated ? "≈ ":"")+r.date.formatted(date:.numeric,time:.shortened)):recordingTime(r))
                         .font(.callout).lineLimit(1).foregroundStyle(TileInk.secondary).help(recordingTime(r))
                     if compact{Text(duration(r.seconds)).font(.callout).foregroundStyle(TileInk.secondary).fixedSize()}
                 }
@@ -833,6 +883,17 @@ struct Library:View {
             HStack(spacing:10){
                 if locked(r.id){Image(systemName:"lock.fill").foregroundStyle(Ink.efficiency).frame(width:20).help("Active recording")}
                 else{Toggle("Select "+title(r),isOn:Binding(get:{selected},set:{_ in select(r.id)})).labelsHidden().toggleStyle(.checkbox).frame(width:20)}
+                if unavailable(r){
+                    Image(systemName:"exclamationmark.triangle").foregroundStyle(.orange)
+                    VStack(alignment:.leading,spacing:4){
+                        Text(title(r)).bold().lineLimit(1)
+                        Text((r.fileIssue?.rawValue ?? "File unavailable")+" · "+r.displayedDate)
+                            .foregroundStyle(TileInk.secondary)
+                        Text(r.id).font(.caption).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    Button("Locate CSV…"){locate(r)}.disabled(disabled || protected(r.id))
+                    Button("Remove from History"){requestDelete([r.id])}.disabled(disabled || protected(r.id))
+                }else{
                 summary(r,compact,preview)
                 if untimed{
                     Button("Export JSON",systemImage:"square.and.arrow.up"){openGraph(r)}.labelStyle(.iconOnly).help("Export JSON")
@@ -845,13 +906,14 @@ struct Library:View {
                     if compact && !untimed{Button("Save CSV copy…"){copyCSV(r)}}
                     secondaryActions(r)
                 }
+                }
             }.buttonStyle(.bordered).tint(TileInk.secondary)
-            if open{
+            if open && !unavailable(r){
                 HStack{
                     if r.origin=="KM003C"{Text(UserDefaults.standard.string(forKey:"km.name."+r.id) ?? "").foregroundStyle(TileInk.secondary)}
                     Text(r.origin=="KM003C" ? "Imported" : r.estimated ? "Estimated start":"Started")
-                    Text(r.date.formatted(date:.abbreviated,time:.standard))
-                    if let end=r.finish{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
+                    Text(r.date == .distantPast ? "Date unavailable":r.date.formatted(date:.abbreviated,time:.standard))
+                    if let end=r.finish,end != .distantPast{Text(locked(r.id) ? "Updated":"Ended");Text(end.formatted(date:.abbreviated,time:.standard))}
                 }.foregroundStyle(TileInk.secondary).frame(maxWidth:.infinity,alignment:.leading)
                 if let meter=r.meterSummary{
                     Text(String(meter.prefix(while:{$0 != "·"}))).bold()
@@ -876,6 +938,7 @@ struct Library:View {
                 Text(reason).font(.caption).foregroundStyle(TileInk.secondary)
             }
             if let ref=reference{Button("Clear comparison · "+title(ref)){reference=nil}}
+            if checking{Text("Checking local recording files…")}
             if !notice.isEmpty{
                 HStack{Text(notice);Spacer();Button("Dismiss",systemImage:"xmark"){notice=""}.labelStyle(.iconOnly)}
                     .task(id:removalNotice){
@@ -919,8 +982,8 @@ struct Library:View {
                 }
             }
         }
-        .confirmationDialog("Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
-            Button("Delete",role:.destructive){remove()}
+        .confirmationDialog(targets.allSatisfy{$0.fileIssue != nil} ? "Remove from local history?" : "Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
+            Button(targets.allSatisfy{$0.fileIssue != nil} ? "Remove locally":"Delete",role:.destructive){remove()}
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
         .background(WindowActivity(visible:$windowVisible))
@@ -945,8 +1008,10 @@ struct Library:View {
                 try? await Task.sleep(for:.milliseconds(300))
             }
         }
-        .task{
-            c2action(118)
+        .task(id:auditID){
+            let manual=checking
+            if !manual{c2action(118)}
+            var force=manual
             var lastLocked=Set<String>()
             var audit=LibraryAudit()
             while !Task.isCancelled{
@@ -956,12 +1021,12 @@ struct Library:View {
               if rows.contains(where:{!visible.contains($0.id)}){cacheState.version+=1;rows.removeAll{!visible.contains($0.id)}}
               let active=Set([info(16),info(17),info(18)]).intersection(visible)
               let now=ProcessInfo.processInfo.systemUptime
-              let checks=audit.candidates(paths,active:active,previous:lastLocked,at:now)
+              let checks=audit.candidates(paths,active:active,previous:lastLocked,at:now).filter{!force || !active.contains($0)}
               let allowed=selection.intersection(visible.subtracting(active))
               if selection != allowed{selection=allowed}
               if let editing,!visible.contains(editing){self.editing=nil}
               if let reference,!visible.contains(reference.id){self.reference=nil}
-              if checks.isEmpty{
+              if checks.isEmpty && !force{
                   lastLocked=active
                   try? await Task.sleep(for:.seconds(4));continue
               }
@@ -981,14 +1046,23 @@ struct Library:View {
               }
               let cache=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.revision)})
               let origins=Dictionary(uniqueKeysWithValues:rows.map{($0.id,$0.captureBytes)})
-              for (i,path) in checks.enumerated() where (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || (lastLocked.contains(path) && !active.contains(path)) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
+              let retry=Set(rows.filter{$0.fileIssue != nil}.map(\.id))
+              for (i,path) in checks.enumerated() where force || retry.contains(path) || (origins[path] ?? nil) != Recording.capture(path,revision:revisions[i])?.bytes || (lastLocked.contains(path) && !active.contains(path)) || !existing.contains(path) || (cache[path] ?? nil) != revisions[i]{
                 if Task.isCancelled{return}
-                let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path))
+                let result=await PreviewCache.shared.read(path,revision:revisions[i],live:active.contains(path),refresh:force || retry.contains(path))
                 if Task.isCancelled{return}
                 batch.append(result)
                 if batch.count>=32 || rows.isEmpty{flush()}
               }
               flush()
+              nas.updateUnavailable(rows.filter{unavailable($0)})
+              if force{
+                  guard !Task.isCancelled else{return}
+                  force=false;checking=false
+                  let issues=rows.filter{unavailable($0)}.count
+                  notice="Checked \(visible.subtracting(active).count) saved recordings. \(issues) unavailable. Active sessions skipped. No files changed."
+                  if issues>0{clearFilters();sourceFilter="Unavailable"}
+              }
               lastLocked=active
               try? await Task.sleep(for:.seconds(4))
             }

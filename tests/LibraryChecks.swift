@@ -1,0 +1,70 @@
+import Foundation
+
+// Stand-ins for the device bridge and KM archive APIs on the Linux test host.
+func info(_ field:Int32)->String { "" }
+enum KMStore {
+    static func owns(_ p:String)->Bool { false }
+    static func archive(_ p:String)throws->Data { fatalError() }
+    static func restore(_ bytes:Data,expected:UUID)throws->URL { fatalError() }
+}
+
+@main struct LibraryChecks {
+    @MainActor static func main() async throws {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:dir)}
+        let old=dir.appendingPathComponent("C2-USB-Slot-1.csv")
+        let new=dir.appendingPathComponent("moved.csv")
+        let store=CsvStore(),prefs=store.prefs
+        let ledger=SyncLedger(UUID().uuidString)
+        let bytes=Data((Wire.header+"\r\n5,1,5,5,0,0,0\r\n").utf8)
+        let uid=try Wire.validate(bytes,usb:true)!
+        let id=uid.uuidString.lowercased()
+        let key=CsvStore.key(old.path)
+        let packet=try Wire.encode(Session(id:uid,usb:true,time:0,csv:bytes))
+        ledger.save("key."+id,"c2-"+id+"-"+packet.fingerprint+".bin")
+        store.recent=[old.path]
+        store.labels=[old.path:"Desk"]
+        for name in ["favorites","notes"]{
+            prefs.set(try JSONEncoder().encode([old.path:name,"another":"kept"]),forKey:name)
+        }
+        prefs.set(id,forKey:key)
+        prefs.set("old stamp",forKey:key+".stamp")
+        prefs.set(true,forKey:key+".usb")
+        let missing=Recording(old.path)
+        precondition(missing.fileIssue == .unavailable && missing.displayedDate=="Date unavailable")
+        func decision(_ row:Recording,protected:Bool=false)->RecordingRemoval {
+            RecordingRemoval.decide(row,current:MeterMerge.stamp(row.id),listed:store.recent.contains(row.id),
+                protected:protected,syncID:CsvStore.id(row.id),savedRevision:prefs.string(forKey:CsvStore.key(row.id)+".stamp"))
+        }
+        try await store.scan()
+        precondition(store.history.isEmpty && !ledger.deleted(id))
+        precondition(decision(missing) == .local)
+        guard case .skip=decision(missing,protected:true) else{fatalError()}
+        try bytes.write(to:old)
+        guard case .skip=decision(missing), case .skip=decision(Recording(old.path)) else{fatalError()}
+        try FileManager.default.moveItem(at:old,to:new)
+        for bad in [Data(),Data(Wire.header.utf8),Data((Wire.header+"\n5,1,9,5,0,0,0\n").utf8)]{
+            try bad.write(to:new)
+            if bad.count<=Wire.header.count{precondition(Recording(new.path).fileIssue == .empty)}
+            do{try await store.locate(missing,at:new.path,ledger:ledger){false};fatalError()}catch{}
+            precondition(store.recent==[old.path] && CsvStore.id(new.path)==nil)
+        }
+        try bytes.write(to:new)
+        do{try await store.locate(missing,at:new.path,ledger:ledger){true};fatalError()}catch{}
+        try await store.locate(missing,at:new.path,ledger:ledger){false}
+        let row=Recording(new.path)
+        precondition(row.fileIssue==nil && row.samples==1 && decision(row) == .synced)
+        precondition(store.labels[new.path]=="Desk" && store.recent==[new.path])
+        precondition(CsvStore.id(new.path)==id && CsvStore.id(old.path)==nil && !ledger.deleted(id))
+        for name in ["favorites","notes"]{
+            let values=try JSONDecoder().decode([String:String].self,from:prefs.data(forKey:name)!)
+            precondition(values==[new.path:name,"another":"kept"])
+        }
+        try await store.scan()
+        precondition(store.history.count==1 && store.history.first?.id==uid)
+        let after=try Data(contentsOf:new)
+        precondition(after==bytes)
+        print("Missing CSV, removal safeguards, verified relocation and metadata checks passed")
+    }
+}

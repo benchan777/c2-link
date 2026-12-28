@@ -73,12 +73,23 @@ private struct Login:Codable {
         if let (station,_)=cached{Task{await station.close()}}
         cached=nil
     }
+    // Only omit the exact unusable revision from the pending count. A restored
+    // or replaced file with a new stamp participates immediately.
+    private var unavailable=[String:String]()
+    func updateUnavailable(_ rows:[Recording]){
+        var next=[String:String]()
+        for row in rows{next[row.id]=row.revision ?? ""}
+        guard next != unavailable else{return}
+        unavailable=next
+        recountSoon()
+    }
     private func countWork() async ->Int{
         guard let state=ledger else{return 0}
         let paths=completedPaths
+        let excluded=unavailable
         let stamps=await Task.detached(priority:.utility){
             paths.compactMap{p->(String,String)? in
-                guard let stamp=CsvStore.stamp(p),let n=Int(stamp.prefix(while:{$0.isNumber})),n<=Wire.limit else{return nil}
+                guard let stamp=CsvStore.stamp(p),excluded[p] != stamp,FileManager.default.isReadableFile(atPath:p),let n=Int(stamp.prefix(while:{$0.isNumber})),n<=Wire.limit else{return nil}
                 return (p,stamp)
             }
         }.value
@@ -95,6 +106,7 @@ private struct Login:Codable {
             let n=await countWork()
             guard !Task.isCancelled,token==generation else{return}
             audit.finish(n,at:now)
+            if n==0 && !busy && status=="\(pending) pending"{status="Ready"}
             pending=n
             if n>0 && !busy && (status=="Up to date" || status.hasSuffix(" pending") || status=="Ready"){
                 current=false;status="\(n) pending"

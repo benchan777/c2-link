@@ -159,3 +159,66 @@ import Foundation
 private extension URL {
     var fileDate:Date? {try? resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate}
 }
+
+extension CsvStore {
+    // Repoint the local index only. Never overwrite a destination binding or
+    // infer ownership of an existing NAS recording from a filename.
+    func locate(_ row:Recording,at path:String,ledger:SyncLedger?,blocked:@MainActor ()->Bool) async throws {
+        let old=row.id,src=Self.key(old),dest=Self.key(path)
+        let id=Self.id(old)
+        let usb=id==nil ? prefs.bool(forKey:"C2USB."+old) : prefs.bool(forKey:src+".usb")
+        let time=Int64(prefs.integer(forKey:src+".time"))
+        let key=id.flatMap{ledger?.value("key."+$0)} ?? ""
+        func check()throws {
+            guard !blocked(),recent.contains(old),!Self.active(old),!Self.active(path),
+                  Self.id(old)==id, MeterMerge.stamp(old)==row.revision,
+                  row.fileIssue != nil else{throw SyncFailure("Library changed. Check the library and try again.")}
+            guard !recent.contains(path),Self.id(path)==nil,
+                  !KMStore.owns(old),!KMStore.owns(path),MergeMap.read(old)==nil,MergeMap.read(path)==nil,
+                  !old.hasSuffix("/Merged.csv") else{throw SyncFailure("Choose an unlisted CSV. Restore managed recordings with their original folders.")}
+            if let id {
+                guard ledger?.deleted(id) != true,!recent.contains(where:{$0 != old && Self.id($0)==id}) else{
+                    throw SyncFailure("This recording is already linked or marked for deletion.")
+                }
+            }
+        }
+        try check()
+        let match=try await Task.detached(priority:.utility){
+            try LocatedCSV.verify(path,identity:id,usb:usb,time:time,remoteKey:key)
+        }.value
+        try check()
+        guard MeterMerge.stamp(path)==match.revision else{throw SyncFailure("Selected CSV changed. Try again.")}
+        let meter=prefs.string(forKey:match.meterPrefix+old)
+        if id==nil,usb,meter==nil{throw SyncFailure("This CSV does not match the original USB export.")}
+        var metadata=[String:Data]()
+        for field in ["labels","notes","favorites"] {
+            guard let bytes=prefs.data(forKey:field) else{continue}
+            var values=try JSONDecoder().decode([String:String].self,from:bytes)
+            guard values[path]==nil else{throw SyncFailure("The selected path already has recording metadata.")}
+            if let value=values.removeValue(forKey:old){
+                values[path]=value
+                metadata[field]=try JSONEncoder().encode(values)
+            }
+        }
+        for (field,bytes) in metadata{prefs.set(bytes,forKey:field)}
+        if let id{
+            prefs.set(id,forKey:dest)
+            prefs.set(match.revision,forKey:dest+".stamp")
+            prefs.set(usb,forKey:dest+".usb")
+            prefs.set(time,forKey:dest+".time")
+            if let original=prefs.string(forKey:src+".import"),original==prefs.string(forKey:src+".stamp"){
+                prefs.set(match.revision,forKey:dest+".import")
+            }
+            if usb{prefs.set(path,forKey:"c2sync.usb."+String(match.fingerprint.prefix(24)))}
+        }
+        if let meter{prefs.set(meter,forKey:match.meterPrefix+path)}
+        if usb{prefs.set(true,forKey:"C2USB."+path)}
+        if let start=prefs.object(forKey:"C2Start."+old) as? Date{prefs.set(start,forKey:"C2Start."+path)}
+        if let source=prefs.dictionary(forKey:"C2Origin."+old)?["source"] as? String,
+           let a=try? FileManager.default.attributesOfItem(atPath:path),let date=a[.modificationDate],let size=a[.size] {
+            prefs.set(["source":source,"date":date,"size":size],forKey:"C2Origin."+path)
+        }
+        recent=recent.map{$0==old ? path:$0}
+        for suffix in ["",".stamp",".usb",".time",".import"]{prefs.removeObject(forKey:src+suffix)}
+    }
+}
