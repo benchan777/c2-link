@@ -50,6 +50,21 @@ class SyncTest {
             prefs.edit().putString("meter:"+f.name,"usb").commit()
         }
     }
+    @Test fun sharedIdCannotDeleteBoth(){
+        val c=Client("duplicate");val folder=Folder()
+        c.seed();c.sync.run(folder)
+        val duplicate=File(c.store.dir,"C2-Recording-2.csv")
+        duplicate.writeBytes(csv)
+        c.prefs.edit().putString("meter:"+duplicate.name,"usb").commit()
+        c.sync.run(folder)
+        assertTrue(c.store.locked(id))
+        assertFalse(c.sync.deleteLocal(id))
+        assertFalse(c.ledger.contains("delete.$id"))
+        assertTrue(duplicate.delete())
+        c.sync.run(folder)
+        assertTrue(c.store.file(id).exists())
+        assertEquals(1,folder.blobs.keys.count{it.endsWith(".bin")})
+    }
     @Test fun automaticDeadlines(){
         var now=0L
         val plan=SyncSchedule{now}

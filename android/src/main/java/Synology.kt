@@ -212,12 +212,46 @@ internal object Synology {
         committed()
     }
     // A null result means the CSV was removed successfully.
-    fun removeRecording(f:File):String?{
+    fun recordingId(f:File)=labels.getString("sync:"+f.name,null)
+    fun peers(f:File):List<File>{
+        val id=recordingId(f)?:return emptyList()
+        return f.parentFile!!.listFiles()?.filter{it!=f && it.extension=="csv" && recordingId(it)==id}
+            ?:throw java.io.IOException("Library unavailable")
+    }
+    fun removeRecording(f:File,remote:Boolean,peer:File?,peerRevision:String?):String?{
         if(busy || editing)return "Library busy. Retry after sync or editing finishes."
         if(protected(f))return "Active recording. Finish recording first."
         val d=target
         val id=labels.getString("sync:"+f.name,null)
-        val state=if(d!=null && id!=null)ledger(d) else null
+        val others=runCatching{peers(f)}.getOrNull()?:return "Library unavailable."
+        if(others.isNotEmpty() || peer!=null){
+            if(remote || peer==null || peer !in others || protected(peer) || !peer.isFile ||
+                !peer.canRead() || peer.revision()!=peerRevision || peer.name==AutomaticCsv(peer.parentFile!!).protectedName())
+                return "Shared recording changed. Keep one verified copy."
+            val edit=labels.edit()
+            for(prefix in listOf("note:","label:","meter:")){
+                val from=labels.getString(prefix+f.name,null).orEmpty()
+                val to=labels.getString(prefix+peer.name,null).orEmpty()
+                if(from.isNotBlank() && to.isNotBlank() && from!=to)return "Resolve different labels, notes or meter totals first."
+                if(from.isNotBlank())edit.putString(prefix+peer.name,from)
+            }
+            if(labels.getBoolean("star:"+f.name,false))edit.putBoolean("star:"+peer.name,true)
+            if(!edit.commit())return "Could not preserve recording details."
+            // Keep the source outside the scanned library. Never issue a tombstone here.
+            val backup=File(context.filesDir,"removed-duplicates")
+            if(!backup.isDirectory && !backup.mkdirs())return "Could not retain original."
+            if(!f.renameTo(File(backup,java.util.UUID.randomUUID().toString()+".csv")))return "Could not remove duplicate."
+            return null
+        }
+        if(remote && (d==null || id==null))return "Sync and review before deleting."
+        if(remote && labels.getBoolean("usb:sync:"+f.name,false)){
+            val files=f.parentFile!!.listFiles()?:return "Library unavailable."
+            if(files.any{it!=f && it.extension=="csv" &&
+                (labels.contains("meter:"+it.name)||labels.getBoolean("usb:sync:"+it.name,false)) &&
+                (recordingId(it)==null || labels.getString("stamp:sync:"+it.name,null)!=it.revision())})
+                return "Sync to check other USB copies first."
+        }
+        val state=if(remote && d!=null && id!=null)ledger(d) else null
         if(state!=null){
             if(labels.getString("stamp:sync:"+f.name,null)!=f.revision())
                 return "File differs from its synced revision. Sync and review before deleting."

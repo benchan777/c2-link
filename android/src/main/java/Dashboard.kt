@@ -792,7 +792,14 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
        IconButton({report=""}){Icon(Icons.Default.Close,"Dismiss library report")}
    }
    marked?.let{a->Line{Text("Reference · "+a.name,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.labelLarge);TextButton({reference=""}){Text("Clear reference")}}}
-   LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
+   val state=rememberLazyListState()
+   LaunchedEffect(h.routes.focusRecording,rows.map{it.file.name}){
+      val name=h.routes.focusRecording?:return@LaunchedEffect
+      filter="All sources";query="";stars=false;syncFilter=0;clear()
+      val index=rows.indexOfFirst{it.file.name==name}
+      if(index>=0){expanded=name;state.scrollToItem(index);h.routes.focusRecording=null}
+   }
+   LazyColumn(state=state,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
      if(rows.isEmpty())item{Small("No matching recordings. Record a session or import from USB.")}
      items(rows,key={it.file.name}){e->
        val f=e.file
@@ -1231,11 +1238,12 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
  var undo by remember{mutableStateOf(false)}
  val scope=rememberCoroutineScope()
  fun available()=!Synology.busy && inputs.none{h.isOpen(it.file)||it.stamp!=it.file.revision()||it.file.name==AutomaticCsv(it.file.parentFile!!).protectedName()}
+ var remoteRemoval by remember{mutableStateOf(false)}
  val requests=if(action=="Delete")rememberRemoval(items.map{it.file}) else null
  LaunchedEffect(undo){
    if(undo && requests!=null){
     delay(6000)
-    val failure=removeConfirmed(h,requests)
+    val failure=removeConfirmed(h,requests,remoteRemoval)
     if(failure!=null)h.routes.notice(failure)
     done()
    }
@@ -1251,7 +1259,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
  AlertDialog(onDismissRequest={if(!busy)close()},title={Text(action)},text={
    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
     if(action=="Merge")Small("Check local start times. USB and imported dates may reflect import time. Originals are kept.")
-    if(action=="Delete")Text(if(Synology.target==null)"Remove from this phone? Meter storage is unchanged." else "Remove from this phone and synced libraries? Meter storage is unchanged.")
+    if(action=="Delete")RemovalOptions(requests,remoteRemoval){remoteRemoval=it}
     items.forEachIndexed{i,e->
       Text(e.name+" · "+source(h,e.file),style=MaterialTheme.typography.titleSmall)
       if(e.issue!=null)Small(e.issue) else Small(Engine.duration(e.duration)+Engine.fmt(" · %.6f Wh · %.3f mAh",e.wh,e.mah))
@@ -1292,7 +1300,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
        catch(ex:Exception){error=ex.message?:"Could not merge recordings."}
        finally{busy=false}
      }
-   },enabled=!busy&&(action!="Delete"||requests!=null)){Text(when(action){"Merge"->if(plan==null)"Preview" else "Save merge";else->"Delete selected"})}
+   },enabled=!busy&&(action!="Delete"||requests!=null)){Text(when(action){"Merge"->if(plan==null)"Preview" else "Save merge";else->if(remoteRemoval)"Delete from all devices" else if(requests?.any{it.peer!=null}==true)"Remove duplicate reference" else "Remove from this device"})}
  })
 }
 

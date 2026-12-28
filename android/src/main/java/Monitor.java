@@ -85,11 +85,7 @@ public class Monitor extends Service {
     String key="import:"+transfer.fingerprint();
     String old=prefs.getString(key,"");
     String meter=fmt("%.6f Wh    ·    %.3f mAh",transfer.slot.mwh/1000.,transfer.slot.mah);
-    if(!old.isEmpty()&&new File(dir,old).isFile()){
-     prefs.edit().putString("meter:"+old,meter).apply();
-     result="This recording is already in History.";
-    }
-    else{
+    {
      tmp=File.createTempFile("offline-",".part",dir);
      Totals totals;
      try(Writer w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp),"UTF-8"))){
@@ -99,9 +95,10 @@ public class Monitor extends Service {
      if(tmp.length()<=16L*1024*1024){
       String id=CsvWire.INSTANCE.validate(java.nio.file.Files.readAllBytes(tmp.toPath()),true);
       baseId=id;
-      String match=prefs.getString("usbMatch:"+id,"");
-      if(!match.isEmpty()&&new File(dir,match).isFile()){
-       prefs.edit().putString(key,match).putString("meter:"+match,meter).apply();
+      File existing=ImportLibrary.find(tmp,prefs,id,prefs.getString("usbMatch:"+id,old));
+      if(existing!=null){
+       String match=existing.getName();
+       prefs.edit().putString(key,match).putString("usbMatch:"+id,match).putString("meter:"+match,meter).apply();
        return "This recording is already in History.";
       }
      }
@@ -120,7 +117,7 @@ public class Monitor extends Service {
      result=label+fmt(" saved in History. Estimated %.6f Wh from %,d samples.",totals.wh,totals.count);
     }
    }catch(IOException|RuntimeException ex){
-    result="Import failed. Check storage or copy the report."; 
+    result="Import failed. "+(ex instanceof IOException && ex.getMessage()!=null && ex.getMessage().startsWith("Matching samples")?ex.getMessage():"Check storage or copy the report.");
    }finally{if(tmp!=null&&tmp.exists())tmp.delete();}
    return result;
  }

@@ -316,6 +316,38 @@ class HomeTest {
         assertTrue(f.canQueueRecording())
     }
 
+    @Test fun verifiedUsbCopies(){
+        val h=ui.activity
+        val dir=Exports.folder(h)
+        val a=File(dir,"C2-Recording-first.csv")
+        val b=File(dir,"C2-Recording-other.csv")
+        val tmp=File(dir,"candidate.tmp")
+        val csv=Engine.HEADER+"5,1,5,5,0,0,0\r\n"
+        a.writeText(csv)
+        tmp.writeText(csv.replace("\r\n","\n").replace("5,1,","5.0,1,"))
+        val id=CsvWire.validate(a.readBytes(),true)!!
+        h.prefs.edit().putString("sync:"+a.name,id).putBoolean("usb:sync:"+a.name,true).apply()
+        assertEquals(a,ImportLibrary.find(tmp,h.prefs,id,"stale.csv"))
+        assertEquals(a,ImportLibrary.find(tmp,h.prefs,null,null))
+        tmp.writeText(csv.replace(",5,5,",",8,5,"))
+        assertTrue(runCatching{ImportLibrary.find(tmp,h.prefs,id,null)}.isFailure)
+        b.writeText(csv)
+        h.prefs.edit().putString("sync:"+b.name,id).putString("note:"+b.name,"Keep")
+            .putBoolean("star:"+b.name,true).apply()
+        kotlinx.coroutines.runBlocking{
+            val batch=listOf(DeleteRequest(a),DeleteRequest(b))
+            batch.forEach{it.capture()}
+            assertNotNull(removeConfirmed(h,batch))
+            assertNotNull(removeConfirmed(h,batch.takeLast(1),true))
+            assertTrue(a.exists() && b.exists())
+            assertNull(removeConfirmed(h,batch.takeLast(1)))
+            assertFalse(b.exists())
+            assertEquals(csv,a.readText())
+            assertEquals("Keep",h.prefs.getString("note:"+a.name,null))
+            assertTrue(h.prefs.getBoolean("star:"+a.name,false))
+        }
+    }
+
     @Test fun deletionGuards(){
         val h=ui.activity
         val dir=Exports.folder(h)
@@ -385,7 +417,7 @@ class HomeTest {
         tap("Compare")
         tap("Done")
         ui.onNodeWithContentDescription("Delete").performClick()
-        tap("Delete selected")
+        tap("Remove from this device")
         tap("Undo")
         tap("Merge")
         tap("Preview")

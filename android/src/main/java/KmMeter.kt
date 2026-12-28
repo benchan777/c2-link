@@ -381,12 +381,19 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                                 Text("%,d samples · %ds · %s".format(e.n,e.ms/1000,if(e.ms>0)Engine.duration((e.n-1)*e.ms) else "JSON only"),style=MaterialTheme.typography.bodySmall)
                                 Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelMedium)
                                 if(saved!=null && e.ms>0){
+                                    if(selected.isEmpty()){
+                                        Row(Modifier.horizontalScroll(rememberScrollState())){
+                                            TextButton({h.routes.focusRecording=saved.name;close();h.history()},enabled=!busy){Text("Show in Recordings")}
+                                            TextButton({h.saveCSV(saved)},enabled=!busy){Text("Export CSV…")}
+                                        }
+                                    }
                                     val wh by produceState<Double?>(null,saved,m.version){
                                         value=null
                                         value=withContext(Dispatchers.IO){processedWh(saved)}
                                     }
                                     Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
                                         if(selected.isEmpty())CounterWarning(h,saved,m.version)
+
                                         Text(wh?.let{"Processed · %.6f Wh".format(it)}?:"Processed · —",style=MaterialTheme.typography.labelMedium)
                                     }
                                 }else if(e.ms>0){

@@ -51,6 +51,7 @@ class Routes {
     var scan by mutableStateOf("")
     fun notice(s:String){message=s}
     fun show(s:String){title=s}
+    var focusRecording by mutableStateOf<String?>(null)
     var counterIndex:Int?=null
     @JvmOverloads fun graph(f:File,sample:Int?=null){counterIndex=sample;if(f.jsonOnly){file(f);return};title="";graphPath=f.name}
     fun file(f:File){current=f;show("Recording")}
@@ -86,6 +87,7 @@ class Routes {
         Transfer(h,title=="USB recordings",::close);return
     }
     val file=r.current
+    var remoteRemoval by remember(title,file){mutableStateOf(false)}
     val requests=if(title=="Delete" && file!=null)rememberRemoval(listOf(file)) else null
     val fallback by produceState<String?>(null,file,title,Synology.last){
         if(file!=null && (title=="Recording" || title=="Edit label")){
@@ -117,7 +119,7 @@ class Routes {
                     if(!h.isOpen(f) && !Synology.busy)TextButton({r.show("Delete")}){Text("Delete",color=MaterialTheme.colorScheme.error)}
                 }
                 "Edit label"->OutlinedTextField(label,{label=it.take(64)},singleLine=true,placeholder={Text("Default name")})
-                "Delete"->Text("Delete "+file?.name+if(Synology.target==null)" from this device?" else " from this device and synced libraries? Meter memory is unchanged.")
+                "Delete"->RemovalOptions(requests,remoteRemoval){remoteRemoval=it}
             }
         }
     },dismissButton={TextButton(::close){Text(if(title=="Bluetooth")"Stop" else "Cancel")}},confirmButton={
@@ -137,10 +139,10 @@ class Routes {
                     }
                     "Edit label"->file?.let{f->saveRecordingLabel(h,f,label,fallback)}
                     "Delete"->if(requests!=null)scope.launch {
-                        removeConfirmed(h,requests)?.let{r.notice(it)}
+                        removeConfirmed(h,requests,remoteRemoval)?.let{r.notice(it)}
                     }
                 }
-            },enabled=title!="Delete"||requests!=null){Text(if(title=="Edit label")"Save" else if(title=="Reset session")"Save and Reset" else title)}
+            },enabled=title!="Delete"||requests!=null){Text(if(title=="Edit label")"Save" else if(title=="Reset session")"Save and Reset" else if(title=="Delete" && !remoteRemoval)"Remove locally" else title)}
         }
     })
 }
@@ -414,7 +416,10 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 Button({confirm=true},enabled=ready){Text("Check slots")}
                 Text(status)
             }
-            if(usb||busy)Box(full.heightIn(min=5.dp)){
+            if(usb && reader!=null && checked && reader.list?.found==2){
+                FilledTonalButton({reader.request(0,UsbRecords.Mode.BATCH)},enabled=ready){Text("Import all new")}
+            }
+            if((usb||busy) && (reader?.active?:-1)<0)Box(full.heightIn(min=5.dp)){
               if(busy)Column{
                 val progress=reader?.progress ?: test?.raw?.takeIf{it.isNotEmpty()}?.let{test.received.toFloat()/it.size} ?: -1f
                 if(progress<0)LinearProgressIndicator() else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)})
@@ -423,7 +428,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
             }
             if(!usb || checked && (reader?.list?.found?:0)>0)for(i in 0..1){
                 val slot=if(usb)reader?.list?.slots?.get(i) else test?.slots?.get(i)
-                Card(Modifier.fillMaxWidth()){
+                if(usb && reader!=null && slot!=null){
+                    SlotActions(h,reader,slot,busy,reader.progress,close)
+                }else Card(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(16.dp)){
                         Text("Slot ${i+1}",style=MaterialTheme.typography.titleMedium)
                         Text(slot?.description() ?: if(usb&&reader?.list!=null)"Empty" else "No confirmed details")
@@ -473,4 +480,84 @@ private fun parseSetting(i:Int,raw:String):Double?{
             DiagnosticLog(h,report){h.s?.clearEvents();report=h.s?.diagnostics().orEmpty()}
         }
     }
+}
+
+@Composable private fun SlotActions(h:Home,reader:UsbRecords,slot:Offline.Slot,busy:Boolean,progress:Float,close:()->Unit){
+    val i=slot.id
+    val key="slot.last.$i"
+    val name=h.prefs.getString(key,null)
+    val file=name?.let{File(Exports.folder(h),it)}
+    val same=h.prefs.getString("$key.meta",null)==Offline.hex(reader.list.metadata[i],21)
+    val available=file?.isFile==true
+    val expected=h.prefs.getString("$key.digest",null)
+    var revision by remember(slot){mutableIntStateOf(0)}
+    val verified by produceState<Boolean?>(null,slot,expected,revision,busy){
+        value=null
+        if(!busy && available)value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+            runCatching{ImportLibrary.fingerprint(file)==expected}.getOrDefault(false)
+        }
+    }
+    val saved=same && available && verified==true
+    val working=busy && reader.active==i
+    var more by remember(slot){mutableStateOf(false)}
+    var details by remember(slot){mutableStateOf(false)}
+    val status=when{
+        working->"Transferring"
+        saved->"✓ Imported"
+        same && !available->"Local copy missing"
+        same && verified==null->"Checking copy…"
+        same->"Local copy changed"
+        name!=null->"Slot changed"
+        else->"Ready to import"
+    }
+    Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text("Slot ${i+1}",style=MaterialTheme.typography.titleMedium)
+                Text(status,color=if(saved)voltageInk() else MaterialTheme.colorScheme.primary)
+            }
+            Row{
+                cell("Meter energy","%.6f Wh".format(slot.mwh/1000.0),energyInk())
+                cell("Meter charge","%.3f mAh".format(slot.mah),chargeInk())
+            }
+            Row{
+                cell("Duration",Engine.duration((slot.n-1L)*slot.ms))
+                cell("Samples","%,d · %.3g SPS".format(slot.n,1000.0/slot.ms))
+            }
+            if(available){
+                Small((if(same)"" else "Previous · ")+h.title(file))
+                if(saved)Small("Local copy verified"+if(Synology.synced(file))" · Synced" else "")
+            }
+            if(working){
+                if(progress<0)LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+            }
+            Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton({reader.request(i,UsbRecords.Mode.EXPORT)},enabled=!busy){Text("Export CSV…")}
+                Spacer(Modifier.weight(1f))
+                Box{
+                    IconButton({more=true},enabled=!busy){Icon(Icons.Default.MoreVert,"Slot actions")}
+                    DropdownMenu(more,{more=false}){
+                        if(available){
+                            DropdownMenuItem({Text("Show in Recordings")},{more=false;h.routes.focusRecording=file.name;close();h.history()})
+                            DropdownMenuItem({Text("Verify local copy")},{more=false;revision++})
+                        }
+                        DropdownMenuItem({Text("Download again")},{more=false;reader.request(i,UsbRecords.Mode.IMPORT)})
+                        DropdownMenuItem({Text("Recording details")},{more=false;details=true})
+                    }
+                }
+            }
+            if(saved){
+                Button({h.routes.graph(file)},Modifier.fillMaxWidth(),enabled=!busy){Text("Open recording")}
+            }else{
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    FilledTonalButton({reader.request(i,UsbRecords.Mode.IMPORT)},Modifier.weight(1f),enabled=!busy){Text("Import only")}
+                    Button({reader.request(i)},Modifier.weight(1f),enabled=!busy){Text(if(same && !available)"Restore" else "Import & open")}
+                }
+            }
+        }
+    }
+    if(details)AlertDialog(onDismissRequest={details=false},title={Text("Slot ${i+1} · $status")},
+        text={Text(slot.description()+"\n\nMeter totals may differ from sample totals. Export leaves the library and meter unchanged.")},
+        confirmButton={TextButton({details=false}){Text("OK")}})
 }

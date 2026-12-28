@@ -181,6 +181,16 @@ public class Home extends androidx.activity.ComponentActivity {
       if(header==null||!HEADER.trim().equals(header.replace("\uFEFF","").trim()))throw new IOException();
      }
      Series.load(tmp,getCacheDir(),tmp.length());
+     File existing=ImportLibrary.find(tmp,prefs,null,null);
+     if(existing!=null){
+      runOnUiThread(()->{
+       if(!isDestroyed())new android.app.AlertDialog.Builder(this).setTitle("Already in Recordings")
+        .setMessage(title(existing)).setPositiveButton("Open existing",(dialog,which)->{
+          if(existing.isFile()){history();routes.graph(existing);}else say("File unavailable. Try again.");
+        }).setNegativeButton("Cancel",null).show();
+      });
+      return;
+     }
      String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
      File dest=new File(Exports.folder(this),"C2-Import-"+stamp+".csv");
      java.nio.file.Files.move(tmp.toPath(),dest.toPath());
@@ -211,13 +221,15 @@ public class Home extends androidx.activity.ComponentActivity {
    },"C2 report").start();
    return;
   }
-  if(request!=15||code!=RESULT_OK||data==null||saving==null)return;
+  if(request!=15||saving==null)return;
+  if(code!=RESULT_OK||data==null){if(saving.getName().startsWith("C2-Slot-")&&getCacheDir().equals(saving.getParentFile()))saving.delete();saving=null;return;}
   final File src=saving;final long length=src.length();saving=null;
   new Thread(()->{
    try(InputStream in=new FileInputStream(src);OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
     byte[] buf=new byte[65536];long left=length;
     while(left>0){int n=in.read(buf,0,(int)Math.min(left,buf.length));if(n<0)throw new EOFException();out.write(buf,0,n);left-=n;}
    }catch(Exception ex){runOnUiThread(()->say("Could not save copy"));return;}
+   finally{if(src.getName().startsWith("C2-Slot-")&&getCacheDir().equals(src.getParentFile()))src.delete();}
    runOnUiThread(()->say("CSV saved"));
   }).start();
  }

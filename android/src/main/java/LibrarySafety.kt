@@ -2,6 +2,7 @@ package app.c2link.monitor
 
 import androidx.compose.runtime.*
 import java.io.File
+import androidx.compose.material3.Text
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -40,11 +41,22 @@ private suspend fun digest(file:File):ByteArray?=withContext(Dispatchers.IO){
 internal class DeleteRequest(val file:File){
     private val identity=file.identity()
     private val account=Synology.target
+    val id=Synology.recordingId(file)
+    var peer:File?=null
+    var peerRevision:String?=null
+    private var checked=false
     private var original:ByteArray?=null
     suspend fun capture(){
         if(identity!=null)original=digest(file)
+        withContext(Dispatchers.IO){
+            val others=runCatching{Synology.peers(file)}.getOrNull()?:return@withContext
+            peer=others.firstOrNull()
+            peerRevision=peer?.revision()
+            checked=true
+        }
     }
     fun blocked(h:Home):String?=when{
+        !checked || id!=Synology.recordingId(file)->"Library changed. Review before removing."
         account!=Synology.target->"Sync account changed. Reopen the confirmation."
         Synology.busy->"Wait for synchronization to finish."
         h.isOpen(file)->"Finish the active recording first."
@@ -56,6 +68,12 @@ internal class DeleteRequest(val file:File){
     }
     suspend fun validate(h:Home):String?{
         blocked(h)?.let{return it}
+        val other=peer
+        if(other!=null && !withContext(Dispatchers.IO){
+            runCatching{!file.isKm && !other.isKm && !File(file.path+".joins").exists() &&
+                !File(other.path+".joins").exists() && other.revision()==peerRevision &&
+                ImportLibrary.equivalent(file,other)}.getOrDefault(false)
+        })return "Cannot verify a matching copy. Both originals kept."
         val current=digest(file)?:return "File could not be read. Nothing removed."
         return if(!current.contentEquals(original))"Recording changed. Review it before deleting." else blocked(h)
     }
@@ -72,17 +90,28 @@ internal class DeleteRequest(val file:File){
     return if(ready)requests else null
 }
 
-internal suspend fun removeConfirmed(h:Home,requests:List<DeleteRequest>):String?{
+internal suspend fun removeConfirmed(h:Home,requests:List<DeleteRequest>,remote:Boolean=false):String?{
+    if(requests.any{r->r.peer!=null && requests.any{it.file==r.peer}})return "Keep one copy. Remove duplicate references individually."
     for(r in requests)r.validate(h)?.let{return r.file.name+" · "+it}
     // Keep the last revision check and the existing sync ledger update on the same handler.
     val errors=mutableListOf<String>()
     for(r in requests){
         val f=r.file
-        val reason=r.blocked(h)?:Synology.removeRecording(f)
+        val reason=r.blocked(h)?:Synology.removeRecording(f,remote,r.peer,r.peerRevision)
         if(reason!=null){errors+=f.name+" · "+reason;continue}
         val edit=h.prefs.edit()
         listOf("label:","note:","star:","meter:").forEach{edit.remove(it+f.name)}
         edit.apply()
     }
     return if(errors.isEmpty())null else "${errors.size} skipped. "+errors.take(3).joinToString("\n")
+}
+
+@Composable internal fun RemovalOptions(requests:List<DeleteRequest>?,remote:Boolean,setRemote:(Boolean)->Unit){
+    if(requests==null){Text("Checking recordings…");return}
+    if(requests.any{it.peer!=null}){
+        Text("Remove duplicate reference · shared copies stay on the server. The original duplicate is retained privately on this phone.")
+    }else if(Synology.target!=null && requests.all{it.id!=null}){
+        androidx.compose.material3.FilterChip(selected=remote,onClick={setRemote(!remote)},label={Text("Delete from all devices")})
+    }
+    Text(if(remote)"Delete local files and request removal from synced devices." else "Remove from this device only. Synced copies may return. Meter storage is unchanged.")
 }

@@ -86,6 +86,7 @@ internal class RecordingSync(
     }
 
     fun deleteLocal(id: String): Boolean {
+        if(locked(id))return false
         // Record intent before unlink, including an upload currently in flight.
         if (!ledger.edit().putBoolean("delete.$id", false).commit()) return false
         if (file(id).delete()) return true

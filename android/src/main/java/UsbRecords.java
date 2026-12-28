@@ -58,14 +58,30 @@ final class UsbRecords {
   if(closed)return;
   meters.updateC2();
   meters.setC2Count(result!=null && meters.getC2().size()==1 && meters.getC2().contains(source)?result.found:null);
-  busy=saving=false;list=result;status=message;refresh();
+  busy=saving=false;list=result;status=message;active=-1;refresh();
+  if(mode==Mode.BATCH && !stopped && result!=null && queued!=null){
+   boolean unchanged=java.util.Arrays.equals(queued,result.metadata[1]);
+   queued=null;batchResult="Slot 1 · "+message+"\n";
+   if(unchanged)request(1,Mode.BATCH);
+   else status="Slot 1 checked. Slot 2 changed. Refresh before importing.";
+  }else if(mode==Mode.BATCH && !batchResult.isEmpty())status=batchResult+"Slot 2 · "+message;
  }
  static boolean matches(UsbDevice d){
   return d.getVendorId()==0x2e88&&d.getProductId()==0xc2c2||
          d.getVendorId()==0x2e3c&&d.getProductId()==0x5780;
  }
- void request(int id){
+ enum Mode { OPEN, IMPORT, EXPORT, BATCH }
+ int active=-1;
+ Mode mode;
+ byte[] queued;
+ String batchResult="";
+ void request(int id){request(id,Mode.OPEN);}
+ void request(int id,Mode operation){
   if(busy)return;
+  if(id>=0&&(list==null||list.metadata[id]==null))return;
+  active=id;mode=operation;
+  if(operation==Mode.BATCH&&id==0){queued=list.metadata[1];batchResult="";}
+  else if(operation!=Mode.BATCH){queued=null;batchResult="";}
   selection=id<0?null:list.metadata[id];
   if(id<0)list=null;
   report="C2 Link "+version()+" · USB offline recordings\n";
@@ -95,14 +111,26 @@ final class UsbRecords {
     Offline.Transfer t=read(device,reader);
     if(stopped)throw new IOException("Cancelled.");
     if(t==null)message=reader.found==0?"No saved recordings.":reader.found==1?"One recording found.":"Two recordings found.";
-    else{
-     h.h.post(()->{if(!closed){status="Saving to History…";saving=true;progress=-1;}});
+    else if(mode==Mode.EXPORT){
+     File out=File.createTempFile("C2-Slot-"+(t.slot.id+1)+"-", ".csv",h.getCacheDir());
+     try(Writer w=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(out),"UTF-8"))){t.write(w);}
+     catch(IOException e){out.delete();throw e;}
+     h.h.post(()->{if(!closed&&!h.isDestroyed())h.saveCSV(out);else out.delete();});
+     message="Choose a destination for the standalone CSV.";
+    }else{
+     h.h.post(()->{if(!closed){status="Verifying samples…";saving=true;progress=-1;}});
      message=Monitor.storeImport(h.getApplicationContext(),t,"USB");
      if(message.startsWith("Import failed"))throw new IOException(message);
      String saved=h.prefs.getString("import:"+t.fingerprint(),"");
      File imported=new File(Exports.folder(h),saved);
-     if(message.contains("already"))h.h.post(()->{if(!closed)h.say("Already imported · opening saved recording");});
-     if(imported.isFile())h.h.post(()->{if(!closed&&!h.isDestroyed()){h.history();h.routes.graph(imported);}});
+     if(!imported.isFile())throw new IOException("Local copy unavailable. Refresh and retry.");
+     String key="slot.last."+t.slot.id;
+     h.prefs.edit().putString(key,saved).putString(key+".meta",Offline.hex(selection,21))
+       .putString(key+".digest",ImportLibrary.fingerprint(imported)).apply();
+     if(mode==Mode.OPEN){
+      if(message.contains("already"))h.h.post(()->{if(!closed)h.say("Already imported · opening saved recording");});
+      h.h.post(()->{if(!closed&&!h.isDestroyed()){h.history();h.routes.graph(imported);}});
+     }
     }
     ok=true;
    }catch(IOException ex){message=ex.getMessage();}

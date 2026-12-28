@@ -106,7 +106,7 @@ internal class CsvStore(val dir:File,val prefs:SharedPreferences,private val bus
             }
             if(prefs.getBoolean("usb:$key",false) && prefs.getString("usbMatch:$id",null)!=f.name)
                 prefs.edit().putString("usbMatch:$id",f.name).apply()
-            files.putIfAbsent(id,f)
+            if(files.putIfAbsent(id,f)!=null){protectedIds.add(id);skipped++}
         }
         return files.keys.toSet()
     }
