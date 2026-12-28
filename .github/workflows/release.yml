@@ -45,7 +45,7 @@ jobs:
       - run: bash tests/run.sh
   android:
     needs: [select, checks, jvm]
-    if: "!failure() && !cancelled() && (inputs.platform == 'android' || needs.select.outputs.android == 'true')"
+    if: "!failure() && !cancelled() && needs.checks.result == 'success' && needs.jvm.result == 'success' && (inputs.platform == 'android' || needs.select.outputs.android == 'true')"
     uses: ./.github/workflows/android.yml
   jvm:
     needs: select

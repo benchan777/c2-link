@@ -26,6 +26,25 @@ Run the relevant build on each host. Omit the platform for automatic selection o
 - The native Mac build uses Apple Silicon and Xcode 26.1.1. Select Xcode through DEVELOPER_DIR. The native checks exercise merges, sync, Bluetooth cancellation and recovery. The build creates an ad hoc ZIP for local signing. A Mac can run this command directly without a GitHub runner or signing credentials.
 - The private cache defaults to `../c2-build-cache` relative to the checkout. Set C2_CACHE to an absolute location outside the repository to override it. The build prints the verified path. Source files and platform checks determine each cache key. Shared tests run on every build. Use `--rebuild` after toolchain changes. Keep each cache private and use one writer at a time.
 
+For a two-platform local build, both platform test suites finish before either
+pending package starts. Android runs JVM tests without the native task and checks
+the reports and Compose images. Release assembly still validates the native
+libraries and the optimized APK. With at least four available CPUs the scheduler
+runs two platforms concurrently and splits the Gradle and Cargo worker budget.
+Set C2_BUILD_JOBS to a positive integer to lower that budget. Values below four
+serialize the platforms. The limit is not a process-wide cap on Swift or JVM threads.
+
+Unsigned KM003C products and Cargo dependencies live under C2_CACHE/native by
+platform. Set C2_NATIVE_CACHE to an absolute private path to relocate this tree.
+The key includes pinned sources, fixtures, lockfiles, build scripts, compiler
+versions, target flags and SDK metadata. App-only edits reuse the helper after
+checksum verification. Packaging copies it before signing. A checksum mismatch
+stops the build. Use a fresh C2_NATIVE_CACHE together with --rebuild to recover
+or after replacing tools or an SDK in place. With --rebuild alone, final app
+packages are regenerated but eligible native products are still reused. Old key
+directories can be retired manually while builds are idle. Never share a writable
+native cache with an untrusted job.
+
 If using two hosts, copy the entire printed Mac cache subdirectory, including its checksum, into the same relative location under C2_CACHE on the signing host via a trusted channel. Use the same committed sources on both hosts. Checksums detect corruption, so only accept artifacts built on trusted hosts. No keys need to travel to the build machine.
 
 ## Linux to Apple Silicon
@@ -103,7 +122,7 @@ python3 signing/local.py publish ../private-247 --staged
 
 This verifies the draft commit and GitHub asset digests against the signed files before publication. Both publication paths check the remote tag before removing generated outputs and signing copies for the released platforms. Run only one build or publish operation at a time. Keep the preparation folder dedicated to the release. Copy any test screenshots or reports you need before publishing.
 
-The publisher keeps signed packages, manifests, the private build cache (including Android mappings), the KM003C source checkout, SDKs and compiler caches. It removes only a clean upload worktree with the matching branch and packages/TAG. When staging, copy only the signed ZIP or APK, SHA256SUMS and TAG. Leave .idsig files in the preparation folder. Modified worktrees and Git branches are retained. Direct GitHub publication bypasses local cleanup.
+The publisher keeps signed packages, manifests, the private build cache (including Android mappings), per-platform KM003C checkouts, Cargo targets, Kotlin caches, SDKs and compiler caches. It removes only a clean upload worktree with the matching branch and packages/TAG. When staging, copy only the signed ZIP or APK, SHA256SUMS and TAG. Leave .idsig files in the preparation folder. Modified worktrees and Git branches are retained. Direct GitHub publication bypasses local cleanup.
 
 ## Optional Ubuntu workflows
 

@@ -7,6 +7,78 @@ import local
 
 
 class LocalReleaseTests(unittest.TestCase):
+    def test_parallel_gate(self):
+        from threading import Barrier
+        for fail in (True, False):
+            gate = Barrier(2, timeout=10)
+            completed = set()
+            def check(app, offline, jobs):
+                self.assertTrue(offline)
+                self.assertEqual(jobs, 2)
+                gate.wait()
+                if fail and app == 'android':
+                    raise RuntimeError('failed regression')
+                completed.add(app)
+            def package(app, offline, jobs):
+                self.assertEqual(completed, {'android', 'mac'})
+                self.assertEqual(jobs, 2)
+            with patch.object(local.shutil, 'which', return_value='aapt'), \
+                 patch.object(local, 'cpu_budget', return_value=4), \
+                 patch.object(local, 'preflight', check), \
+                 patch.object(local, 'package', side_effect=package) as build:
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError, 'failed regression'):
+                        local.build_apps(['android','mac'], True, True)
+                    build.assert_not_called()
+                else:
+                    local.build_apps(['android','mac'], True, True)
+                    self.assertEqual(build.call_count, 2)
+
+    def test_small_budget_serial_order(self):
+        calls = []
+        with patch.object(local.shutil, 'which', return_value='aapt'), \
+             patch.object(local, 'cpu_budget', return_value=2), \
+             patch.object(local, 'preflight', lambda *a: calls.append(('test', *a))), \
+             patch.object(local, 'package', lambda *a: calls.append(('build', *a))):
+            local.build_apps(['android','mac'], True, True)
+        self.assertEqual(calls, [(phase, app, True, 2) for phase in ('test','build')
+                                 for app in ('android','mac')])
+
+    def test_native_cache(self):
+        import runpy
+        cache = runpy.run_path(str(local.ROOT/'km/cache.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'km').mkdir()
+            sdk = root/'source.properties'
+            sdk.write_text('ndk1')
+            lock = root/'android/build/km/android/native/Cargo.lock'
+            lock.parent.mkdir(parents=True)
+            lock.write_text('rev1')
+            with patch('subprocess.check_output', return_value=b'tool v1') as tool:
+                def key():
+                    return cache['key']('android', root, root)
+                first = key()
+                self.assertEqual(first, key())
+                lock.write_text('rev2')
+                second = key()
+                sdk.write_text('ndk2')
+                third = key()
+                tool.return_value = b'tool v2'
+                self.assertEqual(len({first, second, third, key()}), 4)
+            product = root/'lib.so'
+            dest = root/'packaged.so'
+            with patch('subprocess.run', side_effect=lambda *a, **kw: product.write_bytes(b'unsigned')) as cargo:
+                cache['install'](product, dest, ['cargo'])
+                dest.write_bytes(b'signed')
+                cache['install'](product, dest, ['cargo'])
+                self.assertEqual(dest.read_bytes(), b'unsigned')
+                product.write_bytes(b'bad')
+                with self.assertRaisesRegex(SystemExit, 'Damaged'):
+                    cache['install'](product, dest, ['cargo'])
+                self.assertEqual(dest.read_bytes(), b'unsigned')
+                cargo.assert_called_once_with(['cargo'], check=True)
+
     def test_platform_baselines(self):
         releases = [{'tagName':'v3.1.0'}, {'tagName':'v3.0.0'}]
         def remote(op, *args):

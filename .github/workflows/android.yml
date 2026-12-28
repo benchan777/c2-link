@@ -17,6 +17,26 @@ jobs:
           gradle-version: '9.4.1'
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi i686-linux-android
+      - name: Run checks for standalone builds
+        if: github.workflow == 'Android'
+        run: |
+          bash tests/run.sh
+          gradle -p android testDebugUnitTest -x buildKmNative --rerun --console=plain
+          python3 signing/android-checks.py
+      - name: Identify native tools
+        id: native
+        run: |
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [[ -z "$ndk" ]]; then ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1); fi
+          echo "tools=$({ rustc -Vv; cargo -V; cat "$ndk/source.properties"; } | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Retain Android Cargo targets on main
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ../c2-build-cache/native/android/*/release
+            ../c2-build-cache/native/android/*/*/release
+          key: km-android-v1-${{ runner.arch }}-${{ steps.native.outputs.tools }}-${{ hashFiles('km/**') }}
       - run: gradle -p android assembleRelease --configuration-cache -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseParallelGC" --console=plain
       - name: Check optimized APK and startup classes
         run: |
