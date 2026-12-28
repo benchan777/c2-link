@@ -32,7 +32,7 @@ class LocalReleaseTests(unittest.TestCase):
                  patch.object(local, 'artifact', return_value=dest), \
                  patch.object(local, 'run', side_effect=[None, RuntimeError('missing SDK')]) as run:
                 with self.assertRaisesRegex(RuntimeError, 'missing SDK'):
-                    local.build('mac', False, True)
+                    local.build_apps(['mac'], False, True)
                 self.assertEqual([c.args for c in run.call_args_list],
                                  [('bash', 'mac/linux/host-tests.sh'), ('bash', 'mac/build.sh')])
                 self.assertFalse(dest.exists())
@@ -64,9 +64,9 @@ class LocalReleaseTests(unittest.TestCase):
             root = Path(tmp).resolve()
             folder = root/'signed'
             build = root/'android/build'
-            keep = [folder/'packages/test.apk', build/'km/source/source.rs',
+            keep = [folder/'packages/test.apk', build/'km/target/test', build/'kotlin/classes', build/'km/source/source.rs',
                     root/'mac/build/km/check', root/'uploads/test.csv', build/'other']
-            remove = [folder/'unsigned.apk', build/'km/target/test', build/'outputs/tmp.apk']
+            remove = [folder/'unsigned.apk', build/'km/libs/test.so', build/'outputs/tmp.apk']
             for path in keep + remove:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()

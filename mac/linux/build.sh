@@ -83,7 +83,6 @@ if [[ ${1:-} == check ]]; then
   "${swift[@]}" -typecheck "${sources[@]}"
   exit 0
 fi
-"${swift[@]}" -O -whole-module-optimization -c "${sources[@]}" -o "$tmp/UI.o"
 link_sdk="$SDK"
 if [[ $C2_MAC_SDK_VERSION == 27.0 ]]; then
   link_sdk="$tmp/link-sdk"
@@ -95,7 +94,15 @@ out="$app/Contents"
 mkdir -p "$out/MacOS"
 cp Info.plist "$out/"
 cp -R Resources "$out/"
-# Match the native app's imports. LLD 17 cannot resolve all Swift autolinks.
+export CC_aarch64_apple_darwin="$SWIFT/bin/clang" CXX_aarch64_apple_darwin="$SWIFT/bin/clang++"
+export AR_aarch64_apple_darwin="$SWIFT/bin/llvm-ar"
+export CFLAGS_aarch64_apple_darwin="-target $target -isysroot $SDK"
+export CXXFLAGS_aarch64_apple_darwin="$CFLAGS_aarch64_apple_darwin"
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$here/darwin-cc.sh"
+export C2_MAC_CONTENTS="$out"
+C2_ORIGINAL_SDK="$SDK" SDK="$link_sdk" bash ../km/build.sh mac
+"${swift[@]}" -O -whole-module-optimization -c "${sources[@]}" -o "$tmp/UI.o"
+# Match the native app imports. LLD 17 cannot resolve all Swift autolinks.
 frameworks=()
 if [[ $C2_MAC_SDK_VERSION == 27.0 ]]; then
   frameworks+=(-lswiftCoreAudio)
@@ -113,13 +120,6 @@ done
   -lswiftos -lswiftUniformTypeIdentifiers -lswiftsimd -lswiftQuartzCore -lswiftMetal \
   -lswiftOSLog -lswiftCoreImage -lswiftSpatial "${frameworks[@]}"
 
-export CC_aarch64_apple_darwin="$SWIFT/bin/clang" CXX_aarch64_apple_darwin="$SWIFT/bin/clang++"
-export AR_aarch64_apple_darwin="$SWIFT/bin/llvm-ar"
-export CFLAGS_aarch64_apple_darwin="-target $target -isysroot $SDK"
-export CXXFLAGS_aarch64_apple_darwin="$CFLAGS_aarch64_apple_darwin"
-export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$here/darwin-cc.sh"
-export C2_MAC_CONTENTS="$out"
-SDK="$link_sdk" bash ../km/build.sh mac
 rcodesign sign "$out/MacOS/offline-log"
 rcodesign sign "$app"
 python3 "$here/verify.py" "$app"

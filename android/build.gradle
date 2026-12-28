@@ -67,6 +67,8 @@ def kmNative = tasks.register("buildKmNative", Exec) {
     workingDir rootDir.parentFile
     commandLine 'bash','km/build.sh','android'
     inputs.dir('../km')
+    // Always let the native layer validate the SDK, toolchain and cached hashes.
+    outputs.upToDateWhen { false }
     outputs.dirs('build/km/libs','build/km/assets')
 }
 tasks.configureEach {

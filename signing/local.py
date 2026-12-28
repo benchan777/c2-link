@@ -1,5 +1,6 @@
 """Local C2 Link builds. Only the explicit publish command writes to GitHub."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -17,8 +18,8 @@ APPS = ('android', 'mac')
 CACHE = Path(os.environ.get('C2_CACHE', ROOT.parent / 'c2-build-cache')).resolve()
 
 
-def run(*args, cwd=ROOT):
-    subprocess.run(args, cwd=cwd, check=True)
+def run(*args, cwd=ROOT, env=None):
+    subprocess.run(args, cwd=cwd, check=True, env=env)
 
 
 def output(*args):
@@ -100,44 +101,87 @@ def cached(path):
     return path.is_file() and stamp.is_file() and digest(path) == stamp.read_text().strip()
 
 
-def build(app, offline, rebuild):
+def cpu_budget():
+    count = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+    try:
+        quota, period = Path('/sys/fs/cgroup/cpu.max').read_text().split()
+        if quota != 'max':
+            count = min(count, max(1, int(quota)//int(period)))
+    except FileNotFoundError:
+        pass
+    return min(count, int(os.environ.get('C2_BUILD_JOBS', count)))
+
+
+def gradle(task, offline, jobs, *extra):
+    # Limit both Gradle workers and the nested Rust build.
+    run('gradle', '-p', 'android', task, *extra, '--build-cache', '--console=plain',
+        '--max-workers='+str(jobs), *(['--offline'] if offline else []), env=build_env(jobs))
+
+
+def build_env(jobs):
+    env = dict(os.environ, C2_CACHE=str(CACHE))
+    env['CARGO_BUILD_JOBS'] = str(min(jobs, int(env.get('CARGO_BUILD_JOBS', jobs))))
+    return env
+
+
+def preflight(app, offline, jobs):
+    if app == 'android':
+        extra = ['-x', 'buildKmNative']
+        # Test-only JVM fixtures need no native payload. Recreate missing screenshots
+        # even when Gradle has cached the test reports.
+        if not (ROOT/'android/build/compose-screens/monitor.png').exists():
+            extra.append('--rerun')
+        gradle('testDebugUnitTest', offline, jobs, *extra)
+        run(sys.executable, 'signing/android-checks.py')
+    else:
+        require(sys.platform in ('darwin', 'linux'), 'Mac builds require Linux or macOS.')
+        run('bash', 'mac/linux/host-tests.sh' if sys.platform == 'linux' else 'signing/mac-checks.sh')
+
+
+def package(app, offline, jobs):
     dest = artifact(app)
-    if not rebuild and cached(dest):
-        print('Reusing verified build', dest)
-        return
     dest.parent.mkdir(parents=True, exist_ok=True)
     if app == 'android':
-        if not shutil.which('aapt'):
-            sdk = Path(os.environ.get('ANDROID_HOME', ''))
-            tools = sorted(sdk.glob('build-tools/*/aapt'))
-            require(tools, 'Set ANDROID_HOME or put aapt on PATH.')
-            os.environ['PATH'] = str(tools[-1].parent) + os.pathsep + os.environ['PATH']
-        run('gradle', '-p', 'android', 'testDebugUnitTest', 'assembleRelease',
-            '--build-cache', '--console=plain', *(['--offline'] if offline else []))
-        if not (ROOT/'android/build/compose-screens/monitor.png').exists():
-            # Gradle can restore reports without the screenshots written by Robolectric.
-            run('gradle', '-p', 'android', 'testDebugUnitTest', '--rerun',
-                *(['--offline'] if offline else []))
-        run(sys.executable, 'signing/android-checks.py')
+        gradle('assembleRelease', offline, jobs)
         outputs = ROOT/'android/build/outputs'
         src, = (outputs/'apk/release').glob('*unsigned.apk')
         run(sys.executable, 'android/ci/verify.py', src)
         shutil.copyfile(outputs/'mapping/release/mapping.txt', dest.parent/'mapping.txt')
         shutil.copyfile(src, dest)
     else:
-        require(sys.platform in ('darwin', 'linux'), 'Mac builds require Linux or macOS.')
-        if sys.platform == 'linux':
-            run('bash', 'mac/linux/host-tests.sh')
-        else:
-            run('bash', 'signing/mac-checks.sh')
         # Build in a fresh directory to exclude stale resources and objects.
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(ROOT/'mac', Path(tmp)/'mac', ignore=shutil.ignore_patterns('build'))
             shutil.copytree(ROOT/'km', Path(tmp)/'km')
-            run('bash', 'mac/build.sh', cwd=tmp)
+            run('bash', 'mac/build.sh', cwd=tmp, env=build_env(jobs))
             shutil.copyfile(Path(tmp)/'mac/build'/dest.name, dest)
     dest.with_suffix('.sha256').write_text(digest(dest)+'\n')
     print('Verified build', dest)
+
+
+def build_apps(apps, offline, rebuild):
+    pending = [app for app in apps if rebuild or not cached(artifact(app))]
+    if not pending:
+        return
+    if 'android' in pending and not shutil.which('aapt'):
+        tools = sorted(Path(os.environ.get('ANDROID_HOME', '')).glob('build-tools/*/aapt'))
+        require(tools, 'Set ANDROID_HOME or put aapt on PATH.')
+        os.environ['PATH'] = str(tools[-1].parent) + os.pathsep + os.environ['PATH']
+    budget = cpu_budget()
+    require(budget > 0, 'C2_BUILD_JOBS must be positive')
+    width = len(pending) if budget >= 4 else 1
+    jobs = budget // width
+    print(f'Building {pending}: {width} concurrent platform(s), {jobs} workers each', flush=True)
+    # Both test suites must pass before either release package starts.
+    for phase in (preflight, package):
+        if width == 1:
+            for app in pending:
+                phase(app, offline, jobs)
+        else:
+            with ThreadPoolExecutor(max_workers=width) as pool:
+                tasks = [pool.submit(phase, app, offline, jobs) for app in pending]
+                for task in tasks:
+                    task.result()
 
 
 def prepare(folder, apps, tag, commit):
@@ -176,10 +220,10 @@ def cleanup_release(folder, apps, tag):
             print('Skipping build directory containing tracked files', build)
             continue
         # Retain the pinned KM003C checkout and all dependency caches.
-        for name in ('km/target', 'km/check', 'km/android', 'km/km003c-rust', 'km/libs', 'km/assets'):
+        for name in ('km/check', 'km/android', 'km/km003c-rust', 'km/libs', 'km/assets'):
             discard(build, name)
         if app == 'android':
-            for name in ('compose-screens', 'generated', 'intermediates', 'kotlin', 'outputs',
+            for name in ('compose-screens', 'generated', 'intermediates', 'outputs',
                          'reports', 'robolectric-sdk', 'test-results', 'tmp'):
                 discard(build, name)
             discard(folder, 'unsigned.apk')
@@ -283,8 +327,7 @@ def main():
         return
     if args.command == 'build':
         run('bash', 'tests/run.sh')
-        for app in apps:
-            build(app, args.offline, args.rebuild)
+        build_apps(apps, args.offline, args.rebuild)
     else:
         require(re.fullmatch(r'v\d+\.\d+\.\d+', args.tag), 'Expected vX.Y.Z')
         for app in apps:

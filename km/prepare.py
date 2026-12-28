@@ -1,11 +1,11 @@
 """Adapt the two pinned transport front ends to return the same snapshot."""
 from pathlib import Path
-import shutil, subprocess, sys
+import os, shutil, subprocess, sys
 
 root = Path(__file__).resolve().parent
 out = Path(sys.argv[1]).resolve()
 rev = 'c39974cfd63111245c5a021e4a368076fb8a7e0c'
-src = out / 'source'
+src = Path(os.environ.get('C2_KM_SOURCE', out/'source'))
 if not (src/'.git').exists():
     subprocess.run(['git','init',str(src)],check=True)
 def git(*args):
