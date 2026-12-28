@@ -5,8 +5,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +67,9 @@ fun mount(h:Home){
         h.prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose{h.prefs.unregisterOnSharedPreferenceChangeListener(listener)}
     }
+    var search by rememberSaveable{mutableStateOf("")}
+    val resultsScroll=rememberScrollState()
+    LaunchedEffect(search){resultsScroll.scrollTo(0)}
     val expandedCard=rememberSaveable{mutableStateOf(h.prefs.getString("settingsSection","").orEmpty())}
     LaunchedEffect(expandedCard.value){h.prefs.edit().putString("settingsSection",expandedCard.value).apply()}
     LaunchedEffect(drawerScroll.isScrollInProgress){
@@ -102,8 +103,23 @@ fun mount(h:Home){
         ModalDrawerSheet(Modifier.widthIn(max=440.dp).fillMaxWidth(.90f)){
           Column(Modifier.padding(horizontal=12.dp)){
             fun action(f:()->Unit){scope.launch{drawer.close();f()}}
-            Line{Text("Settings",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge);IconButton({action{}}){Icon(Icons.Default.Close,"Close settings")}}
-           Column(Modifier.imePadding().verticalScroll(drawerScroll).padding(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            var menu by remember{mutableStateOf(false)}
+            BackHandler(drawer.isOpen && search.isNotEmpty()){search=""}
+            LaunchedEffect(drawer.currentValue){if(drawer.isClosed)search=""}
+            Line{
+              OutlinedTextField(search,{search=it},Modifier.weight(1f),singleLine=true,placeholder={Text("Search settings")},
+                trailingIcon={if(search.isNotEmpty())IconButton({search=""}){Icon(Icons.Default.Close,"Clear settings search")}})
+              Box{
+                IconButton({menu=true},enabled=search.isBlank()){Icon(Icons.Default.MoreVert,"Settings actions")}
+                DropdownMenu(menu,{menu=false}){
+                    DropdownMenuItem({Text("Expand all")},{expandedCard.value=settingsIndex.keys.drop(1).joinToString("|");menu=false})
+                    DropdownMenuItem({Text("Collapse all")},{expandedCard.value="";menu=false})
+                }
+              }
+              IconButton({action{}}){Icon(Icons.Default.Close,"Close settings")}}
+           CompositionLocalProvider(SearchQuery provides search.trim()){
+           Column(Modifier.imePadding().verticalScroll(if(search.isBlank())drawerScroll else resultsScroll).padding(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(listOf("Recording activity","Recording sync","Background recording").any{settingsMatches(search,it)}){
             DrawerHeading("Recording")
             var background by remember{mutableStateOf(h.prefs.getBoolean("background",true))}
             var confirm by rememberSaveable{mutableStateOf(false)}
@@ -115,7 +131,7 @@ fun mount(h:Home){
                 text={Text("Leaving C2 Link or locking your phone will save the recording and disconnect Bluetooth.")},
                 confirmButton={TextButton({changeBackground(false);confirm=false}){Text("Turn off")}},
                 dismissButton={TextButton({confirm=false}){Text("Cancel")}})
-            Panel(c.surfaceContainerHigh){
+            if(settingsMatches(search,"Background recording"))Panel(c.surfaceContainerHigh){
               SettingSwitch("Background recording",background){
                   if(!it&&h.s?.running==true)confirm=true else changeBackground(it)
               }
@@ -130,7 +146,7 @@ fun mount(h:Home){
             DrawerCard(expandedCard,"Recording activity",Icons.Default.PlayArrow,activityHint){
               key(drawer.isOpen){InlineSettings(h,"Settings")}
             }
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Recording sync",Icons.Default.Refresh,Synology.status){
               if(Synology.target!=null){
                 if(Synology.last>0)LastSync(Synology.last,"Last sync")
@@ -141,6 +157,8 @@ fun mount(h:Home){
               DrawerAction(if(Synology.target==null)"Set up Synology" else "Manage Synology",Icons.Default.Settings){h.routes.show("Recording sync")}
             }
             }
+            }
+            if(listOf("Appearance","Storage","Connection","Device","Alerts","Battery settings").any{settingsMatches(search,it)}){
             DrawerHeading("Preferences")
             DrawerGroup{
             DrawerCard(expandedCard,"Appearance",Icons.Default.Settings,listOf("System","Light","Dark")[theme]+" · "+palette.title+if(wallpaper)" · Wallpaper colors" else ""){
@@ -154,17 +172,29 @@ fun mount(h:Home){
               SettingSwitch("Wallpaper colors",wallpaper){wallpaper=it;h.prefs.edit().putBoolean("wallpaper",it).apply()}
               Small("Use wallpaper colors for controls and tabs. Reading colors stay the same.")
             }
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Storage",Icons.Default.List,"Local recordings"){
               var cached by remember(drawer.isOpen){mutableStateOf(cacheSummary(h))}
-              Small(cached)
-              DrawerAction("Clear preview cache",Icons.Default.Delete){clearPreviews();h.model.graphs.clear();cached=cacheSummary(h);h.say("Preview cache cleared. Recordings are unchanged.")}
+              var local by remember{mutableStateOf("Checking local recordings…")}
+              LaunchedEffect(drawer.isOpen){
+                while(drawer.isOpen){
+                  local=withContext(Dispatchers.IO){
+                    val files=Exports.folder(h).listFiles()?.filter{it.extension=="csv" && it.isFile}
+                    if(files==null)"Storage unavailable" else files.size.toString()+" local recordings · "+android.text.format.Formatter.formatShortFileSize(h,files.sumOf{it.length()})
+                  }
+                  cached=cacheSummary(h)
+                  delay(2500)
+                }
+              }
+              Small(local)
+              Small(cached?:"No cached previews")
+              DrawerAction("Clear preview cache",Icons.Default.Delete,cached!=null){clearPreviews();h.model.graphs.clear();cached=cacheSummary(h);h.say("Preview cache cleared. Recordings are unchanged.")}
               DrawerAction("View recordings",Icons.Default.List){action{recordings()}}
               DrawerAction("Open CSV",Icons.Default.Add){action{h.openCsv()}}
             }
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Connection",Icons.Default.Refresh,if(autoConnect)"Auto-connect on" else "Auto-connect off"){InlineSettings(h,"Connection")}
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Device",Icons.Default.Phone,"Alientek C2 Pro · "+ui.rate){
               Small(ui.signal)
               Small(ui.lastOutput)
@@ -172,32 +202,39 @@ fun mount(h:Home){
                   h.prefs.edit().remove("last").putBoolean("auto",false).apply()
                   action{h.refresh()}
               }){Text("Forget saved meter")}
-              Small(ui.rate+" requested · "+if(ui.fresh)Engine.fmt("%.2f SPS received",h.s?.e?.sps()?:0.0) else "Waiting for readings")
+              Small(ui.rate+" requested · "+if(ui.fresh)Engine.fmt("%.2f SPS received",h.s?.e?.sps()?:0.0) else if(ui.chip in listOf("Initializing","Connected","Delayed","Paused"))"Waiting for readings" else "Waiting for connection")
               RateMenu(h,ui.rate,true)
             }
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Alerts",Icons.Default.Notifications,"Power, current and battery"){InlineSettings(h,"Alerts")}
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Battery settings",Icons.Default.Settings,"Background access and permissions"){
               InlineSettings(h,"Background recording")
             }
             }
+            }
+            if(settingsMatches(search,"USB meters")){
             DrawerHeading("Hardware")
             DrawerGroup{
             DrawerCard(expandedCard,"USB meters",Icons.Default.Build,"Import meter recordings and check USB diagnostics"){UsbRows(h,km,true)}
             }
+            }
+            if(listOf("Diagnostics","About").any{settingsMatches(search,it)}){
             DrawerHeading("Help")
             DrawerGroup{
             DrawerCard(expandedCard,"Diagnostics",Icons.Default.Info,"Bluetooth reports and checks"){
               DrawerAction("Bluetooth diagnostics",Icons.Default.Info){h.routes.show("Bluetooth diagnostics")}
               DrawerAction("Experimental slot retrieval",Icons.Default.Info){h.s?.let{h.routes.show("Bluetooth experiment")}}
             }
-            HorizontalDivider()
+            if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"About",Icons.Default.Info,"C2 Link · "+h.packageManager.getPackageInfo(h.packageName,0).versionName){
               Small("Alientek C2 Pro · Bluetooth and USB · POWER-Z KM003C · USB")
             }
             }
-            TextButton({action{h.quit()}}){Text("Quit")}
+            }
+            if(search.isBlank())TextButton({action{h.quit()}}){Text("Quit")}
+            if(settingsIndex.keys.none{settingsMatches(search,it)})Small("No matching settings")
+           }
            }
           }
         }
@@ -286,6 +323,7 @@ fun mount(h:Home){
        if(ui.chip=="Connecting" || ui.chip=="Reconnecting"){
          Small(ui.rate+" requested")
          if(ui.warning.isNotBlank())Small(ui.warning)
+         Small(ui.status)
        }else{
          if(ui.fresh)Small(Engine.fmt("Live · %.2f SPS received",h.s?.e?.sps()?:0.0)) else Small(ui.status)
          if(ui.signal.contains("dBm"))Small("Signal · "+ui.signal)
@@ -315,19 +353,31 @@ fun mount(h:Home){
     isKm && count>0->"$count stored · ${count-imported} new · $imported imported"
     else->usbStatus(count)
  })
- val recent by produceState<Entry?>(null,km.version,Synology.last,h.routes.title){
+ val recent by produceState<List<Entry>>(emptyList(),km.version,Synology.last,h.routes.title){
     value=withContext(Dispatchers.IO){
         Exports.folder(h).listFiles()?.asSequence()?.filter{f->
             f.extension=="csv" && !f.jsonOnly &&
                 (h.prefs.capture(f)?.kind?:h.prefs.localKind(f))==(if(isKm)"KM003C" else "USB")
-        }?.maxByOrNull{it.lastModified()}?.let{entry(h,it)}?.takeIf{it.samples>0}
+        }?.sortedByDescending{it.lastModified()}?.take(3)?.map{entry(h,it)}?.filter{it.samples>0}?.toList().orEmpty()
     }
  }
- recent?.let{r->
+ if(isKm && count!=null && count>imported){
+    Button({
+      val pending=catalog.filter{km.saved(it)==null}
+      h.routes.show("KM003C")
+      if(pending.isNotEmpty())km.read(pending)
+    },full,enabled=km.progress==null){Text("Import new ("+(count-imported)+")")}
+ }
+ recent.forEachIndexed{i,r->
     HorizontalDivider()
-    Text(r.name,style=MaterialTheme.typography.titleSmall,maxLines=2)
-    Small("Latest saved · "+Engine.duration(r.duration)+Engine.fmt(" · %.3f Wh",r.wh))
-    TextButton({h.routes.graph(r.file)}){Text("View latest")}
+    Row(full.clickable{h.routes.graph(r.file)}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+      Column(Modifier.weight(1f)){
+        Text(r.name,style=MaterialTheme.typography.titleSmall,maxLines=2)
+        Small(Engine.duration(r.duration)+Engine.fmt(" · %.3f Wh",r.wh))
+      }
+      Spark(r,null,outputInk(),energyInk(),Modifier.width(100.dp).height(42.dp).padding(4.dp))
+    }
+    if(i==0)TextButton({h.routes.graph(r.file)}){Text("View latest")}
  }
 }
 
@@ -358,7 +408,9 @@ fun mount(h:Home){
      Panel{
        Text("C2 Pro · Bluetooth",style=MaterialTheme.typography.titleMedium)
        Small("Bluetooth is only needed for live monitoring. USB imports are available.")
+       TextButton({h.scan()},enabled=ui.connectEnabled){Text("Connect C2 Pro")}
        if(ui.warning.isNotBlank())Small(ui.warning)
+       if(ui.status.contains("No response",true))Small("No Bluetooth response. Move the C2 Pro closer, disconnect other clients and scan again.")
        if(ui.status.isNotBlank()){
           var details by remember{mutableStateOf(false)}
           TextButton({details=!details}){Text(if(details)"Hide Bluetooth details" else "Bluetooth details")}
@@ -366,6 +418,9 @@ fun mount(h:Home){
        }
      }
      return@Column
+   }
+   if(ui.chip=="Reconnecting" || ui.status.contains("No response",true)){
+      Small("C2 Pro · "+ui.status+" · Check meter power and Bluetooth range.")
    }
    if(ui.warning.isNotBlank())Text((if(usb)"C2 Pro · Bluetooth · " else "")+ui.warning,color=MaterialTheme.colorScheme.error)
    Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
@@ -462,6 +517,7 @@ private var previewGeneration=0L
 private fun cacheSummary(h:Home)=synchronized(cards){
  val tiles=cards.snapshot().values
  val summaries=previews.snapshot().values
+ if(tiles.isEmpty()&&summaries.isEmpty())return@synchronized if(h.model.graphs.hasEntries())"Graph previews cached" else null
  val bytes=tiles.sumOf{it.trace.size*9L}+summaries.sumOf{it.points.size*57L}
  "${tiles.size+summaries.size} previews and summaries · ~"+android.text.format.Formatter.formatShortFileSize(h,bytes)+" of data"
 }
@@ -816,6 +872,7 @@ private fun entry(h:Home,f:File):Entry {
               }
             }
 
+            if(f.isKm&&!f.jsonOnly)CounterWarning(h,f,e,e.wh)
             if(preview!=null)RecordingPreview(h,f,preview,current!=null)
             Small(h.stamp(f))
             if(e.note.isNotBlank())Text(e.note)
@@ -872,7 +929,7 @@ private fun entry(h:Home,f:File):Entry {
  TextButton(click,full,enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp)){
     Icon(icon,null,Modifier.size(18.dp))
     Spacer(Modifier.width(10.dp))
-    Text(title,Modifier.weight(1f))
+    Text(settingLabel(title),Modifier.weight(1f))
  }
 }
 
@@ -883,12 +940,14 @@ private fun entry(h:Home,f:File):Entry {
 }
 
 @Composable private fun DrawerCard(expanded:MutableState<String>,title:String,icon:androidx.compose.ui.graphics.vector.ImageVector,subtitle:String,go:(()->Unit)?=null,body:@Composable ColumnScope.()->Unit={}){
- val open=expanded.value==title
- val request=remember{BringIntoViewRequester()}
- LaunchedEffect(open){if(open){delay(280);request.bringIntoView()}}
- Surface(Modifier.bringIntoViewRequester(request),color=Color.Transparent){
-  Column(full.animateContentSize()){
-   Row(full.clickable{if(go!=null)go() else expanded.value=if(open)"" else title}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+ val query=SearchQuery.current
+ if(!settingsMatches(query,title))return
+ val sections=expanded.value.split('|').filter{it.isNotBlank()}.toSet()
+ var hidden by remember(query){mutableStateOf(false)}
+ val open=if(query.isEmpty())title in sections else !hidden
+ Surface(color=Color.Transparent){
+  Column(if(query.isEmpty())full.animateContentSize() else full){
+   Row(full.clickable{if(go!=null)go() else if(query.isNotEmpty())hidden=!hidden else expanded.value=(if(open)sections-title else sections+title).joinToString("|")}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
     val drawable=when(title){
         "Recording activity"->R.drawable.settings_auto_record
         "Recording sync"->R.drawable.settings_nas
@@ -902,7 +961,7 @@ private fun entry(h:Home,f:File):Entry {
     }
     if(drawable!=null)Icon(painterResource(drawable),null,Modifier.size(24.dp),tint=MaterialTheme.colorScheme.primary)
     else Icon(icon,null,tint=MaterialTheme.colorScheme.primary)
-    Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.titleMedium);Small(subtitle)}
+    Column(Modifier.weight(1f)){Text(settingLabel(title),style=MaterialTheme.typography.titleMedium);Small(subtitle)}
     Icon(if(go!=null)Icons.Default.KeyboardArrowRight else if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
    }
    if(open)Column(full.padding(vertical=6.dp),content=body)

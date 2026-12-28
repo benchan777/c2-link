@@ -54,7 +54,7 @@ internal fun usbStatus(count:Int?)=when(count){
             Column{actions()}
             }
             if(empty)Text("No recordings stored on this meter.")
-            if(status.isNotBlank())Small(status)
+            Box(Modifier.fillMaxWidth().heightIn(min=42.dp)){if(status.isNotBlank())Small(status)}
         }
     }
 }

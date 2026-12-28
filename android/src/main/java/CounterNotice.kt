@@ -58,7 +58,7 @@ private fun analyzeNotice(file:File):CounterNotice?{
     }
 }
 
-@Composable internal fun CounterWarning(h:Home,file:File,revision:Any){
+@Composable internal fun CounterWarning(h:Home,file:File,revision:Any,processed:Double?=null){
     val notice by produceState<CounterNotice?>(null,file,revision){
         value=null
         value=withContext(Dispatchers.IO){
@@ -66,6 +66,22 @@ private fun analyzeNotice(file:File):CounterNotice?{
         }
     }
     val event=notice?:return
+    if(processed!=null){
+        val meter by produceState<Double?>(null,file,revision){
+            value=withContext(Dispatchers.IO){
+                processedWh(File(file.kmFolder,"Original.csv"))
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(vertical=6.dp)){
+            Text(event.level.label,color=event.level.ink(),style=MaterialTheme.typography.titleSmall)
+            Small("Last meter reading · "+(meter?.let{Engine.fmt("%.6f Wh",it)}?:"Unavailable"))
+            Small(Engine.fmt("Processed · %.6f Wh",processed))
+            TextButton({h.routes.graph(file,event.index.takeIf{it>=0})}){
+                Text(if(event.index>=0)"Inspect sample "+(event.index+1) else "Open graph")
+            }
+        }
+        return
+    }
     IconButton(onClick={h.routes.graph(file,event.index)},modifier=Modifier.size(32.dp)){
         Icon(Icons.Default.Warning,event.level.label+" · Open counter event",Modifier.size(17.dp),
             tint=if(event.level==CounterLevel.Missing)MaterialTheme.colorScheme.error else currentInk())

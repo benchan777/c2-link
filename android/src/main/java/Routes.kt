@@ -1,6 +1,7 @@
 package app.c2link.monitor
 
 import android.content.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -148,7 +149,7 @@ class Routes {
 @Composable internal fun SettingSwitch(label:String,checked:Boolean,enabled:Boolean=true,change:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=checked,enabled=enabled,role=Role.Switch,onValueChange=change),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Text(label,Modifier.weight(1f));Switch(checked,null,enabled=enabled)
+        Text(settingLabel(label),Modifier.weight(1f));Switch(checked,null,enabled=enabled)
     }
 }
 private val activityKeys=listOf("Threshold","Confirm","Timeout","Before","After")
@@ -174,7 +175,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
         val unit=if(i==0)" W" else " s"
         Line{
             Column(Modifier.weight(1f)){
-                Text(title.removeSuffix(" (W)"),style=MaterialTheme.typography.bodyMedium)
+                Text(settingLabel(title.removeSuffix(" (W)")),style=MaterialTheme.typography.bodyMedium)
                 Small(listOf("Start above this power magnitude.","Continuous activity required to start.","Shorter pauses stay in the recording.","Keep readings before activity starts.","Keep readings after activity ends.")[i])
             }
             Box{
@@ -203,7 +204,11 @@ private fun parseSetting(i:Int,raw:String):Double?{
     var advanced by remember{mutableStateOf(h.prefs.getBoolean("AdvancedRecording",false))}
     val keys=listOf("lo","hi","w","a")
     val labels=listOf("Low battery (%)","High battery (%)","High power (W)","Low current (A)")
-    val values=remember{keys.map{h.prefs.getFloat(it,0f).takeIf{v->v>0}?.toString().orEmpty()}.toMutableStateList()}
+    val enabledAlerts=remember{keys.map{h.prefs.getFloat(it,0f)>0}.toMutableStateList()}
+    val values=remember{keys.map{key->
+        val active=h.prefs.getFloat(key,0f)
+        (if(active>0)active else h.prefs.getFloat("savedLimit."+key,0f)).takeIf{it>0}?.toString().orEmpty()
+    }.toMutableStateList()}
     var auto by rememberSaveable{mutableStateOf(h.prefs.getBoolean("auto",false))}
     var alert by rememberSaveable{mutableStateOf(h.prefs.getBoolean("disconnectAlert",false))}
     var awake by rememberSaveable{mutableStateOf(h.prefs.getBoolean("awake",true))}
@@ -294,16 +299,28 @@ private fun parseSetting(i:Int,raw:String):Double?{
             val limits=values.map{if(it.isBlank())0f else it.trim().replace(',','.').toFloatOrNull()?:Float.NaN}
             fun invalid(i:Int)=!limits[i].isFinite() || limits[i]<0 || (i<2&&limits[i]>100)
             if(section=="Alerts"){
-            Small("Leave a field blank to disable its alert.")
-            keys.indices.forEach{i->OutlinedTextField(values[i],{raw->
-                values[i]=raw
-                val v=if(raw.isBlank())0f else raw.trim().replace(',','.').toFloatOrNull()
-                if(v!=null&&v.isFinite()&&v>=0&&(i>=2||v<=100)){
-                    h.prefs.edit().putFloat(keys[i],v).apply()
-                    h.s?.latched?.set(i,false)
-                    undo=null
+            Small("Enter a positive limit, then enable its alert. Switching off keeps the limit.")
+            fun saveLimit(i:Int,v:Float,on:Boolean){
+                enabledAlerts[i]=on && v>0
+                val key=keys[i]
+                val edit=h.prefs.edit().putFloat(key,if(enabledAlerts[i])v else 0f)
+                if(v>0)edit.putFloat("savedLimit."+key,v) else edit.remove("savedLimit."+key)
+                edit.apply()
+                h.s?.latched?.set(i,false)
+                undo=null
+            }
+            keys.indices.forEach{i->
+                Row(full,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    OutlinedTextField(values[i],{raw->
+                        values[i]=raw
+                        val v=if(raw.isBlank())0f else raw.trim().replace(',','.').toFloatOrNull()
+                        if(v!=null&&v.isFinite()&&v>=0&&(i>=2||v<=100))saveLimit(i,v,enabledAlerts[i])
+                    },Modifier.weight(1f),label={Text(settingLabel(labels[i]))},singleLine=true,isError=invalid(i))
+                    Switch(enabledAlerts[i],{saveLimit(i,if(invalid(i))h.prefs.getFloat(keys[i],0f) else limits[i],it)},
+                        enabled=enabledAlerts[i]||(!invalid(i)&&limits[i]>0),
+                        modifier=Modifier.semantics{contentDescription="Enable "+labels[i]})
                 }
-            },Modifier.fillMaxWidth(),label={Text(labels[i])},singleLine=true,isError=invalid(i))}
+            }
             }
             if(section!="Background recording"){
                 val invalidInput=when(section){
@@ -335,15 +352,20 @@ private fun parseSetting(i:Int,raw:String):Double?{
                                 undo={policy(previous,skip)}
                             }
                             "Alerts"->{
-                                fun restore(items:List<String>){
-                                    val edit=h.prefs.edit()
-                                    items.forEachIndexed{i,v->values[i]=v;edit.putFloat(keys[i],v.trim().replace(',','.').toFloatOrNull()?:0f)}
-                                    edit.apply()
-                                    h.s?.latched?.fill(false)
-                                }
                                 val previous=values.toList()
-                                restore(List(keys.size){""})
-                                undo={restore(previous)}
+                                val switches=enabledAlerts.toList()
+                                fun restore(items:List<String>,states:List<Boolean>){
+                                    val edit=h.prefs.edit()
+                                    items.forEachIndexed{i,text->
+                                        val v=text.trim().replace(',','.').toFloatOrNull()?:0f
+                                        values[i]=text;enabledAlerts[i]=states[i]
+                                        edit.putFloat(keys[i],if(states[i])v else 0f)
+                                        if(v>0)edit.putFloat("savedLimit."+keys[i],v) else edit.remove("savedLimit."+keys[i])
+                                    }
+                                    edit.apply();h.s?.latched?.fill(false)
+                                }
+                                restore(List(keys.size){""},List(keys.size){false})
+                                undo={restore(previous,switches)}
                             }
                         }
                     },enabled=!invalidInput){Text("Restore defaults")}
@@ -385,17 +407,20 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     else->status
                 }
                 UsbHeader("Alientek C2 Pro",attached,message,empty){
-                    Button({reader?.request(-1)},enabled=ready){Text("Check slots")}
+                    if(busy)TextButton({reader?.cancel()},enabled=reader?.saving!=true){Text("Cancel transfer")}
+                    else Button({reader?.request(-1)},enabled=ready){Text("Check slots")}
                 }
             }else{
                 Text("Experimental Bluetooth retrieval. Back up both slots over USB first.")
                 Button({confirm=true},enabled=ready){Text("Check slots")}
                 Text(status)
             }
-            if(busy){
+            if(usb||busy)Box(full.heightIn(min=5.dp)){
+              if(busy)Column{
                 val progress=reader?.progress ?: test?.raw?.takeIf{it.isNotEmpty()}?.let{test.received.toFloat()/it.size} ?: -1f
                 if(progress<0)LinearProgressIndicator() else LinearProgressIndicator(progress={progress.coerceIn(0f,1f)})
-                if(reader?.saving!=true && m?.saving!=true)TextButton({if(usb)reader?.cancel() else m?.cancelProbe()}){Text("Cancel transfer")}
+                if(!usb && m?.saving!=true)TextButton({m?.cancelProbe()}){Text("Cancel transfer")}
+              }
             }
             if(!usb || checked && (reader?.list?.found?:0)>0)for(i in 0..1){
                 val slot=if(usb)reader?.list?.slots?.get(i) else test?.slots?.get(i)
@@ -412,7 +437,8 @@ private fun parseSetting(i:Int,raw:String):Double?{
             TextButton({showReport=!showReport}){Text(if(showReport)"Hide diagnostics" else "Diagnostics")}
             if(showReport){
             Text(if(usb)"Reports include USB IDs and transfer timings. Sample values are omitted." else "Reports include phone details and raw Bluetooth data. Review before sharing.")
-            Row{
+            if(usb)DiagnosticLog(h,report,busy){reader?.report=""}
+            else Row{
                 TextButton({h.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("C2 Link",report))},enabled=!busy&&report.isNotEmpty()){Text("Copy report")}
                 TextButton({h.saveReport(report)},enabled=!busy&&report.isNotEmpty()){Text("Save report")}
             }
@@ -435,10 +461,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
 }
 
 @Composable private fun BluetoothReport(h:Home,close:()->Unit){
-    var frozen by remember{mutableStateOf(false)}
     var report by remember{mutableStateOf("")}
-    LaunchedEffect(frozen){
-        while(!frozen){
+    LaunchedEffect(h){
+        while(true){
             report=h.s?.diagnostics().orEmpty()
             delay(1000)
         }
@@ -446,15 +471,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
     SettingsPage("Bluetooth diagnostics",close){
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
             Small("Local only · latest 600 events. Device IDs, payloads and electrical readings are omitted.")
-            Line{
-                TextButton({frozen=!frozen}){Text(if(frozen)"Resume" else "Freeze view")}
-                TextButton({h.s?.clearEvents();report=h.s?.diagnostics().orEmpty()}){Text("Clear log")}
-            }
-            Line{
-                TextButton({h.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("C2 Link",report))},enabled=report.isNotEmpty()){Text("Copy report")}
-                TextButton({h.saveReport(report)},enabled=report.isNotEmpty()){Text("Save report")}
-            }
-            Text(report.ifEmpty{"Connect a C2 Pro to collect diagnostics."},style=MaterialTheme.typography.bodySmall,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
+            DiagnosticLog(h,report){h.s?.clearEvents();report=h.s?.diagnostics().orEmpty()}
         }
     }
 }

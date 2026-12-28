@@ -42,6 +42,12 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
 
 @Composable internal fun Overview(h:Home,points:List<Engine.Point>,origin:Long,live:Boolean,controls:MonitorState?=null,usb:Boolean=false,growing:Boolean=false,settings:()->Unit={}){
  val follows=live||growing
+ var fit by remember{mutableStateOf<LongRange?>(null)}
+ var shade by remember{mutableStateOf(h.prefs.getBoolean("shadeIdle",false))}
+ val threshold=h.prefs.getString("Threshold","0.1")?.replace(',','.')?.toDoubleOrNull()?:0.1
+ val active=remember(points,threshold,live,growing){
+    if(follows)null else activityWindow(points,threshold)
+ }
  val colors=listOf(voltageInk(),currentInk(),outputInk(),energyInk(),chargeInk(),inputInk())
  var choice by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("previewMetric",2) else 2)}
  var rangeVersion by remember{mutableIntStateOf(0)}
@@ -61,7 +67,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  var scale by rememberSaveable{mutableIntStateOf(if(live)h.prefs.getInt("monitorScale",0) else 0)}
  var large by rememberSaveable{mutableStateOf(live&&h.prefs.getBoolean("monitorLarge",false))}
  fun chooseWindow(n:Int){
-   range=n;rangeVersion++
+   fit=null;range=n;rangeVersion++
    if(live)h.prefs.edit().putInt("previewRange",n).remove("monitorZoom").apply()
  }
  val c=MaterialTheme.colorScheme
@@ -69,7 +75,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  @Composable fun ranges(){
    Row(Modifier.border(1.dp,c.outline,androidx.compose.foundation.shape.CircleShape).padding(2.dp),verticalAlignment=Alignment.CenterVertically){
     for(n in windows){
-     Surface(selected=n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(range==n)c.primary else Color.Transparent){
+     Surface(selected=fit==null&&n==range,onClick={chooseWindow(n)},shape=androidx.compose.foundation.shape.CircleShape,color=if(fit==null&&range==n)c.primary else Color.Transparent){
       Box(Modifier.size(40.dp),contentAlignment=Alignment.Center){Text(if(n==0)"All" else "${n}m",style=MaterialTheme.typography.labelMedium)}
      }
     }
@@ -133,6 +139,12 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   var inGap by remember{mutableStateOf(false)}
   var zoom by remember{mutableDoubleStateOf(if(live)h.prefs.getFloat("monitorZoom",1f).toDouble().coerceAtLeast(1.0) else 1.0)}
   var anchor by remember{mutableStateOf<Long?>(null)}
+  LaunchedEffect(fit){
+    fit?.let{window->
+        zoom=max(1.0,duration.toDouble()/max(1000L,window.last-window.first))
+        anchor=window.last
+    }
+  }
   val span=max(1000.0,duration/zoom)
   val right=min(end,anchor?:end)
   val left=right-span
@@ -166,7 +178,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     ticks.maxOf{labels.measure(it,labelStyle,softWrap=false).size.width}+with(density){8.dp.toPx()}
   })
   var lastTap by remember{mutableLongStateOf(-1000L)}
-  fun follow(){inGap=false;anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
+  fun follow(){fit=null;inGap=false;anchor=null;selected=null;zoom=1.0;held=null;if(live)h.prefs.edit().remove("monitorZoom").apply()}
   val config=LocalConfiguration.current
   val normal=monitorPlotHeight(config.screenHeightDp,h.prefs.getBoolean("showDetails",false),
     h.prefs.getBoolean("showSummary",true),h.prefs.getBoolean("showSampling",false),h.prefs.getBoolean("showElectrical",false))
@@ -193,7 +205,8 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
       drag=true;pinch=true;inGap=false;selected=null;held=null
       val center=fraction(event.calculateCentroid().x)
       if(center.isFinite()){
-       val fixed=(anchor?:last)-(1-center)*widthMs
+       val previous=fraction(event.calculateCentroid(useCurrent=false).x).takeIf{it.isFinite()}?:center
+       val fixed=(anchor?:last)-(1-previous)*widthMs
        zoom=(zoom*event.calculateZoom()).coerceIn(1.0,currentDuration/1000.0)
        val w=currentDuration/zoom
        anchor=(fixed+(1-center)*w).toLong().coerceIn(min(last,w.toLong()),last)
@@ -208,7 +221,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
        held=incoming.map{q->Engine.Point(q.t,q.v[0],q.v[1],q.v[2],q.v[3],q.v[4],q.split).also{it.v[5]=q.v[5]}}
        anchor=anchor?:last}
       if(!p.pressed&&abs(d.x)<viewConfiguration.touchSlop){
-       if(p.uptimeMillis-lastTap<viewConfiguration.doubleTapTimeoutMillis){follow();lastTap=-1000L}
+       if(p.uptimeMillis-lastTap<viewConfiguration.doubleTapTimeoutMillis){follow();if(!follows&&range!=0)chooseWindow(0);lastTap=-1000L}
        else lastTap=p.uptimeMillis
       }
      }
@@ -221,6 +234,13 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
    if(w<=0)return@Canvas
    val bottom=size.height-24.dp.toPx()
    val top=10.dp.toPx()
+   if(shade && active!=null){
+      val a=((active.first-left)/span).toFloat().coerceIn(0f,1f)
+      val b=((active.last-left)/span).toFloat().coerceIn(0f,1f)
+      val dim=c.onSurface.copy(alpha=.09f)
+      drawRect(dim,Offset(margin,top),Size(w*a,bottom-top))
+      drawRect(dim,Offset(margin+w*b,top),Size(w*(1-b),bottom-top))
+   }
    fun x(p:Engine.Point)=margin+w*((p.t-left)/span).toFloat()
    fun y(v:Double)=bottom-(bottom-top)*((v-base)/(tick*divisions)).toFloat()
    fun label(s:String,xx:Float,yy:Float,align:Float){
@@ -282,6 +302,43 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
      Text(name+" · "+formatValue(point.v[metric],metric),style=MaterialTheme.typography.labelMedium,color=tint)
    }
   }
+  }
+  if(!follows && end>1000){
+    Row(full,verticalAlignment=Alignment.CenterVertically){
+      TextButton({chooseWindow(0);fit=active},enabled=active!=null){Text("Fit Active")}
+      Spacer(Modifier.weight(1f))
+      Row(Modifier.clickable{shade=!shade;h.prefs.edit().putBoolean("shadeIdle",shade).apply()}.heightIn(min=48.dp),
+          verticalAlignment=Alignment.CenterVertically){
+        Checkbox(shade,null)
+        Text("Shade idle",style=MaterialTheme.typography.labelMedium)
+      }
+    }
+    if(span<end){
+      val overviewPower=outputInk()
+      val peak=remember(snapshot){snapshot.maxOfOrNull{abs(it.v[2])}?.coerceAtLeast(.001)?:1.0}
+      Canvas(full.height(44.dp).semantics{contentDescription="Move visible recording range"}.pointerInput(end,span){
+        awaitEachGesture{
+          val down=awaitFirstDown()
+          fun move(x:Float){
+            selected=null;inGap=false
+            anchor=(end*x/max(1,size.width)+span/2).toLong().coerceIn(span.toLong(),end)
+          }
+          move(down.position.x)
+          do{
+            val changes=awaitPointerEvent().changes
+            changes.firstOrNull()?.let{move(it.position.x);it.consume()}
+          }while(changes.any{it.pressed})
+        }
+      }){
+        val w=size.width
+        fun pos(p:Engine.Point)=Offset(w*(p.t.toDouble()/end).toFloat(),size.height*(1-abs(p.v[2]/peak).toFloat()))
+        for(i in 1 until snapshot.size)if(!snapshot[i].split)drawLine(overviewPower,pos(snapshot[i-1]),pos(snapshot[i]),1.dp.toPx())
+        val start=Offset(w*(left/end).toFloat(),0f)
+        val box=Size(w*(span/end).toFloat(),size.height)
+        drawRect(c.primary.copy(alpha=.16f),start,box)
+        drawRect(c.primary,start,box,style=Stroke(1.dp.toPx()))
+      }
+    }
   }
   val inspecting=inGap||anchor!=null||selected!=null||zoom!=1.0
   Row(full.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
@@ -421,4 +478,14 @@ internal fun visibleSamples(points:List<Engine.Point>,left:Double,right:Double,m
         if(p.v[metric].isFinite())result.add(p)
     }
     return result
+}
+
+
+// Display range only. Use signed-power magnitude and leave the full data series intact.
+internal fun activityWindow(points:List<Engine.Point>,threshold:Double):LongRange?{
+    val first=points.firstOrNull{abs(it.v[2])>threshold}?.t?:return null
+    val last=points.last{abs(it.v[2])>threshold}.t
+    val end=points.last().t
+    val pad=max(1000L,end/200)
+    return max(0L,first-pad)..min(end,last+pad)
 }

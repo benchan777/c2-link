@@ -232,7 +232,8 @@ class HomeTest {
         ui.onNodeWithText("Recording activity").performScrollTo()
         capture("activity")
         scrollTap("Connection")
-        ui.onNodeWithText("Automatic idle detection").assertDoesNotExist()
+        ui.onNodeWithText("Automatic idle detection").assertIsOn()
+        scrollTap("Recording activity")
         scrollTap("Keep screen on")
         scrollTap("Notify on unexpected disconnect")
         ui.runOnIdle{
@@ -246,6 +247,7 @@ class HomeTest {
         ui.onNodeWithText("Keep screen on").assertIsOn()
         scrollTap("Undo")
         ui.onNodeWithText("Keep screen on").assertIsOff()
+        scrollTap("Connection")
         scrollTap("Recording activity")
         ui.onNodeWithText("Keep screen on").assertDoesNotExist()
         ui.onNodeWithText("Automatic idle detection").assertIsOn()
@@ -262,6 +264,48 @@ class HomeTest {
         if(ui.onAllNodesWithText("Automatic idle detection").fetchSemanticsNodes().isEmpty())scrollTap("Recording activity")
         ui.onNodeWithText("2 s").assertExists()
         ui.onNodeWithText("15 s").assertExists()
+    }
+
+    @Test fun settingsSearchAndAlerts(){
+        val prefs=ui.activity.prefs
+        prefs.edit().putFloat("w",17.5f).apply()
+        ui.onNodeWithContentDescription("Settings").performClick()
+        scrollTap("Connection")
+        ui.onNode(hasSetTextAction() and hasText("Search settings")).performTextInput("NAS")
+        ui.onNodeWithText("Set up Synology").assertExists()
+        ui.onNodeWithText("Keep screen on").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Clear settings search").performClick()
+        ui.onNodeWithText("Keep screen on").assertExists()
+        scrollTap("Alerts")
+        val power=ui.onNodeWithContentDescription("Enable High power (W)")
+        power.performScrollTo().assertIsOn().performClick()
+        ui.runOnIdle{
+            assertEquals(0f,prefs.getFloat("w",-1f))
+            assertEquals(17.5f,prefs.getFloat("savedLimit.w",-1f))
+        }
+        power.performClick()
+        ui.runOnIdle{assertEquals(17.5f,prefs.getFloat("w",-1f))}
+        ui.onNodeWithContentDescription("Settings actions").performClick()
+        tap("Collapse all")
+        ui.onNodeWithText("Keep screen on").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Settings actions").performClick()
+        tap("Expand all")
+        ui.onNodeWithText("Keep screen on").assertExists()
+        ui.onNodeWithText("Automatic idle detection").assertExists()
+    }
+
+    @Test fun displayPolicies(){
+        assertTrue(settingsMatches("BLE sps","Device"))
+        assertFalse(settingsMatches("NAS","Storage"))
+        assertEquals(0,eventLevel("1 imported · 0 failed"))
+        assertEquals(0,eventLevel("0 checksum failures · 0 link errors"))
+        assertEquals(2,eventLevel("10 checksum failures · 0 link errors"))
+        assertEquals(1,eventLevel("Retry transfer"))
+        assertEquals(2,eventLevel("Transfer failed"))
+        fun p(t:Long,w:Double)=Engine.Point(t,5.0,0.0,w,0.0,0.0,false)
+        val points=listOf(p(0,0.0),p(3000,-1.0),p(6000,2.0),p(9000,0.1))
+        assertEquals(2000L..7000L,activityWindow(points,0.1))
+        assertNull(activityWindow(points,2.0))
     }
 
     @Test fun syncSetupIsOptIn(){
@@ -751,7 +795,7 @@ class HomeTest {
             capture("library228")
             ui.onNodeWithContentDescription("Search and filters").performClick()
             ui.onNodeWithText("Search").assertIsDisplayed()
-            ui.onNode(hasSetTextAction()).performTextReplacement("missing")
+            ui.onNode(hasSetTextAction() and hasText("Search")).performTextReplacement("missing")
             ui.onNodeWithText("5.00 W charging session").assertDoesNotExist()
             ui.onNodeWithContentDescription("Clear search").performClick()
             await("5.00 W charging session")

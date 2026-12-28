@@ -90,6 +90,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     private val prefs=app.getSharedPreferences("c2",0)
     private val dir=Exports.folder(app)
     internal var last by mutableStateOf<File?>(null)
+    internal var importing by mutableStateOf<String?>(null)
     internal var batch by mutableStateOf("")
     internal var position by mutableIntStateOf(0)
     internal var total by mutableIntStateOf(0)
@@ -195,7 +196,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                 for((i,e) in selection.withIndex()){
                     if(p.cancelled || token!=generation)break
                     if(saved(e)!=null)continue
-                    position=i;batch="${i+1} of $total"
+                    importing=e.key;position=i;batch="${i+1} of $total"
                     p.done=0;p.count=e.n
                     val start=SystemClock.elapsedRealtime()
                     log("Downloading · ${e.n} samples")
@@ -229,7 +230,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             }catch(ex:CancellationException){throw ex}
             catch(ex:LinkageError){log("Native USB support unavailable")}
             catch(ex:Exception){log(if(p.cancelled)"Cancelled" else "Catalog unavailable · Check cable and close other meter apps")}
-            finally{progress=null;batch=""}
+            finally{importing=null;progress=null;batch=""}
         }
     }
 }
@@ -257,14 +258,13 @@ class KmModel(private val app:Application):AndroidViewModel(app){
 @Composable internal fun KmDiagnostics(h:Home,close:()->Unit){
     val m=remember(h){ViewModelProvider(h)[KmModel::class.java]}
     val report=m.reports.joinToString("\n")
-    val clipboard=LocalClipboardManager.current
     SettingsPage("KM003C diagnostics",close){
-        Row{
-            TextButton({clipboard.setText(AnnotatedString(report))}){Text("Copy report")}
-            TextButton({h.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report),"Share diagnostics"))}){Text("Share")}
-            TextButton({m.reports=emptyList()}){Text("Clear log")}
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
+            Small("Newest first · Latest 100 events. Times are milliseconds since boot.")
+            m.reports.firstOrNull{it.contains(" · Verified ")}?.let{Text(it.substringAfter(" · "))}
+            m.reports.firstOrNull{it.contains(" imported · ")}?.let{Text(it.substringAfter(" · "))}
+            DiagnosticLog(h,report){m.reports=emptyList()}
         }
-        Text(report.ifEmpty{"No transfers this session."},Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
     }
 }
 
@@ -292,6 +292,12 @@ class KmModel(private val app:Application):AndroidViewModel(app){
     if(info)AlertDialog(onDismissRequest={info=false},title={Text("Meter and processed energy")},
         text={Text("Meter shows the final reading. Processed includes counter recovery after import. Open the graph to inspect counter changes.")},
         confirmButton={TextButton({info=false}){Text("Done")}})
+    var dismissed by remember(m.status,m.version){mutableStateOf(false)}
+    LaunchedEffect(m.status,m.version){
+        if(m.status.endsWith(" · 0 failed")&&!m.status.startsWith("Cancelled")){
+            delay(6000);dismissed=true
+        }
+    }
     LaunchedEffect(m){m.scan()}
     LaunchedEffect(chosen){selected=chosen.toList()}
     SettingsPage("Import meter recordings",{if(!busy)close()}){
@@ -300,13 +306,14 @@ class KmModel(private val app:Application):AndroidViewModel(app){
             val empty=m.catalogKnown && entries.isEmpty() && !busy
             val message=when{
                 m.devices.isEmpty()->"Connect the HID/PC port using a USB data cable."
-                m.status.endsWith("recordings on meter")->""
+                dismissed || m.status.endsWith("recordings on meter")->""
                 empty->"Originals stay on the meter."
                 m.devices.isNotEmpty() && m.status.startsWith("Connect the")->"Check recordings to read the meter."
                 else->m.status
             }
             UsbHeader("POWER-Z KM003C",m.devices.isNotEmpty(),message,empty){
-            if(!busy){
+            if(busy)TextButton({m.progress?.cancelled=true}){Text("Cancel transfer")}
+            else{
                 if(m.devices.isEmpty())TextButton({m.scan()}){Text("Scan USB")}
                 else m.devices.forEachIndexed{i,d->
                     TextButton({selected=emptyList();m.choose(d)}){
@@ -315,24 +322,26 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                 }
             }
             }
-            if(entries.isNotEmpty()&&!busy){
+            if(entries.isNotEmpty()){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     val total=if(entries.size==1)"1 recording" else "${entries.size} recordings"
                     Small("$total · ${fresh.size} new · ${entries.size-fresh.size} imported",Modifier.weight(1f))
                     IconButton({info=true}){Icon(Icons.Default.Info,"Meter and processed energy")}
-                    FilterChip(newOnly,{newOnly=!newOnly;selected=emptyList()},{Text("Show new only")})
+                    FilterChip(newOnly,{newOnly=!newOnly;selected=emptyList()},{Text("Show new only")},enabled=!busy)
                 }
                 if(visible.isEmpty())Small("All recordings have been imported.")
             }
             val p=m.progress
+            var done by remember(p,m.importing){mutableIntStateOf(0)}
+            Box(Modifier.fillMaxWidth().heightIn(min=52.dp),contentAlignment=Alignment.CenterStart){
             if(p!=null){
-                var done by remember(p){mutableIntStateOf(0)}
-                LaunchedEffect(p){while(true){done=p.done;delay(120)}}
+                Column{
+                LaunchedEffect(p,m.importing){while(true){done=p.done;delay(120)}}
                 if(m.batch.isNotEmpty()){
                     Text("${m.batch} · $done / ${p.count} samples")
                     LinearProgressIndicator(progress={((m.position+done.toFloat()/maxOf(1,p.count))/maxOf(1,m.total)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
                 }
-                TextButton({p.cancelled=true}){Text("Cancel transfer")}
+                }
             }else{
                 Row(Modifier.horizontalScroll(rememberScrollState())){
                     if(visible.isNotEmpty()){
@@ -351,7 +360,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                         }
                     }
                 }
-                m.last?.takeIf{it.exists()}?.let{last->TextButton({h.routes.graph(last)}){Text(if(last.jsonOnly)"Export JSON" else "Open graph")}}
+            }
             }
             LazyColumn(Modifier.weight(1f),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 items(visible,key={it.key}){e->
@@ -376,9 +385,14 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                                         value=null
                                         value=withContext(Dispatchers.IO){processedWh(saved)}
                                     }
-                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                    Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
                                         if(selected.isEmpty())CounterWarning(h,saved,m.version)
                                         Text(wh?.let{"Processed · %.6f Wh".format(it)}?:"Processed · —",style=MaterialTheme.typography.labelMedium)
+                                    }
+                                }else if(e.ms>0){
+                                    Box(Modifier.fillMaxWidth().heightIn(min=32.dp),contentAlignment=Alignment.CenterStart){
+                                        if(m.importing==e.key)LinearProgressIndicator(progress={ (done.toFloat()/maxOf(1,e.n)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+                                        else Small("Processed · —")
                                     }
                                 }
                             }
@@ -387,7 +401,12 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                     }
                 }
             }
-            TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
+            Row(Modifier.horizontalScroll(rememberScrollState())){
+                TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
+                m.last?.takeIf{!busy && it.exists()}?.let{file->
+                    TextButton({h.routes.graph(file)}){Text(if(file.jsonOnly)"Export JSON" else "Open graph")}
+                }
+            }
         }
     }
 }

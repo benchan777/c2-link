@@ -374,6 +374,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
 // Keep a bounded set of completed indexes. Never share mutable viewer state.
 internal class GraphIndexes {
     private val recent=android.util.LruCache<String,Series>(6)
+    fun hasEntries()=recent.size()>0
     fun clear()=recent.evictAll()
     fun open(file:File,cache:File,length:Long):Series{
         fun key()=file.path+":"+file.revision()+":"+File(file.path+".joins").revision()
