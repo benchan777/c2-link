@@ -2,7 +2,7 @@
 #include "app.m"
 #include <assert.h>
 void *newSessionPath(void){return NULL;}
-void *archiveSlot(void *bytes,unsigned long length,int slot){return NULL;}
+void beginArchive(void *bytes,unsigned long length,int slot){}
 static int destroyed,cancellations,detached;
 @interface LifetimeMeter : NSObject
 @end

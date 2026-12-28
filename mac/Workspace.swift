@@ -70,6 +70,7 @@ private struct MenuReading:View {
     @Published var opening=false
     @Published var problem=""
     var pending=[String:Snapshot]()
+    var libraryFocus:String?
     var showGraph:((String)->Void)?
     @Published var counterRequests=[String:Int]()
     var loadingName:(key:String,title:String)?

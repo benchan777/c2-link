@@ -2,7 +2,7 @@
 static NSString *usbStatus;
 static USBJob *usbJob;
 static MeterSlot shown[2];
-static int verifiedSlot,slotsChecked;
+static int verifiedSlot,slotsChecked,checkingArchive,usbBatch;
 static int usbBusy,usbLastProgress=-1;
 static NSString *meterTotals(void){
  MeterSlot slot=usbJob->slots[usbJob->selected];
@@ -18,14 +18,16 @@ static void usbSave(int report){
  if([save runModal]!=1)return;
  NSData *data=report?[NSData dataWithBytes:usbJob->report length:strlen(usbJob->report)]:
                       [NSData dataWithBytes:usbJob->csv length:usbJob->csvLength];
+ if(!report && [recent() containsObject:[[save URL]path]]){
+  put(&usbStatus,@"Choose a new export name outside the recordings library.");return;
+ }
  if([data writeToURL:[save URL] atomically:YES]){
-  if(!report){remember([[save URL]path]);storeMeter([[save URL]path],meterTotals());}
   put(&usbStatus,report?@"USB report saved.":fmt:@"Slot %d saved as CSV. The recording remains on the meter.",usbJob->selected+1]);
  }else put(&usbStatus,@"Could not save. Choose another location and try again.");
 }
 static void usbBegin(int index){
  if(usbBusy)return;
- if(index>=0&&usbJob&&usbJob->selected==index&&usbJob->csvLength&&!usbJob->error){if(viewUSB)openUSB();else usbSave(0);return;}
+ if(index<0)usbBatch=0;
  USBJob *next=calloc(1,sizeof(*next));
  if(!next){put(&usbStatus,@"Not enough memory.");return;}
  if(usbJob){free(usbJob->csv);free(usbJob);}
@@ -43,7 +45,7 @@ static void usbBegin(int index){
  }else pthread_detach(worker);
 }
 static void usbTick(void){
- if(!usbBusy)return;
+ if(!usbBusy||checkingArchive)return;
  USBJob *j=usbJob;
  if(!atomic_load(&usbReady)){
   int stage=atomic_load(&usbStage),rows=atomic_load(&usbRows);
@@ -76,16 +78,28 @@ static void usbTick(void){
 }
 
 static void openUSB(void){
- extern void *archiveSlot(void *,unsigned long,int);
- NSString *path=(NSString *)archiveSlot(usbJob->csv,usbJob->csvLength,usbJob->selected+1);
- if(path){
-  BOOL duplicate=[recent() containsObject:path];
-  storeMeter(path,meterTotals());openFile(path);
-  verifiedSlot=usbJob->selected+1;
-  put(&usbStatus,duplicate?@"Already imported. Opening the verified local copy.":@"Recording imported and verified.");
-  [path release];return;
- }
- queueGraph(nil,fmt:@"C2 USB • Slot %d",usbJob->selected+1],meterTotals(),[NSData dataWithBytes:usbJob->csv length:usbJob->csvLength]);
+ extern void beginArchive(void *,unsigned long,int);
+ checkingArchive=usbBusy=1;
+ put(&usbStatus,@"Verifying samples against local recordings…");
+ beginArchive(usbJob->csv,usbJob->csvLength,usbJob->selected+1);
+}
+const char *c2slotKey(int index){
+ if(index<0||index>1||!shown[index].n)return "";
+ return [[[NSData dataWithBytes:shown[index].meta length:21] base64EncodedStringWithOptions:0] UTF8String];
+}
+void c2archiveDone(const char *p,const char *message){
+ if(!checkingArchive)return;
+ checkingArchive=usbBusy=0;
+ put(&usbStatus,[NSString stringWithUTF8String:message]);
+ if(!p){usbBatch=0;return;}
+ NSString *path=[NSString stringWithUTF8String:p];
+ storeMeter(path,meterTotals());
+ if(![recent() containsObject:path])remember(path);
+ verifiedSlot=usbJob->selected+1;
+ if(viewUSB==1&&page==1)openFile(path);
+ if(usbBatch&&page==1&&shown[1].n){
+  usbBatch=0;usbBegin(1);
+ }else usbBatch=0;
 }
 static uint64_t connectedUSB(void){
  U32 it=0,obj;uint64_t ident=0;void *dict=IOServiceMatching("IOUSBHostDevice");

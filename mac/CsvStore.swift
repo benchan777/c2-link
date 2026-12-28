@@ -9,7 +9,7 @@ import Foundation
         get {prefs.stringArray(forKey:"C2RecentCSV") ?? []}
         set {prefs.set(newValue,forKey:"C2RecentCSV")}
     }
-    static func key(_ p:String)->String {"c2sync.file."+Data(p.utf8).fingerprint}
+    nonisolated static func key(_ p:String)->String {"c2sync.file."+Data(p.utf8).fingerprint}
     static func id(_ path:String)->String? { UserDefaults.standard.string(forKey:key(path)) }
     static func active(_ p:String)->Bool {p==info(16)||p==info(17)||p==info(18)}
     nonisolated static func stamp(_ p:String)->String? {
@@ -28,7 +28,7 @@ import Foundation
             let k=Self.key(p)
             var id=Self.id(p).flatMap{UUID(uuidString:$0)}
             if id==nil || prefs.string(forKey:k+".stamp") != stamp {
-                let usb=URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") || prefs.bool(forKey:"C2USB."+p)
+                let usb=prefs.bool(forKey:k+".usb") || URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") || prefs.bool(forKey:"C2USB."+p)
                 let prior=id
                 id=try await Task.detached(priority:.utility){ () throws -> UUID? in
                     if KMStore.owns(p){
@@ -220,5 +220,121 @@ extension CsvStore {
         }
         recent=recent.map{$0==old ? path:$0}
         for suffix in ["",".stamp",".usb",".time",".import"]{prefs.removeObject(forKey:src+suffix)}
+    }
+}
+
+// A path, a sync generation and a meter reading are different identities.
+// Never use a slot number, the meter totals or a truncated hash as proof.
+enum SlotArchive {
+    static func equivalent(_ a:Data,_ b:Data)->Bool {
+        if a==b{return true}
+        let left=a.split(separator:10), right=b.split(separator:10)
+        guard left.count==right.count else{return false}
+        // Both inputs have passed Wire.validate. Compare derived fields too.
+        for (x,y) in zip(left.dropFirst(),right.dropFirst()){
+            func fields(_ line:Data.SubSequence)->[Substring]{
+                String(decoding:line,as:UTF8.self).trimmingCharacters(in:.newlines).split(separator:",")
+            }
+            let l=fields(x),r=fields(y)
+            guard l.count==7,r.count==7,Int64(l[6])==Int64(r[6]),
+                  zip(l.prefix(6),r.prefix(6)).allSatisfy({Double($0)==Double($1)}) else{return false}
+        }
+        return true
+    }
+    struct Result:Sendable{
+        let path:String,stamp:String,hash:String,digest:String
+        let reused:Bool
+    }
+    static func resolve(_ data:Data,slot:Int32,paths:[String],directory:URL)throws->Result {
+        guard let base=try Wire.validate(data,usb:true) else{throw SyncFailure("Invalid USB recording.")}
+        let hash=String(data.fingerprint.prefix(24))
+        let url=directory.appendingPathComponent("USB Slot \(slot) • \(hash).csv")
+        let prefs=UserDefaults.standard
+        var match:Result?
+        var unavailable=false
+        let prior=prefs.dictionary(forKey:"slot.last.\(slot)") as? [String:String]
+        var restoreURL:URL?
+        for p in paths {
+            let k=CsvStore.key(p)
+            let known=prefs.string(forKey:k).flatMap(UUID.init(uuidString:)).map{Wire.matches(base,$0)} ?? false
+            guard known || prefs.bool(forKey:k+".usb") || prefs.bool(forKey:"C2USB."+p) ||
+                    URL(fileURLWithPath:p).lastPathComponent.hasPrefix("USB Slot ") else{continue}
+            let file=URL(fileURLWithPath:p)
+            guard let stamp=CsvStore.stamp(p),Int(stamp.prefix(while:{$0.isNumber})) ?? Int.max <= Wire.limit,
+                  let existing=try? Data(contentsOf:file),let id=try? Wire.validate(existing,usb:true) else{
+                if known && p != url.path{
+                    let synced=directory.deletingLastPathComponent().appendingPathComponent("Synced")
+                    if prior?["path"]==p,prior?["digest"]==data.fingerprint,
+                       [directory.path,synced.path].contains(file.deletingLastPathComponent().path),
+                       !FileManager.default.fileExists(atPath:p){restoreURL=file}
+                    else{unavailable=true}
+                }
+                continue
+            }
+            guard id==base else{
+                if known{throw SyncFailure("A linked file changed. Check Recordings before importing.")}
+                continue
+            }
+            guard equivalent(existing,data) else{throw SyncFailure("Matching samples have different totals. Both originals kept. Export CSV to compare.")}
+            if match==nil || known{match=Result(path:p,stamp:stamp,hash:hash,digest:existing.fingerprint,reused:true)}
+        }
+        if let match{return match}
+        guard !unavailable else{throw SyncFailure("Matching file unavailable. Locate it in Recordings before importing.")}
+        let target=restoreURL ?? url
+        try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true)
+        if !FileManager.default.fileExists(atPath:target.path){try data.write(to:target,options:.withoutOverwriting)}
+        guard try Data(contentsOf:target)==data,let stamp=CsvStore.stamp(target.path) else{
+            throw SyncFailure("Local CSV differs. Original kept. Export a separate CSV.")
+        }
+        return Result(path:target.path,stamp:stamp,hash:hash,digest:data.fingerprint,reused:paths.contains(target.path))
+    }
+}
+
+extension CsvStore {
+    // Use the entire unfiltered history, including unavailable and selected peers.
+    func peers(_ path:String)->[String] {
+        guard let id=Self.id(path)?.lowercased() else{return []}
+        return recent.filter{$0 != path && Self.id($0)?.lowercased()==id}
+    }
+    func canDeleteRemote(_ path:String)->Bool {
+        guard let id=Self.id(path),UUID(uuidString:id) != nil,peers(path).isEmpty else{return false}
+        let key=Self.key(path)
+        guard prefs.bool(forKey:key+".usb") || prefs.bool(forKey:"C2USB."+path) else{return true}
+        // A just-imported second path might not have an ID until the next scan.
+        return !recent.contains{other in
+            guard other != path else{return false}
+            let k=Self.key(other)
+            guard prefs.bool(forKey:k+".usb") || prefs.bool(forKey:"C2USB."+other) ||
+                URL(fileURLWithPath:other).lastPathComponent.hasPrefix("USB Slot ") else{return false}
+            guard let stamp=Self.stamp(other) else{return false}
+            return Self.id(other)==nil || prefs.string(forKey:k+".stamp") != stamp
+        }
+    }
+}
+
+extension CsvStore {
+    // Keep original metadata keyed to the removed path too. Never silently
+    // overwrite a different name or note on the surviving recording.
+    func preserveDetails(from path:String,on survivor:String)->Bool {
+        guard peers(path).contains(survivor),let stamp=Self.stamp(survivor),
+              prefs.string(forKey:Self.key(survivor)+".stamp")==stamp else{return false}
+        var changes=[String:Data]()
+        for name in ["labels","favorites","notes"]{
+            guard let data=prefs.data(forKey:name),!data.isEmpty else{continue}
+            guard var values=try? JSONDecoder().decode([String:String].self,from:data) else{return false}
+            guard let value=values[path],!value.isEmpty else{continue}
+            if let other=values[survivor],!other.isEmpty,other != value{return false}
+            values[survivor]=value
+            guard let encoded=try? JSONEncoder().encode(values) else{return false}
+            changes[name]=encoded
+        }
+        for (name,data) in changes{prefs.set(data,forKey:name)}
+        for slot in 1...2 {
+            let key="slot.last.\(slot)"
+            if let prior=prefs.dictionary(forKey:key),prior["path"] as? String==path{
+                prefs.removeObject(forKey:key)
+            }
+        }
+        return true
     }
 }

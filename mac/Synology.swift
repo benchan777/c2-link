@@ -164,9 +164,11 @@ private struct Login:Codable {
         if let id=CsvStore.id(path){ledger?.renamed(id)}
         changed()
     }
-    func remove(_ path:String){
-        if let id=CsvStore.id(path){ledger?.save("delete."+id,"pending")}
+    func remove(_ path:String)->Bool{
+        guard let ledger,let id=CsvStore.id(path),CsvStore().canDeleteRemote(path) else{return false}
+        ledger.save("delete."+id,"pending")
         changed()
+        return true
     }
     func disconnect(){
         guard let d=target,!busy,!editingLibrary else{return}

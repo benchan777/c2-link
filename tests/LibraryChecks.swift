@@ -65,6 +65,39 @@ enum KMStore {
         precondition(store.history.count==1 && store.history.first?.id==uid)
         let after=try Data(contentsOf:new)
         precondition(after==bytes)
+        func resolve(_ data:Data,_ paths:[String],_ slot:Int32=1)throws->SlotArchive.Result{
+            try SlotArchive.resolve(data,slot:slot,paths:paths,directory:dir)
+        }
+        let archive=try resolve(bytes,[])
+        let repeatImport=try resolve(bytes,[archive.path])
+        precondition(!archive.reused && repeatImport.reused && repeatImport.path==archive.path)
+        let formatted=Data((Wire.header+"\n5.0,1,5,5,0,0,0\n").utf8)
+        let reused=try resolve(formatted,[new.path],2)
+        precondition(reused.reused && reused.path==new.path)
+        do{_=try resolve(Data((Wire.header+"\n5,1,9,5,0,0,0\n").utf8),[new.path]);fatalError()}catch{}
+        let changed=try resolve(Data((Wire.header+"\n5,2,10,2.5,0,0,0\n").utf8),[new.path])
+        precondition(!changed.reused && changed.path != new.path)
+        store.recent=[archive.path,new.path]
+        precondition(!store.canDeleteRemote(new.path))
+        try await CsvStore().scan()
+        precondition(store.peers(new.path)==[archive.path] && !store.canDeleteRemote(new.path) && !store.canDeleteRemote(archive.path))
+        store.labels=[new.path:"Desk",archive.path:"Other"]
+        precondition(!store.preserveDetails(from:new.path,on:archive.path))
+        store.labels=[new.path:"Desk"]
+        precondition(store.preserveDetails(from:new.path,on:archive.path))
+        precondition(store.labels[archive.path]=="Desk")
+        for field in ["favorites","notes"]{
+            let values=try JSONDecoder().decode([String:String].self,from:prefs.data(forKey:field)!)
+            precondition(values[archive.path]==field)
+        }
+        try FileManager.default.removeItem(atPath:archive.path)
+        let restored=try resolve(bytes,[archive.path])
+        precondition(restored.path==archive.path && restored.reused)
+        store.recent=[new.path]
+        precondition(store.canDeleteRemote(new.path) && !ledger.deleted(id))
+        let preserved=try Data(contentsOf:new)
+        precondition(preserved==bytes && store.labels[new.path]=="Desk")
+        print("Repeat imports, alternate formats, conflicting totals, changed readings and shared-ID deletion guards passed")
         print("Missing CSV, removal safeguards, verified relocation and metadata checks passed")
     }
 }

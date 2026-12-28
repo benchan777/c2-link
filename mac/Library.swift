@@ -479,6 +479,8 @@ struct Library:View {
     @State private var targets:[Recording]=[]
     @State private var deleting=false
     @State private var removalScope:String?
+    @State private var remoteTargets=[String:String]()
+    @State private var linkedTargets=Set<String>()
     @State private var removalNotice=UUID()
     @State private var notice=""
     @State private var scrollTo:String?
@@ -530,18 +532,25 @@ struct Library:View {
         guard !targets.isEmpty else{notice="The selected recordings are no longer listed.";return}
         if targets.contains(where:{locked($0.id)}){notice="Deselect the active recording before removing entries.";return}
         if targets.contains(where:{reference?.id==$0.id}){notice="Clear the comparison reference before removing it.";return}
+        let store=CsvStore()
+        remoteTargets=[:];linkedTargets=[]
+        for r in targets where r.fileIssue==nil{
+            if !store.peers(r.id).isEmpty{linkedTargets.insert(r.id)}
+            else if nas.target != nil,let id=CsvStore.id(r.id),store.canDeleteRemote(r.id){
+                remoteTargets[r.id]=id
+            }
+        }
         removalScope=nas.target?.identity
         deleting=true
     }
     private var warning:String{
         let marked=targets.filter{dictionary(stars)[$0.id]=="1" || !(dictionary(notes)[$0.id] ?? "").isEmpty}.count
-        let stale=targets.filter{$0.fileIssue != nil}.count
-        var scope=nas.target==nil ? "Remove recordings from this Mac’s history." : "Available recordings will also be removed from synced libraries on the next sync."
-        if stale==targets.count{scope=""}
-        if stale>0{scope+=" Remove \(stale) unavailable entries from this Mac only. Synced copies may return on the next sync."}
-        return scope+" \(marked) with favorites or notes. Original CSV files and meter memory are kept."
+        var scope="Local removal keeps original files, meter data and synced copies. Synced recordings may return."
+        if !linkedTargets.isEmpty{scope+=" Shared recordings are local only. Keep at least one entry for each shared recording."}
+        if !remoteTargets.isEmpty{scope+=" Delete from Sync will also remove \(remoteTargets.count) unique recording(s) from synced libraries. Other entries are local only."}
+        return scope+" \(marked) with favorites or notes."
     }
-    private func remove(){
+    private func remove(sync:Bool=false){
         guard nas.target?.identity==removalScope else{notice="Sync account changed. Nothing removed.";return}
         guard !disabled else{notice=blockReason ?? "Library busy.";return}
         var recent=CsvStore().recent
@@ -552,13 +561,28 @@ struct Library:View {
             if r.fileIssue==nil && !FileManager.default.isReadableFile(atPath:r.id){
                 skipped.append(title(r)+" — file no longer accessible, check the library");continue
             }
+            let peers=CsvStore().peers(r.id)
+            if r.fileIssue==nil && !peers.isEmpty && !peers.contains(where:{!removed.contains($0) && CsvStore.stamp($0) != nil}){
+                skipped.append(title(r)+" — retained last available shared copy");continue
+            }
+            let remote=sync ? remoteTargets[r.id]:nil
+            if let remote,remote != CsvStore.id(r.id){
+                skipped.append(title(r)+" — sync identity changed");continue
+            }
             let action=RecordingRemoval.decide(r,current:current,listed:recent.contains(r.id),
-                protected:protected(r.id),syncID:nas.target==nil ? nil:CsvStore.id(r.id),
+                protected:protected(r.id),syncID:remote,
                 savedRevision:UserDefaults.standard.string(forKey:CsvStore.key(r.id)+".stamp"))
             switch action{
             case .skip(let why):skipped.append(title(r)+" — "+why);continue
-            case .synced:nas.remove(r.id)
-            case .local:break
+            case .synced:
+                guard nas.remove(r.id) else{skipped.append(title(r)+" — shared or unverified copy");continue}
+            case .local:
+                if r.fileIssue==nil,!peers.isEmpty{
+                    guard let survivor=peers.first(where:{!removed.contains($0) && CsvStore.stamp($0) != nil}),
+                          CsvStore().preserveDetails(from:r.id,on:survivor) else{
+                        skipped.append(title(r)+" — check conflicting names, notes or file changes");continue
+                    }
+                }
             }
             removed.insert(r.id)
         }
@@ -855,6 +879,9 @@ struct Library:View {
     @ViewBuilder func secondaryActions(_ r:Recording)->some View{
         if r.origin=="KM003C"{Button("Export signed JSON…"){KMStore.open(r.id){$0.save(true)}}}
         Button("Rename"){rename(r)}
+        if !CsvStore().peers(r.id).isEmpty{
+            Button("Remove Duplicate Reference…"){requestDelete([r.id])}.disabled(disabled || protected(r.id))
+        }
         if !locked(r.id){
             Button("Merge Selected…"){merge()}.disabled(disabled || !selection.contains(r.id) || selection.count<2)
             Button(selection.contains(r.id) ? "Delete Selected…":"Delete Recording…",role:.destructive){requestDelete(selection.contains(r.id) ? selection:[r.id])}.disabled(disabled)
@@ -965,8 +992,12 @@ struct Library:View {
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
-        .onDisappear{commit()}
+        .onAppear{if desk.libraryFocus != nil{clearFilters()}}
+        .onDisappear{commit();desk.libraryFocus=nil}
         .onChange(of:displayed.map(\.id)){_,ids in
+            if let target=desk.libraryFocus,ids.contains(target){
+                desk.libraryFocus=nil;expanded=target;scrollTo=target
+            }
             selection.formIntersection(ids.filter{!locked($0)})
             if let anchor,!selection.contains(anchor){self.anchor=nil}
         }
@@ -983,7 +1014,10 @@ struct Library:View {
             }
         }
         .confirmationDialog(targets.allSatisfy{$0.fileIssue != nil} ? "Remove from local history?" : "Delete \(targets.count) recording(s)?",isPresented:$deleting,titleVisibility:.visible){
-            Button(targets.allSatisfy{$0.fileIssue != nil} ? "Remove locally":"Delete",role:.destructive){remove()}
+            Button("Remove from This Mac’s History"){remove()}
+            if !remoteTargets.isEmpty{
+                Button("Delete from Sync and Remove Locally",role:.destructive){remove(sync:true)}
+            }
             Button("Cancel",role:.cancel){}
         }message:{Text(warning)}
         .background(WindowActivity(visible:$windowVisible))

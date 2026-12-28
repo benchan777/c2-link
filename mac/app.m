@@ -107,8 +107,12 @@ static void watch(void){
 static void act(int a){
  if(a<5){navigate(a);return;}
  if(a==10&&!usbBusy)usbBegin(USB_LIST);
- if(a==11&&usbBusy)atomic_store(&usbStop,1);
- if(a>=12&&a<=15&&!usbBusy&&shown[(a-12)/2].n){viewUSB=a%2;usbBegin((a-12)/2);}
+ if(a==11&&usbBusy&&!checkingArchive)atomic_store(&usbStop,1);
+ if(a>=16&&a<=18&&!usbBusy){
+  int i=a==18?0:a-16;
+  if(shown[i].n){viewUSB=2;usbBatch=a==18;usbBegin(i);}
+ }
+ if(a>=12&&a<=15&&!usbBusy&&shown[(a-12)/2].n){usbBatch=0;viewUSB=a%2;usbBegin((a-12)/2);}
  if(a==20)openFile(nil);
  if(a==30||a==31){
   NSString *key=a==30?@"USBManual":@"NoRetry";
@@ -659,6 +663,9 @@ int c2flag(int key){
  case 19:return autoScan;
  case 20:return reconnectTimeout;
  case 21:return verifiedSlot;
+ case 24:return usbBusy&&usbJob?usbJob->selected+1:0;
+ case 25:return checkingArchive;
+ case 26:return atomic_load(&usbRows);
  case 23:return slotsChecked;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;

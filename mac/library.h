@@ -122,6 +122,7 @@ static void openFile(NSString *path){
 static void saveGraph(void){
  NSSavePanel *s=[NSSavePanel savePanel];[s setAllowedContentTypes:@[UTTypeCommaSeparatedText]];[s setNameFieldStringValue:fmt:@"%@.csv",chartTitle]];
  if([s runModal]!=1)return;
- if([graphBytes writeToURL:[s URL] atomically:YES]){remember([[s URL]path]);storeMeter([[s URL]path],chartMeter);}
+ if(chartMeter&&[recent() containsObject:[[s URL]path]]){put(&problem,@"Choose a new CSV filename.");return;}
+ if([graphBytes writeToURL:[s URL] atomically:YES]){if(!chartMeter)remember([[s URL]path]);}
  else put(&problem,@"Save failed. Check the destination.");
 }

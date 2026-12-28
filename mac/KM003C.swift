@@ -416,7 +416,18 @@ struct KMPanel:View {
             KMProcessedEnergy(path:path)
             if let path{
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
-                Button("Open"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}.frame(width:75)
+                if UserDefaults.standard.bool(forKey:"km.untimed."+path){
+                    Button("JSON…"){KMStore.open(path){$0.save(true)}}.frame(width:75)
+                }else{
+                    HStack(spacing:2){
+                        Button("Open"){desk.showRecording(path)}
+                        Menu{
+                            Button("Show in Recordings"){desk.libraryFocus=path;desk.go(2)}
+                            Button("Export CSV…"){KMStore.open(path){$0.save(false)}}
+                            Button("Export JSON…"){KMStore.open(path){$0.save(true)}}
+                        }label:{Image(systemName:"ellipsis")}.menuIndicator(.hidden).fixedSize().accessibilityLabel("Recording actions")
+                    }
+                }
             }else{
                 if model.transferring==i{
                     ProgressView(value:model.rowProgress).frame(width:183).accessibilityLabel("Importing "+entry.filename)
