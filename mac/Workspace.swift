@@ -83,6 +83,7 @@ private struct MenuReading:View {
     var alarm=false,lowAlarm=false
     func go(_ n:Int32){c2action(n);sync()}
     func sync(){
+        USBStatusLog.shared.observe(info(3))
         Synology.shared.tick(recordings:page==2)
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
@@ -228,11 +229,11 @@ struct Workspace:View{
                 }
                 Button{showConnection.toggle()}label:{
                     HStack(spacing:5){
-                        Circle().fill(bluetooth=="Connection failed" ? Color.red:live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
-                        Text(bluetooth=="Connection failed" ? (compact ? "C2 Pro BT failed":"C2 Pro · Connection failed") : compact && live ? "C2 Pro" : hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
+                        Circle().fill(bluetooth=="Connection failed" ? (hasUSB ? Color.secondary:Color.red):live && bluetooth=="Connected" ? Ink.efficiency : linked || scanning ? Color.orange : Color.secondary).frame(width:7,height:7)
+                        Text(bluetooth=="Connection failed" ? (hasUSB ? (compact ? "BT offline":"C2 Pro BT · Offline") : (compact ? "C2 Pro BT failed":"C2 Pro · Connection failed")) : compact && live ? "C2 Pro" : hasUSB ? (compact ? "BT " : "C2 Pro BT · ")+bluetooth : bluetooth).lineLimit(1).fixedSize()
                         Image(systemName:"chevron.down")
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).popover(isPresented:$showConnection){
+                }.buttonStyle(.plain).help("C2 Pro Bluetooth · "+bluetooth).popover(isPresented:$showConnection){
                     TimelineView(.periodic(from:.now,by:0.35)){_ in
                         VStack(alignment:.leading,spacing:8){
                             Label("C2 Pro Bluetooth · "+info(20),systemImage:"dot.radiowaves.left.and.right").font(.headline)
@@ -315,6 +316,7 @@ struct Workspace:View{
                         Preferences(search:SettingsSearch(query:query.trimmingCharacters(in:.whitespacesAndNewlines)))
                             .onGeometryChange(for:CGFloat.self){$0.size.width}action:{settingsWidth=$0}
                     }.scrollPosition($settingsPosition)
+                     .defaultScrollAnchor(.top,for:.sizeChanges)
                      .onChange(of:query){settingsPosition.scrollTo(edge:.top)}
                 }.frame(maxWidth:.infinity)
             case 4:ScrollView{Diagnostics().padding(12)}
@@ -354,21 +356,54 @@ struct Workspace:View{
         .alert("C2 Link",isPresented:Binding(get:{!desk.problem.isEmpty},set:{_ in desk.problem=""})){Button("OK"){desk.problem=""}}message:{Text(desk.problem)}
     }
 }
-struct Diagnostics:View{
-    var includeUSB=true
-    @State private var feedback=""
-    @State private var expanded=true
+// Keep the user-facing C2 status separate from the full device report.
+@MainActor final class USBStatusLog:ObservableObject{
+    static let shared=USBStatusLog()
+    @Published var entries=[String]()
+    private var previous=""
+    func observe(_ message:String){
+        guard !message.isEmpty,message != previous else{return}
+        previous=message
+        let line=Date.now.formatted(date:.omitted,time:.standard)+" · "+message
+        if message.hasPrefix("Downloading slot"),entries.first?.contains(" · Downloading slot")==true{
+            entries[0]=line
+        }else{
+            entries.insert(line,at:0)
+            if entries.count>100{entries.removeLast()}
+        }
+    }
+}
+
+struct DiagnosticPreview:View{
+    let lines:String
+    var usb=false
+    let clear:()->Void
     @State private var frozen:String?
     @State private var filter=LogFilter.all
     @State private var wrap=true
-    @State private var logExpanded=true
-    @State private var logHeight:CGFloat=60
+    @State private var logHeight:CGFloat=38
+    var body:some View{
+        VStack(alignment:.leading,spacing:8){
+            HStack{
+                Picker("Events",selection:$filter){
+                    ForEach(LogFilter.allCases,id:\.self){item in Text(item.rawValue).tag(item)}
+                }.pickerStyle(.segmented).frame(width:280)
+                Spacer()
+                Toggle("Wrap lines",isOn:$wrap).toggleStyle(.checkbox)
+                Button(frozen == nil ? "Freeze view":"Resume view"){
+                    frozen=frozen == nil ? lines:nil
+                }.help("Only freezes the preview. Logging and exports continue.")
+                Button("Clear log"){frozen=nil;clear()}
+            }
+            preview(frozen ?? lines)
+        }
+    }
     private func preview(_ lines:String)->some View{
-        let rows=lines.split(separator:"\n").map(LogPreviewRow.init).filter{filter == .all || $0.category==filter}
+        let rows=lines.split(separator:"\n").map{usb ? LogPreviewRow(usb:$0):LogPreviewRow($0)}.filter{filter == .all || $0.category==filter}
         let showSignal=rows.contains{$0.hasSignal}
         return ScrollView(wrap ? .vertical:[.horizontal,.vertical]){
             VStack(alignment:.leading,spacing:5){
-                if rows.isEmpty{Text(lines.isEmpty ? "Waiting for Bluetooth events…":"No matches in the latest 80 events.")}
+                if rows.isEmpty{Text(lines.isEmpty ? "Waiting for events…":"No matches in the current preview.")}
                 ForEach(rows.indices,id:\.self){i in
                     let row=rows[i]
                     HStack(alignment:.top,spacing:12){
@@ -380,9 +415,15 @@ struct Diagnostics:View{
                 }
             }.font(.system(size:12,design:.monospaced)).foregroundStyle(TileInk.primary)
              .textSelection(.enabled).padding(8).frame(maxWidth:.infinity,alignment:.leading)
-             .onGeometryChange(for:CGFloat.self){min(190,max(44,$0.size.height.rounded(.up)+16))}action:{logHeight=$0}
+             .onGeometryChange(for:CGFloat.self){min(190,max(34,$0.size.height.rounded(.up)))}action:{logHeight=$0}
         }.frame(height:logHeight).background(Color.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:8))
     }
+}
+
+struct Diagnostics:View{
+    var includeUSB=true
+    @State private var feedback=""
+    @AppStorage("BluetoothLogExpanded") private var logExpanded=true
     private var bluetoothLog:some View {
         DisclosureGroup(isExpanded:$logExpanded){
             VStack(alignment:.leading,spacing:10){
@@ -397,24 +438,13 @@ struct Diagnostics:View{
                         }
                         Spacer(minLength:0)
                     }
-                    HStack{
-                        Picker("Events",selection:$filter){
-                            ForEach(LogFilter.allCases,id:\.self){item in Text(item.rawValue).tag(item)}
-                        }.pickerStyle(.segmented).frame(width:300)
-                        Spacer()
-                        Toggle("Wrap lines",isOn:$wrap).toggleStyle(.checkbox)
-                        Button(frozen == nil ? "Freeze view":"Resume view"){
-                            frozen=frozen == nil ? info(27):nil
-                        }.help("Only freezes the preview. Logging and exports continue.")
-                        Button("Clear log"){c2action(120);frozen=nil;feedback="Log cleared"}
-                    }
-                    preview(frozen ?? info(27))
+                    DiagnosticPreview(lines:info(27)){c2action(120);feedback="Log cleared"}
                     Text("Newest first · Preview shows up to 80 events. Reports include up to 4,096 events since launch or Clear log. No device IDs, payloads or electrical readings. Clear before reproducing a drop, then save the report.")
                         .font(.callout).foregroundStyle(TileInk.secondary).fixedSize(horizontal:false,vertical:true)
                 }
             }.padding(.top,8)
         }label:{
-            SettingsText(frozen == nil ? "Bluetooth log":"Bluetooth log · Frozen").bold()
+            SettingsText("Bluetooth log").bold()
         }.card(verticalPadding:12)
     }
     private func saveReport(){
@@ -431,7 +461,7 @@ struct Diagnostics:View{
     var body:some View{
         SettingsSection(title:"Diagnostics",icon:"wrench.and.screwdriver"){
             if includeUSB{KMDiagnostics()}
-            DisclosureGroup("Connection log and checks",isExpanded:$expanded){
+            Group{
                 TimelineView(.periodic(from:.now,by:1)){_ in
                     VStack(alignment:.leading,spacing:10){
                         let state=info(20), detail=info(4), signal=info(5)
@@ -461,6 +491,7 @@ struct Diagnostics:View{
 
 
 struct C2USBDiagnostics:View {
+    @ObservedObject private var history=USBStatusLog.shared
     var body:some View {
         DisclosureGroup("C2 Pro · USB diagnostics"){
             TimelineView(.periodic(from:.now,by:0.5)){_ in
@@ -473,6 +504,8 @@ struct C2USBDiagnostics:View {
                         Button("Copy USB report"){c2action(42)}.disabled(!flag(9))
                         Button("Save USB report…"){c2action(41)}.disabled(!flag(9))
                     }
+                    DiagnosticPreview(lines:history.entries.joined(separator:"\n"),usb:true){history.entries=[]}
+                    Text("Recent status changes · Clearing the preview keeps the USB report.").font(.callout).foregroundStyle(TileInk.secondary)
                     Text("Save before scanning. USB reports include USB identifiers and omit sample values.").foregroundStyle(TileInk.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
             }

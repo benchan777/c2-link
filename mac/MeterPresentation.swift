@@ -104,3 +104,22 @@ struct AlertThreshold {
         saved=value
     }
 }
+
+extension LogPreviewRow {
+    init(usb line:Substring){
+        let fields=line.split(separator:"·",maxSplits:1)
+        elapsed=fields.count==2 ? String(fields[0]):""
+        signal=""
+        event=String(fields.last ?? line)
+        let lower=event.lowercased()
+        let terms=lower.split(separator:" ")
+        let failed=terms.indices.contains{i in
+            terms[i]=="failed" && (i==0 || terms[i-1] != "0")
+        }
+        if failed || ["error","could not","unavailable","timeout","timed out","not enough","mismatch"].contains(where:lower.contains){
+            category = .errors
+        }else if ["retry","disconnect","cancel","check cable","interrupted"].contains(where:lower.contains){
+            category = .warnings
+        }else{category = .all}
+    }
+}

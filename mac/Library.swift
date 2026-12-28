@@ -9,6 +9,7 @@ private struct RecordingCursor:View{
     let domain:ClosedRange<Double>
     let proxy:ChartProxy?
     var sparklineLow=0.0
+    var reset:()->Void = {}
     @State private var pointer:Double?
     @State private var held:Double?
 
@@ -44,7 +45,7 @@ private struct RecordingCursor:View{
                 if case .active(let point)=phase{pointer=point.x/width}else{pointer=nil}
             }.onDisappear{pointer=nil;held=nil}
             if compact{tracking}else{
-                tracking.onTapGesture{p in
+                tracking.onTapGesture(count:2){held=nil;pointer=nil;reset()}.onTapGesture{p in
                     if held != nil{held=nil;pointer=nil}
                     else if let i=sample(p.x/width){held=r.ticks[i];pointer=nil}
                 }.accessibilityHint("Hover to inspect. Click to hold or release.")
@@ -53,7 +54,7 @@ private struct RecordingCursor:View{
     }
 }
 
-private struct Sparkline:View{
+struct Sparkline:View{
     let r:Recording
     var body:some View{
         let low=min(0,r.trough ?? r.watts.min() ?? 0)
@@ -185,7 +186,56 @@ struct SessionPreview:View {
     @State private var range=0
     @State private var channel=2
     var values:[Double]{channel==0 ? r.voltage : channel==1 ? r.current:r.watts}
-    var domain:ClosedRange<Double>{r.previewDomain(seconds:range)}
+    @AppStorage("Threshold") private var threshold=0.1
+    @AppStorage("ShadePreviewIdle") private var shade=false
+    @State private var custom:ClosedRange<Double>?
+    @State private var dragStart:Double?
+    private var viewport:PreviewWindow{PreviewWindow(full:r.previewDomain(seconds:0))}
+    private var domain:ClosedRange<Double>{custom ?? r.previewDomain(seconds:range)}
+    private var span:Double{domain.upperBound-domain.lowerBound}
+    private var active:ClosedRange<Double>?{viewport.activity(r.ticks,r.watts,threshold:threshold)}
+    private func choose(_ duration:Double){custom=nil;range=Int(duration);dragStart=nil}
+    private func move(_ next:ClosedRange<Double>){
+        if next==viewport.full{choose(0)}else{custom=next}
+    }
+    private func navigate(_ event:NSEvent,_ anchor:Double,_ width:Double){
+        let x=event.scrollingDeltaX,y=event.scrollingDeltaY
+        guard x.isFinite,y.isFinite,x != 0 || y != 0 else{return}
+        if abs(x)>abs(y){
+            move(viewport.window(start:domain.lowerBound-x*(event.hasPreciseScrollingDeltas ? 1:18)*span/width,width:span))
+        }else{
+            let delta=y*(event.hasPreciseScrollingDeltas ? 0.012:0.18)
+            move(viewport.zoom(domain,factor:exp(-min(0.8,max(-0.8,delta))),anchor:anchor))
+        }
+    }
+    private var overview:some View{
+        GeometryReader{geo in
+            let scale=geo.size.width/viewport.length
+            Sparkline(r:r).allowsHitTesting(false)
+                .overlay(Color.clear.contentShape(Rectangle()))
+                .overlay(alignment:.leading){
+                    Rectangle().fill(actionInk.opacity(0.13)).border(actionInk)
+                        .frame(width:span*scale).offset(x:(domain.lowerBound-viewport.full.lowerBound)*scale)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance:0).onChanged{v in
+                    guard scale>0 else{return}
+                    move(viewport.window(start:viewport.full.lowerBound+v.location.x/scale-span/2,width:span))
+                })
+        }.frame(height:28).help("Drag to move the visible range · Full recording power")
+    }
+    private func inspection(_ proxy:ChartProxy,_ plot:CGRect)->some View{
+        ZStack{
+            RecordingCursor(r:r,channel:channel,domain:domain,proxy:proxy,reset:{choose(0)})
+                .id(range)
+                .simultaneousGesture(DragGesture(minimumDistance:4).onChanged{v in
+                    guard plot.width>0,span<viewport.length else{return}
+                    if dragStart==nil{dragStart=domain.lowerBound}
+                    move(viewport.window(start:(dragStart ?? domain.lowerBound)-v.translation.width*span/plot.width,width:span))
+                }.onEnded{_ in dragStart=nil})
+            PlotWheel(scroll:navigate)
+        }.frame(width:plot.width,height:plot.height).position(x:plot.midX,y:plot.midY)
+    }
     private let traces=["Voltage (V)","Current (A)","Power (W)"]
     var body:some View{
         VStack(alignment:.leading,spacing:8){
@@ -199,7 +249,7 @@ struct SessionPreview:View {
                     metric("Elapsed",clockText(r.seconds*1000),.primary)
                 }
             }.card(verticalPadding:10)
-            VStack{
+            VStack(spacing:8){
                 HStack{
                     Menu{
                         Picker("Measurement",selection:$channel){
@@ -208,12 +258,16 @@ struct SessionPreview:View {
                     }label:{GraphMeasurementLabel(title:traces[channel])}
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                     Spacer()
-                    Text("Hover to inspect · Click to hold or release").font(.caption).foregroundStyle(TileInk.secondary)
-                    GraphTimeRanges(seconds:Double(range)){range=Int($0)}
+                    Text("Scroll to zoom · Drag to pan").font(.caption).foregroundStyle(TileInk.secondary).lineLimit(1)
+                    Button("Fit Active"){if let active{move(active)}}.disabled(active==nil)
+                        .help("Frame preview readings above "+thresholdText(threshold)+" in either direction. Totals stay unchanged.")
+                    Toggle("Shade idle",isOn:$shade).toggleStyle(.checkbox).help("Shade leading and trailing inactivity outside Fit Active")
+                    GraphTimeRanges(seconds:custom==nil ? Double(range):-1,choose:choose)
                 }
                 let points=values
+                let visible=domain
                 Chart{
-                    ForEach(r.ticks.indices.filter{r.ticks[$0]>=domain.lowerBound},id:\.self){i in
+                    ForEach(r.ticks.indices.filter{visible.contains(r.ticks[$0])},id:\.self){i in
                         AreaMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel].opacity(0.09))
                         LineMark(x:.value("Elapsed",r.ticks[i]),y:.value("Reading",points[i]),series:.value("Span",r.segments[i])).foregroundStyle(inks[channel]).lineStyle(StrokeStyle(lineWidth:1.3))
                     }
@@ -232,13 +286,25 @@ struct SessionPreview:View {
                     GeometryReader{geo in
                         if let frame=proxy.plotFrame{
                             let plot=geo[frame]
-                            RecordingCursor(r:r,channel:channel,domain:domain,proxy:proxy)
-                                .id(range)
-                                .frame(width:plot.width,height:plot.height)
-                                .position(x:plot.midX,y:plot.midY)
+                            inspection(proxy,plot)
                         }
                     }
-                }.frame(maxWidth:.infinity).frame(height:230)
+                }.chartBackground{proxy in
+                    GeometryReader{geo in
+                        if shade,let active,let frame=proxy.plotFrame{
+                            let plot=geo[frame]
+                            let left=max(0,min(1,(active.lowerBound-visible.lowerBound)/span))
+                            let right=max(0,min(1,(visible.upperBound-active.upperBound)/span))
+                            HStack(spacing:0){
+                                Color.secondary.opacity(0.13).frame(width:left*plot.width)
+                                Spacer(minLength:0)
+                                Color.secondary.opacity(0.13).frame(width:right*plot.width)
+                            }.frame(width:plot.width,height:plot.height).position(x:plot.midX,y:plot.midY)
+                        }
+                    }
+                }.frame(maxWidth:.infinity).frame(height:domain == viewport.full ? 230:194)
+                .help("Hover to inspect · Click to hold or release · Double-click for all")
+                if domain != viewport.full{overview}
             }.card(verticalPadding:10)
             DisclosureGroup("Sampling"){
                 HStack{
@@ -792,6 +858,7 @@ struct Library:View {
                     Text("Sample energy  "+num(r.energy,6)+" Wh")
                     Text("The meter tracks its own totals. C2 Link integrates saved readings between sample times.").foregroundStyle(TileInk.secondary)
                 }
+                if r.origin=="KM003C"{KMCounterWarning(path:r.id,processed:r.energy)}
                 SessionPreview(r:r)
                 TextField("Add notes",text:field($notes,r.id))
             }

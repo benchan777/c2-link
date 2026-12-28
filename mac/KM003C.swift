@@ -184,6 +184,8 @@ enum KMStore {
     @Published var last:String?
     @Published var batch=""
     @Published var fraction=0.0
+    @Published var transferring:Int?
+    @Published var rowProgress=0.0
     private var worker:KMWorker?
     private var scanning=false
     func stop(){worker?.stop()}
@@ -239,8 +241,8 @@ enum KMStore {
         guard !busy,routes.contains(device) else{return}
         let w=KMWorker()
         worker=w;busy=true;route=device;last=nil;fraction=0
-        Task {
-            defer{worker=nil;busy=false;batch=""}
+        Task { [self] in
+            defer{worker=nil;busy=false;batch="";transferring=nil}
             guard let selection else{
                 catalogLoaded=false;entries=[];record("Checking catalog")
                 do{
@@ -259,18 +261,21 @@ enum KMStore {
                 guard !w.cancelled,entries.indices.contains(index) else{break}
                 let entry=entries[index]
                 if saved(entry) != nil{skipped+=1;continue}
+                transferring=index;rowProgress=0
+                fraction=Double(position)/Double(selection.count)
                 batch="\(position+1) of \(selection.count)"
                 let began=Date()
                 record("Downloading · \(entry.sample_count) samples")
                 do{
                     let progress:@Sendable (String)->Void={ [weak self] message in
                         Task{@MainActor in
-                            guard let self,self.worker === w else{return}
+                            guard let self,self.worker === w,self.transferring==index else{return}
                             if message.hasPrefix("Retry"){self.record(message)}
                             else{
                                 self.status=message
                                 let n=Double(message.split(separator:" ").first ?? "0") ?? 0
-                                self.fraction=(Double(position)+n/Double(max(1,entry.sample_count)))/Double(selection.count)
+                                self.rowProgress=min(1,max(0,n/Double(max(1,entry.sample_count))))
+                                self.fraction=(Double(position)+self.rowProgress)/Double(selection.count)
                             }
                         }
                     }
@@ -299,6 +304,14 @@ enum KMStore {
             }
             let remaining=selection.count-success-skipped-failed
             record((w.cancelled ? "Cancelled · ":"")+"\(success) imported · \(skipped+remaining) skipped · \(failed) failed"+(failed>0 ? " · Refresh and reselect":""))
+            if failed==0 && !w.cancelled && success>0{
+                let completion=log.first
+                Task{[weak self] in
+                    try? await Task.sleep(for:.seconds(6))
+                    guard let self,self.worker==nil,self.log.first==completion else{return}
+                    self.status=""
+                }
+            }
         }
     }
 }
@@ -307,12 +320,23 @@ struct KMDiagnostics:View {
     @ObservedObject var model=KMModel.shared
     var body:some View{
         DisclosureGroup("KM003C · USB diagnostics"){
-            HStack{
-                Button("Copy report"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(model.log.joined(separator:"\n"),forType:.string)}
-                ShareLink(item:model.log.joined(separator:"\n"))
-                Button("Clear log"){model.log=[]}
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
-            ScrollView{Text(model.log.joined(separator:"\n")).textSelection(.enabled).font(.caption.monospaced()).frame(maxWidth:.infinity,alignment:.leading)}.frame(maxHeight:180)
+            VStack(alignment:.leading,spacing:10){
+                let report=model.log.joined(separator:"\n")
+                HStack{
+                    Text(USBInventory.inventory(for:.km,km:model).summary).bold()
+                    Spacer()
+                    Button("Copy report"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(report,forType:.string)}
+                    ShareLink(item:report)
+                }
+                if let verified=model.log.first(where:{$0.contains(" · Verified ")}){
+                    Text("Last verification · "+verified).monospacedDigit()
+                }
+                if let batch=model.log.first(where:{$0.contains(" imported · ")}){
+                    Text("Last batch · "+batch).monospacedDigit()
+                }
+                DiagnosticPreview(lines:report,usb:true){model.log=[]}
+                Text("Newest first · Up to 100 events since launch or Clear log.").font(.callout).foregroundStyle(TileInk.secondary)
+            }.padding(.top,8)
         }
     }
 }
@@ -394,9 +418,13 @@ struct KMPanel:View {
                 Label("Imported",systemImage:"checkmark.circle").foregroundStyle(Ink.efficiency).frame(width:100)
                 Button("Open"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}.frame(width:75)
             }else{
-                Button("Import"){model.start(device,[i])}.frame(width:183,alignment:.trailing)
+                if model.transferring==i{
+                    ProgressView(value:model.rowProgress).frame(width:183).accessibilityLabel("Importing "+entry.filename)
+                }else{
+                    Button("Import"){model.start(device,[i])}.frame(width:183,alignment:.trailing)
+                }
             }
-        }.monospacedDigit().padding(.vertical,5).background(path==nil ? Color.clear:Ink.efficiency.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
+        }.frame(minHeight:26).monospacedDigit().padding(.vertical,5).background(path==nil ? Color.clear:Ink.efficiency.opacity(0.07),in:RoundedRectangle(cornerRadius:7))
     }
     @ViewBuilder private func catalog(_ d:KMRoute,_ all:[Int])->some View {
         let saved=all.reduce(into:[Int:String]()){paths,i in paths[i]=model.saved(model.entries[i])}
@@ -441,15 +469,16 @@ struct KMPanel:View {
                 if model.busy{Text(model.batch);Button("Cancel"){model.stop()}}
                 else{Button("Refresh"){if let d=model.route{model.start(d)}else{model.refresh()}}}
             }
-            if !model.status.isEmpty{
             HStack{
-                Text(model.status).foregroundStyle(TileInk.secondary)
+                Text(model.status.isEmpty ? (model.entries.isEmpty ? "" : "Select files or import all new recordings."):model.status)
+                    .foregroundStyle(TileInk.secondary).lineLimit(2).help(model.status)
+                if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction).frame(width:180)}
+
+
                 if let path=model.last,!model.busy,CsvStore().recent.contains(path){
                     Button(UserDefaults.standard.bool(forKey:"km.untimed."+path) ? "Export JSON" : "Open graph"){if UserDefaults.standard.bool(forKey:"km.untimed."+path){KMStore.open(path){$0.save(true)}}else{desk.showRecording(path)}}
                 }
-            }
-            }
-            if model.busy && !model.batch.isEmpty{ProgressView(value:model.fraction)}
+            }.frame(height:36)
             if model.routes.count>1{
                 ForEach(model.routes.indices,id:\.self){i in
                     Button("KM003C · \(model.routes[i].bus) · USB \(model.routes[i].address)"){model.start(model.routes[i])}.disabled(model.busy)
@@ -464,6 +493,8 @@ struct KMPanel:View {
 
 struct KMCounterWarning:View {
     let path:String
+    var processed:Double?=nil
+    @State private var meterWh:Double?
     @EnvironmentObject private var desk:Desk
     @State private var notice:CounterNotice?
     var body:some View {
@@ -473,12 +504,33 @@ struct KMCounterWarning:View {
                 Button {
                     desk.showRecording(path,counter:notice.sample)
                 }label:{
+                    HStack{
                     Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(notice.level == .missing ? Color.red:Color.orange)
                         .frame(width:18,height:16).contentShape(Rectangle())
+                    if let processed{
+                        VStack(alignment:.leading,spacing:3){
+                            Text(notice.level.rawValue).bold()
+                            Text("Meter · "+(meterWh.map{num($0,6)+" Wh"} ?? "Unavailable")+"    Processed · "+num(processed,6)+" Wh").monospacedDigit()
+                            Text(notice.level == .tracked ? "Cumulative changes were tracked across counter interruptions." : "Check the original readings at the counter change.").foregroundStyle(TileInk.secondary)
+                        }
+                        Spacer()
+                        Text(notice.sample.map{"Inspect sample \($0+1) ↗"} ?? "Open graph ↗").foregroundStyle(actionInk)
+                    }
+                    }
                 }.buttonStyle(.plain).accessibilityLabel(hint).help(hint)
             } else { Color.clear.frame(width:0,height:0) }
         }.task(id:path){
-            notice=nil
+            notice=nil;meterWh=nil
+            if processed != nil{
+                let pair=await Task.detached(priority:.utility){[path] () -> (CounterNotice?,Double?) in
+                    guard let f=try? KMStore.snapshot(path) else{return (nil,nil)}
+                    let fields=f.original.split(whereSeparator:{$0.isNewline}).last?.split(separator:",")
+                    let value=fields.flatMap{$0.count==7 ? Double($0[4]):nil}
+                    return (CounterNotice.read(f.original,f.events,f.uncertain),value.map{abs($0)})
+                }.value
+                if !Task.isCancelled{notice=pair.0;meterWh=pair.1}
+                return
+            }
             let result=await Task.detached(priority:.utility){[path] () -> CounterNotice? in
                 try? NoticeCache.shared.read(path+".snapshot"){
                     let f=try KMStore.snapshot(path)

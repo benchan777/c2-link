@@ -49,7 +49,8 @@ struct MeterOverview:View{
     let meter:ImportMeter
     @ObservedObject private var km=KMModel.shared
     @EnvironmentObject private var desk:Desk
-    @State private var latest:Recording?
+    @State private var recent=[Recording]()
+    private var latest:Recording?{recent.first}
     @State private var imported=0
     @State private var checked=false
     private var paths:[String]{CsvStore().recent}
@@ -67,24 +68,42 @@ struct MeterOverview:View{
         return "\(count) stored"
     }
     var body:some View{
-        HStack(spacing:16){
-            VStack(alignment:.leading,spacing:6){
-                Label(meter.rawValue+" · USB connected",systemImage:"cable.connector")
-                    .font(.headline).foregroundStyle(Ink.efficiency)
-                Text(detail).monospacedDigit()
-                if let latest{
-                    let name=Recording.resolve(Recording.savedLabel(latest.id),fallback:latest.name)
-                    Text("Latest saved · "+name+" · "+durationLabel(Int(latest.seconds))+" · "+num(latest.energy,3)+" Wh")
-                        .foregroundStyle(TileInk.secondary).lineLimit(1).help(name)
+        VStack(alignment:.leading,spacing:14){
+            HStack{
+                VStack(alignment:.leading,spacing:6){
+                    Label(meter.rawValue+" · USB connected",systemImage:"cable.connector")
+                        .font(.headline).foregroundStyle(Ink.efficiency)
+                    Text(detail).monospacedDigit()
+                }
+                Spacer()
+                if let latest{Button("View latest"){desk.showRecording(latest.id)}}
+                Button("Browse meter…"){desk.openImport(meter)}
+                if meter == .km,checked,km.catalogLoaded,entries.count>imported,km.routes.count==1,let route=km.route{
+                    Button("Import new (\(entries.count-imported))",systemImage:"square.and.arrow.down"){
+                        let pending=km.entries.indices.filter{km.entries[$0].sample_count>0 && km.saved(km.entries[$0])==nil}
+                        desk.openImport(meter)
+                        if !pending.isEmpty{km.start(route,pending)}
+                    }.buttonStyle(.borderedProminent).disabled(km.busy)
                 }
             }
-            Spacer()
-            if let latest{
-                Button("View latest"){desk.showRecording(latest.id)}
+            if !recent.isEmpty{
+                Text("Recent imports").font(.headline)
+                ForEach(recent){r in
+                    Divider()
+                    Button{desk.showRecording(r.id)}label:{
+                        HStack(spacing:16){
+                            VStack(alignment:.leading,spacing:4){
+                                Text(Recording.resolve(Recording.savedLabel(r.id),fallback:r.name)).bold().lineLimit(1)
+                                Text(durationLabel(Int(r.seconds))+" · "+r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary)
+                            }
+                            Spacer()
+                            Sparkline(r:r).frame(width:230,height:46)
+                            Text(num(r.energy,3)+" Wh").bold().foregroundStyle(metricInk(Ink.energy)).frame(width:110,alignment:.trailing)
+                            Image(systemName:"chevron.right")
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Open recording graph")
+                }
             }
-            Button("Import recordings…",systemImage:"square.and.arrow.down"){
-                desk.openImport(meter)
-            }.buttonStyle(.borderedProminent).accessibilityLabel("Import recordings from "+meter.rawValue)
         }.card(tint:actionInk)
         .task(id:paths+entries.map(\.key)){
             let files=paths,keys=entries.map(\.key),isKM=meter == .km
@@ -100,12 +119,17 @@ struct MeterOverview:View{
                 let newest=candidates.compactMap{path -> (String,Date)? in
                     guard let date=try? URL(fileURLWithPath:path).resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate else{return nil}
                     return (path,date)
-                }.max{$0.1<$1.1}
-                return (saved.count,newest.map{Recording($0.0)})
+                }.sorted{$0.1>$1.1}.prefix(3)
+                var previews=[Recording]()
+                for (path,_) in newest{
+                    let row=await PreviewCache.shared.read(path,revision:MeterMerge.stamp(path),live:false)
+                    if row.samples>0{previews.append(row)}
+                }
+                return (saved.count,previews)
             }.value
             guard !Task.isCancelled else{return}
             imported=result.0
-            latest=result.1
+            recent=result.1
             checked=true
         }
     }

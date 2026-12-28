@@ -84,8 +84,8 @@ struct DevicePage:View {
                         }else{
                             HStack{
                                 if busy{ProgressView().controlSize(.small)}
-                                Text(info(3)).foregroundStyle(TileInk.secondary)
-                            }
+                                Text(info(3)).foregroundStyle(TileInk.secondary).lineLimit(2).help(info(3))
+                            }.frame(height:36)
                         }
                         if c2device(0,0)>0 || c2device(1,0)>0 {
                             ForEach(0..<2,id:\.self){i in

@@ -9,6 +9,15 @@ import Foundation
         precondition(height(650)==160 && height(1060)==450 && height(1500)==500)
         precondition(height(1060,details:true)==318 && height(1060,sampling:true)==368)
         precondition(height(1060,sampling:true,electrical:true)==235 && height(1060,expanded:true)==905)
+        let viewport=PreviewWindow(full:10...110)
+        precondition(viewport.zoom(viewport.full,factor:0.5,anchor:0.25)==22.5...72.5)
+        precondition(viewport.window(start:-1,width:20)==10...30)
+        precondition(viewport.window(start:108,width:20)==90...110)
+        precondition(viewport.window(start:33,width:200)==viewport.full)
+        precondition(viewport.activity([10,11,30,80],[0,-2,1,0],threshold:0.1)==10...31)
+        precondition(viewport.activity([10,11],[0.1,-0.1],threshold:0.1)==nil)
+        precondition(viewport.activity([40],[1],threshold:0.1)==39...41)
+        precondition(viewport.zoom(10...12,factor:0.1,anchor:1)==10...12)
         var comparison=Recording("/tmp/C2 Link/preview-test.csv")
         comparison.ticks=[2,3,6,7]
         comparison.segments=[0,0,1,1]

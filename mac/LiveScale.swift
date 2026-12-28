@@ -64,3 +64,26 @@ struct PowerContract {
     var source:String{fields[2].replacingOccurrences(of:"SRC:",with:"")}
     var summary:String{[standard,voltage,current].filter{$0 != "—" && !$0.isEmpty}.joined(separator:" · ")}
 }
+
+// Viewport only. All positions are elapsed seconds in the saved preview.
+struct PreviewWindow {
+    let full:ClosedRange<Double>
+    var length:Double{full.upperBound-full.lowerBound}
+    func window(start:Double,width:Double)->ClosedRange<Double>{
+        guard width.isFinite,start.isFinite,width<length else{return full}
+        let span=min(length,max(min(length,2),width))
+        let left=min(full.upperBound-span,max(full.lowerBound,start))
+        return left...min(full.upperBound,left+span)
+    }
+    func zoom(_ current:ClosedRange<Double>,factor:Double,anchor:Double)->ClosedRange<Double>{
+        let old=current.upperBound-current.lowerBound
+        let span=min(length,max(min(length,2),old*factor))
+        return window(start:current.lowerBound+(old-span)*min(1,max(0,anchor)),width:span)
+    }
+    func activity(_ times:[Double],_ power:[Double],threshold:Double)->ClosedRange<Double>?{
+        guard times.count==power.count,let a=power.firstIndex(where:{abs($0)>threshold}),
+              let b=power.lastIndex(where:{abs($0)>threshold}) else{return nil}
+        let padding=max(1,length/200)
+        return window(start:max(full.lowerBound,times[a]-padding),width:min(full.upperBound,times[b]+padding)-max(full.lowerBound,times[a]-padding))
+    }
+}

@@ -415,7 +415,7 @@ struct MonitorPage:View{
                         Image(systemName:details ? "chevron.down":"chevron.right").frame(width:16)
                         Label("Alientek C2 Pro",systemImage:"cable.connector").font(.headline).foregroundStyle(headingInk)
                         Divider().frame(height:14)
-                        Text(!available ? "No PD contract":details || contract.summary.isEmpty ? "USB Power Delivery":contract.summary).lineLimit(1)
+                        Text(!available ? (flag(13) ? "No PD contract":"Bluetooth offline"):details || contract.summary.isEmpty ? "USB Power Delivery":contract.summary).lineLimit(1)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!flag(13)).help("Show or hide USB Power Delivery")
                 Spacer()
@@ -516,7 +516,7 @@ struct MonitorPage:View{
             Button(expanded ? "Restore graph":"Expand graph",systemImage:expanded ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right"){
                 expanded.toggle();curve=true
             }.labelStyle(.iconOnly).buttonStyle(MonitorIconStyle()).help(expanded ? "Restore dashboard":"Expand graph")
-            options
+            options.disabled(c2plotCount()==0 && !flag(13))
         }.fixedSize()
     }
     var graphTitle:some View{
@@ -526,7 +526,7 @@ struct MonitorPage:View{
             ForEach(0..<6,id:\.self){i in
                 if bits.nonzeroBitCount>1 && bits & (1<<i) != 0{Label(liveNames[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
             }
-            if ![0.0,60,300,900].contains(seconds){Text(num(seconds,seconds.rounded()==seconds ? 0:1)+" s").monospacedDigit().font(.caption)}
+            if c2plotCount()>0 && ![0.0,60,300,900].contains(seconds){Text(num(seconds,seconds.rounded()==seconds ? 0:1)+" s").monospacedDigit().font(.caption)}
         }.fixedSize()
     }
     func curvePanel(_ date:Date,_ height:Double)->some View{
@@ -539,7 +539,7 @@ struct MonitorPage:View{
                 }
             }else{
             ViewThatFits(in:.horizontal){
-                HStack(spacing:10){graphTitle;Spacer(minLength:4);recordingControl;actions;timeRanges}
+                HStack(spacing:10){graphTitle;Spacer(minLength:4);recordingControl;actions;timeRanges.disabled(c2plotCount()==0)}
                 HStack(spacing:8){graphTitle;Spacer(minLength:4);recordingControl;actions}
                 VStack{HStack{measurement;Spacer();actions};recordingControl}
             }

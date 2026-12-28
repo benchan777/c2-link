@@ -1,5 +1,9 @@
 @main struct MeterPresentationChecks {
     static func main(){
+        precondition(LogPreviewRow(usb:"10 PM · 1 imported · 0 skipped · 0 failed").category == .all)
+        precondition(LogPreviewRow(usb:"10 PM · 1 imported · 0 skipped · 1 failed").category == .errors)
+        precondition(LogPreviewRow(usb:"10 PM · Retrying once").category == .warnings)
+        precondition(LogPreviewRow(usb:"10 PM · USB scan failed").category == .errors)
         let row=LogPreviewRow("+00001.234  -79 dBm age 20 ms          Checksum failure on channel 1")
         precondition(row.elapsed=="+00001.234" && row.signal=="-79 dBm age 20 ms" && row.category == .errors)
         precondition(LogPreviewRow("+00001.222  signal unavailable         Retry 1").category == .warnings)
