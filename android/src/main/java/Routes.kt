@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable internal fun SettingsPage(title:String,close:()->Unit,actions:@Composable ()->Unit={},body:@Composable ()->Unit){
@@ -66,6 +67,7 @@ class Routes {
         Viewer(h,File(Exports.folder(h),r.graphPath)){r.graphPath=""}
     }
     if(r.message.isNotEmpty())AlertDialog(onDismissRequest={r.message=""},text={Text(r.message)},confirmButton={TextButton({r.message=""}){Text("OK")}})
+    val scope=rememberCoroutineScope()
     val title=r.title
     val resetTarget=remember(title){if(title=="Reset session")h.s?.e else null}
     if(title.isEmpty())return
@@ -84,6 +86,7 @@ class Routes {
         Transfer(h,title=="USB recordings",::close);return
     }
     val file=r.current
+    val requests=if(title=="Delete" && file!=null)rememberRemoval(listOf(file)) else null
     val fallback by produceState<String?>(null,file,title,Synology.last){
         if(file!=null && (title=="Recording" || title=="Edit label")){
             value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){libraryDefault(h,file)}
@@ -133,15 +136,11 @@ class Routes {
                         }
                     }
                     "Edit label"->file?.let{f->saveRecordingLabel(h,f,label,fallback)}
-                    "Delete"->file?.let {f->
-                        if(!h.isOpen(f)&&Synology.delete(f)){
-                            val edit=h.prefs.edit()
-                            for(k in listOf("label:","note:","star:","meter:"))edit.remove(k+f.name)
-                            edit.apply()
-                        }else h.say("This file is open or unavailable.")
+                    "Delete"->if(requests!=null)scope.launch {
+                        removeConfirmed(h,requests)?.let{r.notice(it)}
                     }
                 }
-            }){Text(if(title=="Edit label")"Save" else if(title=="Reset session")"Save and Reset" else title)}
+            },enabled=title!="Delete"||requests!=null){Text(if(title=="Edit label")"Save" else if(title=="Reset session")"Save and Reset" else title)}
         }
     })
 }

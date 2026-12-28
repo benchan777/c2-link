@@ -631,13 +631,13 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             if(details)AlertDialog(onDismissRequest={details=false},title={Text("Recording details")},
                 text={Column(Modifier.verticalScroll(rememberScrollState())){
                     Text(recordingTitle(h,file,fallback))
-                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(h.prefs.recorded(file))))
+                    Text(recordingDate(h.prefs.recorded(file),java.text.DateFormat.getDateTimeInstance()))
                     Text(h.prefs.getString("km.name:"+file.name,null)?:file.name)
                     Text("%,d samples".format(s.size)+" · "+shortDuration(s.raw(s.size-1)-s.raw(0)))
                 }},confirmButton={TextButton({details=false}){Text("Done")}})
             Text(recordingTitle(h,file,fallback),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
             if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
-            else if(!compact)Reading((if(file.isKm)"Imported " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(file))),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
+            else if(!compact)Reading(recordingDate(h.prefs.recorded(file),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),if(file.isKm)"Imported " else ""),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
         if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width((132*LocalDensity.current.fontScale.coerceIn(1f,1.15f)).dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->

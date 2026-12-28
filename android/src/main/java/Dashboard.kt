@@ -500,7 +500,7 @@ fun mount(h:Home){
    }
  }
 }
-private data class Entry(val file:File,val bytes:Long,val name:String,val generated:String,val low:Double,val high:Double,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double,val samples:Int=0,val activeMs:Long=0)
+private data class Entry(val file:File,val bytes:Long,val name:String,val generated:String,val low:Double,val high:Double,val note:String,val favorite:Boolean,val trace:List<PreviewPoint>,val wh:Double,val duration:Long,val mah:Double,val samples:Int=0,val activeMs:Long=0,val issue:String?=null,val revision:String=file.revision())
 internal data class PreviewPoint(val fraction:Float,val watts:Float,val split:Boolean)
 internal fun sparkPoints(series:Series):List<PreviewPoint>{
     val frame=Focus.Frame(series,4,series.first.toDouble(),series.durationMs(),Focus.NAV,DoubleArray(12),8)
@@ -535,13 +535,20 @@ private fun Entry.named(h:Home,note:String,favorite:Boolean):Entry {
  return copy(name=recordingTitle(h,file,fallback),generated=fallback,note=note,favorite=favorite)
 }
 internal fun libraryDefault(h:Home,file:File)=entry(h,file).generated
-private fun entry(h:Home,f:File):Entry {
+private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
  val key=f.path+":"+f.revision()
  val note=h.prefs.getString("note:"+f.name,"").orEmpty()
  val favorite=h.prefs.getBoolean("star:"+f.name,false)
- cards.get(key)?.let{return it.named(h,note,favorite)}
+ if(!refresh)cards.get(key)?.let{return it.named(h,note,favorite)}
  val generation=synchronized(cards){previewGeneration}
  val size=f.length()
+ fun unavailable(reason:String):Entry {
+    cards.remove(key)
+    val title=recordingTitle(h,f,f.nameWithoutExtension)
+    return Entry(f,size,title,f.nameWithoutExtension,Double.NaN,Double.NaN,note,favorite,emptyList(),Double.NaN,0,Double.NaN,
+        issue=if(f.jsonOnly)null else reason)
+ }
+ if(!f.isFile || !f.canRead())return unavailable("File unavailable")
  return try{
     val data=Series.load(f,h.cacheDir,size)
     val last=data.size-1
@@ -557,7 +564,9 @@ private fun entry(h:Home,f:File):Entry {
         }
     }
  }catch(e:java.io.IOException){
-    Entry(f,size,"","",Double.NaN,Double.NaN,note,favorite,emptyList(),Double.NaN,0,Double.NaN).named(h,note,favorite)
+    unavailable(if(e.message=="No complete samples")"No readable samples" else "File unavailable")
+ }catch(e:SecurityException){
+    unavailable("Storage access denied")
  }
 }
 
@@ -568,24 +577,49 @@ private fun entry(h:Home,f:File):Entry {
  var stars by rememberSaveable{mutableStateOf(false)}
  var entries by remember{mutableStateOf(listOf<Entry>())}
  var reference by rememberSaveable{mutableStateOf("")}
- val marked=entries.firstOrNull{it.file.name==reference}
+ val marked=entries.firstOrNull{it.file.name==reference&&it.issue==null}
  LaunchedEffect(marked,entries){if(marked==null&&entries.isNotEmpty())reference=""}
  var note by remember{mutableStateOf<Entry?>(null)}
  var version by remember{mutableIntStateOf(0)}
  LaunchedEffect(Unit){h.s?.checkpoint()}
+ var checking by remember{mutableStateOf(false)}
+ var report by remember{mutableStateOf("")}
+ var recovery by remember{mutableStateOf("")}
  LaunchedEffect(version,h.routes.title,Synology.last){
-    var previous=emptyMap<File,Pair<String,Entry>>()
+    var manual=checking
+    var previous=if(manual)entries.associate{it.file to (it.revision to it)} else emptyMap<File,Pair<String,Entry>>()
     var pass=0
     while(true){
+      val files=withContext(Dispatchers.IO){
+        val dir=Exports.folder(h)
+        AutomaticCsv(dir).protectedName() to dir.listFiles()?.filter{it.extension=="csv"}
+      }
+      recovery=files.first
+      val paths=files.second
+      if(paths==null){
+        report="Could not read the recordings folder. Check storage access."
+        manual=false;checking=false
+        delay(5000);continue
+      }
+      val protected=paths.filter{h.isOpen(it)||it.name==recovery}.toSet()
       val current=withContext(Dispatchers.IO){
         val audit=pass++%6==0
-        Exports.folder(h).listFiles()?.filter{it.extension=="csv"}?.associateWith{file->
+        paths.filterNot{manual && it in protected && it !in previous}.associateWith{file->
+          ensureActive()
           val revision=file.revision()
           val cached=previous[file]?.takeIf{!audit&&it.first==revision}
-          cached ?: (revision to entry(h,file))
-        }.orEmpty()
+          if(manual && file in protected)previous.getValue(file)
+          else cached ?: (revision to entry(h,file,manual))
+        }
       }
-      if(current!=previous)entries=current.values.map{it.second}
+      if(current!=previous || previous.isEmpty())entries=current.values.map{it.second}
+      val issues=current.filter{(file,pair)->file !in protected && pair.second.issue!=null}.mapValues{it.value.first}
+      Synology.libraryIssues(issues)
+      if(manual){
+        val checked=paths.size-protected.size
+        report="Checked $checked · ${issues.size} unavailable · ${protected.size} active or protected skipped"
+        manual=false;checking=false
+      }
       previous=current
       delay(5000)
     }
@@ -600,9 +634,9 @@ private fun entry(h:Home,f:File):Entry {
  fun rename(f:File){editing=f.name;draft=h.prefs.getString("label:"+editing,"").orEmpty();expanded=editing;selecting=false;selected=emptyList()}
  BackHandler(editing.isNotEmpty()){editing=""}
  var manage by remember{mutableStateOf<Pair<String,List<Entry>>?>(null)}
- val pending by produceState(0,entries,Synology.last,Synology.busy,Synology.target){
-    val complete=entries.filter{it.bytes<=MAX_SYNC_BYTES&&!h.isOpen(it.file)}
-    value=if(Synology.target==null||Synology.busy)0 else withContext(Dispatchers.IO){complete.count{!Synology.synced(it.file)}}
+ val pending by produceState(0,entries,recovery,Synology.last,Synology.busy,Synology.target){
+    val complete=entries.filter{it.issue==null && it.file.name!=recovery && !h.isOpen(it.file)}
+    value=if(Synology.target==null||Synology.busy)0 else withContext(Dispatchers.IO){complete.count{it.file.canQueueRecording() && !Synology.synced(it.file)}}
  }
  val starts=remember(entries,Synology.last){entries.associate{it.file to h.prefs.recorded(it.file)}}
  fun clear(){selecting=false;selected=emptyList()}
@@ -612,7 +646,7 @@ private fun entry(h:Home,f:File):Entry {
  LaunchedEffect(Unit){while(true){accepted=h.accepted();delay(800)}}
  var syncFilter by rememberSaveable{mutableIntStateOf(0)}
  val syncedFiles by produceState(emptySet<File>(),entries,Synology.last,Synology.busy,Synology.target){
-    value=withContext(Dispatchers.IO){entries.map{it.file}.filter{Synology.synced(it)}.toSet()}
+    value=withContext(Dispatchers.IO){entries.filter{it.issue==null}.map{it.file}.filter{Synology.synced(it)}.toSet()}
  }
  val rows=entries.map{item->accepted?.takeIf{it.file==item.file}?.let{
    item.copy(wh=it.wh,mah=it.mah,duration=it.elapsed)
@@ -620,6 +654,7 @@ private fun entry(h:Home,f:File):Entry {
    if(Synology.target!=null && syncFilter!=0 && ((e.file in syncedFiles && !h.isOpen(e.file))!=(syncFilter==1)))return@filter false
    val origin=source(h,e.file)
    when(filter){
+     "Unavailable"->e.issue!=null && !h.isOpen(e.file) && e.file.name!=recovery
      "C2 Pro"->origin.startsWith("Bluetooth") || origin==c2UsbLabel
      "Bluetooth"->origin.startsWith("Bluetooth")
      "C2 Pro USB"->origin==c2UsbLabel
@@ -654,6 +689,7 @@ private fun entry(h:Home,f:File):Entry {
       val showDelete=!pair || maxWidth>=196.dp+172.dp*LocalDensity.current.fontScale
       val ready=selected.isNotEmpty()&&chosenEntries.size==selected.size&&chosenEntries.none{h.isOpen(it.file)}
       val editable=ready&&!Synology.busy
+      val readable=chosenEntries.all{it.issue==null}
       val compact=maxWidth < 144.dp + (if(multi)205 else 165).dp*LocalDensity.current.fontScale
       var menu by remember{mutableStateOf(false)}
       fun toggleAll(){selected=if(all)emptyList() else eligible}
@@ -669,11 +705,11 @@ private fun entry(h:Home,f:File):Entry {
             Text(label,if(label==count)Modifier else Modifier.clearAndSetSemantics{contentDescription=count},style=style,maxLines=1)
          }
          if(pair){
-           FilledTonalButton({manage="Compare" to chosenEntries},enabled=ready,contentPadding=PaddingValues(horizontal=8.dp)){Text("Compare")}
-           if(showMerge)TextButton({manage="Merge" to chosenEntries},enabled=editable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
+           FilledTonalButton({manage="Compare" to chosenEntries},enabled=ready&&readable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Compare")}
+           if(showMerge)TextButton({manage="Merge" to chosenEntries},enabled=editable&&readable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
          }else if(!compact){
            TextButton({toggleAll()},enabled=eligible.isNotEmpty(),contentPadding=PaddingValues(horizontal=8.dp)){Text(bulk)}
-           if(multi)FilledTonalButton({manage="Merge" to chosenEntries},enabled=editable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
+           if(multi)FilledTonalButton({manage="Merge" to chosenEntries},enabled=editable&&readable,contentPadding=PaddingValues(horizontal=8.dp)){Text("Merge")}
          }
          if(selected.size==1)IconButton({rename(chosenEntries.single().file)},enabled=editable){Icon(Icons.Default.Edit,"Rename",Modifier.size(20.dp))}
          if(showDelete)IconButton({manage="Delete" to chosenEntries},enabled=editable,colors=IconButtonDefaults.iconButtonColors(contentColor=c.error)){
@@ -685,9 +721,9 @@ private fun entry(h:Home,f:File):Entry {
              if(!showDelete)DropdownMenuItem({Text("Delete")},{menu=false;manage="Delete" to chosenEntries},enabled=editable)
              if(compact||pair){
                DropdownMenuItem({Text(bulk)},{menu=false;toggleAll()},enabled=eligible.isNotEmpty())
-               if(multi&&(!pair||!showMerge))DropdownMenuItem({Text("Merge")},{menu=false;manage="Merge" to chosenEntries},enabled=editable)
+               if(multi&&(!pair||!showMerge))DropdownMenuItem({Text("Merge")},{menu=false;manage="Merge" to chosenEntries},enabled=editable&&readable)
              }
-             if(multi&&!pair)DropdownMenuItem({Text("Compare")},{menu=false;manage="Compare" to chosenEntries},enabled=ready)
+             if(multi&&!pair)DropdownMenuItem({Text("Compare")},{menu=false;manage="Compare" to chosenEntries},enabled=ready&&readable)
              val favorite=chosenEntries.any{!it.favorite}
              DropdownMenuItem({Text(if(favorite)"Add to favorites" else "Remove from favorites")},{
                menu=false
@@ -731,7 +767,7 @@ private fun entry(h:Home,f:File):Entry {
        Box{
          TextButton({dropdown=true}){Text(filter);Icon(Icons.Default.ArrowDropDown,null)}
          DropdownMenu(dropdown,{dropdown=false}){
-           for(name in listOf("All sources","C2 Pro","Bluetooth","C2 Pro USB","KM003C"))
+           for(name in listOf("All sources","C2 Pro","Bluetooth","C2 Pro USB","KM003C","Unavailable"))
              DropdownMenuItem({Text(name)},{filter=name;dropdown=false;clear()},trailingIcon={if(filter==name)Icon(Icons.Default.Check,"Selected")})
          }
        }
@@ -746,8 +782,14 @@ private fun entry(h:Home,f:File):Entry {
        }
        if(Synology.target!=null)SyncStatusMenu(syncFilter){syncFilter=it;clear()}
        FilterChip(stars,{stars=!stars},{Text("★ Favorites")})
+       TextButton({report="";checking=true;version++},enabled=!checking){Text(if(checking)"Checking…" else "Check library")}
       }
      }
+   }
+   if(report.isNotEmpty())Line{
+       Small(report,Modifier.weight(1f))
+       if(entries.any{it.issue!=null})TextButton({query="";stars=false;syncFilter=0;filter="Unavailable";searchOpen=true;clear()}){Text("Review")}
+       IconButton({report=""}){Icon(Icons.Default.Close,"Dismiss library report")}
    }
    marked?.let{a->Line{Text("Reference · "+a.name,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.labelLarge);TextButton({reference=""}){Text("Clear reference")}}}
    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=16.dp)){
@@ -757,7 +799,8 @@ private fun entry(h:Home,f:File):Entry {
        val active=h.isOpen(f)
        val current=accepted?.takeIf{active && it.file==f}
        val open=expanded==f.name&&!selecting
-       val preview=if(open&&!f.jsonOnly)rememberPreview(h,f,e.bytes,current) else null
+       val issue=e.issue?.takeUnless{active}
+       val preview=if(open&&issue==null&&!f.jsonOnly)rememberPreview(h,f,e.bytes,current) else null
        val syncedPreview=preview?.snapshot?.takeIf{current!=null}
        val latest=syncedPreview?.points?.lastOrNull()
        val chosen=f.name in selected
@@ -792,14 +835,23 @@ private fun entry(h:Home,f:File):Entry {
           }
           Row(verticalAlignment=Alignment.CenterVertically){
             if(selecting)Checkbox(chosen,null,Modifier.padding(end=6.dp),enabled=!active)
+            if(issue!=null){
+              Icon(Icons.Default.Warning,null,tint=c.error)
+              Column(Modifier.weight(1f).padding(start=8.dp)){
+                Text(e.name,style=MaterialTheme.typography.titleMedium)
+                Text(if(f.name==recovery)"Protected for recovery" else issue,color=c.error)
+                Small(h.stamp(f))
+              }
+              if(!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+            }else{
             Column(Modifier.weight(1f)){
               val title=if(f.isKm && e.name==e.generated && h.prefs.getString("label:"+f.name,null).isNullOrBlank())
                 e.generated.removePrefix("KM003C · ") else e.name
               @Composable fun timestamp(){
-                Text((if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else "")+java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()).format(java.util.Date(h.prefs.recorded(f))),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+                Text(recordingDate(starts.getValue(f),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else ""),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
               }
               Row(verticalAlignment=Alignment.CenterVertically){
-                if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES){
+                if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES && (active || f.name!=recovery && e.bytes>Engine.HEADER.length+2)){
                     val synced=!active&&f in syncedFiles
                     val failed=!active&&!synced&&Synology.failed
                     if(!active&&Synology.checkingFile(f))CircularProgressIndicator(Modifier.size(16.dp).semantics{contentDescription="Syncing"},strokeWidth=2.dp)
@@ -827,6 +879,7 @@ private fun entry(h:Home,f:File):Entry {
               Small(shortDuration(latest?.t?:e.duration)+(if(e.favorite)" ★" else ""))
             }
           }
+          }
           val count=syncedPreview?.count?.toLong()?:current?.count?:e.samples.toLong()
           if(!selecting && count>0){
             val peak=syncedPreview?.peak?:current?.peak?.takeIf{it.isFinite()}?:e.high
@@ -837,7 +890,15 @@ private fun entry(h:Home,f:File):Entry {
             )
             Text(stats.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
           }
-          if(open){
+          if(open && issue!=null){
+            Small(f.name)
+            Small("Check storage access or restore the original CSV, then retry.")
+            if(e.note.isNotBlank())Text(e.note)
+            Line{
+              TextButton({checking=true;version++},enabled=!checking){Text("Retry")}
+              if(f.name!=recovery)TextButton({h.routes.file(f);h.routes.show("Delete")},enabled=!Synology.busy){Text("Delete",color=c.error)}
+            }
+          }else if(open){
             HorizontalDivider()
             if(a!=null&&a.file!=f){
               if(e.wh.isFinite()&&a.wh.isFinite())Small(Engine.fmt("Δ %+.6f Wh vs reference",e.wh-a.wh))
@@ -1170,19 +1231,12 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
  var undo by remember{mutableStateOf(false)}
  val scope=rememberCoroutineScope()
  fun available()=!Synology.busy && inputs.none{h.isOpen(it.file)||it.stamp!=it.file.revision()||it.file.name==AutomaticCsv(it.file.parentFile!!).protectedName()}
+ val requests=if(action=="Delete")rememberRemoval(items.map{it.file}) else null
  LaunchedEffect(undo){
-   if(undo){
+   if(undo && requests!=null){
     delay(6000)
-    if(!available()){error="Recordings changed or sync is busy.";undo=false;return@LaunchedEffect}
-    val failed=items.count{e->
-      val f=e.file
-      if(!Synology.delete(f))true else{
-        val edit=h.prefs.edit()
-        listOf("label:","note:","star:","meter:").forEach{edit.remove(it+f.name)}
-        edit.apply();false
-      }
-    }
-    if(failed>0)h.say("$failed could not be deleted")
+    val failure=removeConfirmed(h,requests)
+    if(failure!=null)h.routes.notice(failure)
     done()
    }
  }
@@ -1200,7 +1254,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
     if(action=="Delete")Text(if(Synology.target==null)"Remove from this phone? Meter storage is unchanged." else "Remove from this phone and synced libraries? Meter storage is unchanged.")
     items.forEachIndexed{i,e->
       Text(e.name+" · "+source(h,e.file),style=MaterialTheme.typography.titleSmall)
-      Small(Engine.duration(e.duration)+Engine.fmt(" · %.6f Wh · %.3f mAh",e.wh,e.mah))
+      if(e.issue!=null)Small(e.issue) else Small(Engine.duration(e.duration)+Engine.fmt(" · %.6f Wh · %.3f mAh",e.wh,e.mah))
       if(action=="Merge")OutlinedTextField(dates[i],{dates=dates.toMutableList().apply{set(i,it)};plan=null;error=""},full,enabled=!busy,label={Text("Start · yyyy-MM-dd HH:mm:ss.SSS")})
     }
     if(action=="Merge"){
@@ -1238,7 +1292,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
        catch(ex:Exception){error=ex.message?:"Could not merge recordings."}
        finally{busy=false}
      }
-   },enabled=!busy){Text(when(action){"Merge"->if(plan==null)"Preview" else "Save merge";else->"Delete selected"})}
+   },enabled=!busy&&(action!="Delete"||requests!=null)){Text(when(action){"Merge"->if(plan==null)"Preview" else "Save merge";else->"Delete selected"})}
  })
 }
 

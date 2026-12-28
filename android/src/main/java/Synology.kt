@@ -119,12 +119,19 @@ internal object Synology {
     private fun protected(f:File)=Monitor.live?.let{s-> f==s.archive.file || f.name==s.protectedRecording ||
         s.session.out!=null && s.session.file==f || s.record.out!=null && s.record.file==f}?:false
 
+    private var unavailable=emptyMap<File,String>()
+    fun libraryIssues(issues:Map<File,String>){
+        if(unavailable==issues)return
+        unavailable=issues
+        recountSoon()
+    }
     // A census reads file revisions, never the active stream or recording contents.
     private suspend fun countWork(d:NasTarget)=withContext(Dispatchers.IO){
         val dir=Exports.folder(context)
         val recovery=AutomaticCsv(dir).protectedName()
+        val excluded=unavailable
         val files=checkNotNull(dir.listFiles()).filter{it.extension=="csv" && it.name!=recovery &&
-            it.length() in (Engine.HEADER.length+3L)..MAX_SYNC_BYTES.toLong()}
+            it.canQueueRecording() && excluded[it]!=it.revision()}
         val complete=withContext(Dispatchers.Main){files.filterNot(::protected)}
         val state=ledger(d)
         val deletes=state.all.filter{it.key.startsWith("delete.") && it.value==false}.keys
@@ -141,6 +148,7 @@ internal object Synology {
             delay(300)
             val n=runCatching{countWork(d)}.getOrNull()?:return@launch
             if(isActive && target==d){
+                if(n==0&&!busy&&!failed&&status=="$pending pending")status="Ready"
                 pending=n
                 if(!busy && !failed && n>0)status="$n pending"
             }
@@ -203,22 +211,29 @@ internal object Synology {
         labels.getString("sync:"+f.name,null)?.let{RecordingSync(store(),ledger(d)).rename(it)}
         committed()
     }
-    fun delete(f:File):Boolean{
-        if(!deleteRecording(f))return false
+    // A null result means the CSV was removed successfully.
+    fun removeRecording(f:File):String?{
+        if(busy || editing)return "Library busy. Retry after sync or editing finishes."
+        if(protected(f))return "Active recording. Finish recording first."
+        val d=target
+        val id=labels.getString("sync:"+f.name,null)
+        val state=if(d!=null && id!=null)ledger(d) else null
+        if(state!=null){
+            if(labels.getString("stamp:sync:"+f.name,null)!=f.revision())
+                return "File differs from its synced revision. Sync and review before deleting."
+            if(!state.edit().putBoolean("delete.$id",false).commit()){
+                state.edit().remove("delete.$id").apply()
+                return "Could not save the sync deletion. Check free space."
+            }
+        }
+        if(!f.delete()){
+            state?.edit()?.remove("delete.$id")?.apply()
+            return "Could not remove local file. Check storage access."
+        }
+        if(state!=null)committed()
         if(f.isKm)f.kmFolder.deleteRecursively()
         File(f.path+".joins").delete()
-        return true
-    }
-    private fun deleteRecording(f:File):Boolean{
-        if(busy)return false
-        val d=target?:return f.delete()
-        val id=labels.getString("sync:"+f.name,null)?:return f.delete()
-        val l=ledger(d)
-        if(labels.getString("stamp:sync:"+f.name,null)!=f.revision())return f.delete()
-        if(!l.edit().putBoolean("delete.$id",false).commit())return false
-        if(!f.delete()){l.edit().remove("delete.$id").apply();return false}
-        committed()
-        return true
+        return null
     }
     private fun signInRequired(){
         val notify=automatic

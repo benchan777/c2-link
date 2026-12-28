@@ -294,6 +294,61 @@ class HomeTest {
         ui.onNodeWithText("Automatic idle detection").assertExists()
     }
 
+    @Test fun libraryCheckAndRepair(){
+        val f=File(Exports.folder(ui.activity),"empty.csv")
+        f.writeText(Engine.HEADER)
+        tap("Recordings")
+        await("No readable samples")
+        assertFalse(f.canQueueRecording())
+        ui.onNodeWithContentDescription("Search and filters").performClick()
+        tap("Check library")
+        await("Checked 1 · 1 unavailable · 0 active or protected skipped")
+        capture("libraryCheck")
+        tap("Review")
+        await("No readable samples")
+        assertEquals(Engine.HEADER,f.readText())
+        f.appendText("5,1,5,5,0,0,0\n")
+        tap("Check library")
+        await("Checked 1 · 0 unavailable · 0 active or protected skipped")
+        ui.onNodeWithContentDescription("Clear filters").performClick()
+        await("1 recording")
+        ui.onNodeWithText("No readable samples").assertDoesNotExist()
+        assertTrue(f.canQueueRecording())
+    }
+
+    @Test fun deletionGuards(){
+        val h=ui.activity
+        val dir=Exports.folder(h)
+        val a=File(dir,"a.csv")
+        val b=File(dir,"b.csv")
+        val original=Engine.HEADER+"5,1,5,5,0,0,0\n"
+        a.writeText(original)
+        b.writeText(original)
+        val time=b.lastModified()
+        kotlinx.coroutines.runBlocking{
+            val batch=listOf(DeleteRequest(a),DeleteRequest(b))
+            batch.forEach{it.capture()}
+            b.writeText(Engine.HEADER+"6,1,6,6,0,0,0\n")
+            assertTrue(b.setLastModified(time))
+            assertTrue(removeConfirmed(h,batch)!!.contains("changed"))
+            assertTrue(a.exists()&&b.exists())
+            val fresh=DeleteRequest(a)
+            fresh.capture()
+            val marker=File(dir,".active-v1")
+            java.io.DataOutputStream(marker.outputStream()).use{it.writeUTF(a.name)}
+            assertTrue(removeConfirmed(h,listOf(fresh))!!.contains("recovery"))
+            assertTrue(a.exists())
+            marker.delete()
+            assertNull(removeConfirmed(h,listOf(fresh)))
+            assertFalse(a.exists())
+            assertTrue(removeConfirmed(h,listOf(fresh))!!.contains("no longer exists"))
+        }
+        val format=java.text.SimpleDateFormat("yyyy",java.util.Locale.US)
+        assertEquals("Date unavailable",recordingDate(0,format,"Imported "))
+        assertEquals("Date unavailable",recordingDate(Long.MAX_VALUE,format))
+        assertEquals("Imported 2024",recordingDate(1720000000000L,format,"Imported "))
+    }
+
     @Test fun displayPolicies(){
         assertTrue(settingsMatches("BLE sps","Device"))
         assertFalse(settingsMatches("NAS","Storage"))

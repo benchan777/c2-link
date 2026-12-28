@@ -126,6 +126,7 @@ public class Home extends androidx.activity.ComponentActivity {
  }
  String stamp(File f){
   Date date=new Date(CsvStoreKt.recorded(prefs,f));
+  if(date.getTime()<=0 || date.getTime()>253402300799999L)return LibrarySafetyKt.UNKNOWN_DATE;
   return new java.text.SimpleDateFormat("EEE, MMM d, yyyy",Locale.getDefault()).format(date)+"   ·   "+android.text.format.DateFormat.getTimeFormat(this).format(date);
  }
  String title(File f){return prefs.getString("label:"+f.getName(),Review.name(f));}
