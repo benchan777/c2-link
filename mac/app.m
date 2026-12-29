@@ -111,7 +111,7 @@ static void act(int a){
  if(a==11&&usbBusy&&!checkingArchive)atomic_store(&usbStop,1);
  if(a>=16&&a<=18&&!usbBusy){
   int i=a==18?0:a-16;
-  if(shown[i].n){viewUSB=2;usbBatch=a==18;usbBegin(i);}
+  if(shown[i].n){viewUSB=2;usbBatch=a==18;if(usbBatch){memcpy(batchNext,shown[1].meta,21);put(&batchFirst,nil);}usbBegin(i);}
  }
  if(a>=12&&a<=15&&!usbBusy&&shown[(a-12)/2].n){usbBatch=0;viewUSB=a%2;usbBegin((a-12)/2);}
  if(a==20)openFile(nil);
@@ -668,6 +668,7 @@ int c2flag(int key){
  case 25:return checkingArchive;
  case 26:return atomic_load(&usbRows);
  case 27:return viewUSB==3;
+ case 28:return usbBusy&&usbBatch;
  case 23:return slotsChecked;
  case 18:return gate.active&&!gate.remaining&&c2live()&&!gate.failed;
  default:return 0;

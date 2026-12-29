@@ -1,5 +1,12 @@
 import Foundation
 
+// The USB slot header stores a little-endian UInt16 at offsets 10–11.
+// A growing recording can still be the same session. Always compare samples on import.
+func slotRestarted(_ previous:String?,count:Int)->Bool {
+    guard let previous,let bytes=Data(base64Encoded:previous),bytes.count==21,count>0 else{return false}
+    return count < Int(bytes[10])+256*Int(bytes[11])
+}
+
 struct Recording:Identifiable,Sendable,Codable,Hashable {
     let id:String
     var watts:[Double]=[]

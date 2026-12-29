@@ -417,7 +417,18 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 Text(status)
             }
             if(usb && reader!=null && checked && reader.list?.found==2){
-                FilledTonalButton({reader.request(0,UsbRecords.Mode.BATCH)},enabled=ready){Text("Import all new")}
+                if(busy && reader.mode==UsbRecords.Mode.BATCH){
+                    Text(reader.batchResult+"Slot "+(reader.active+1)+" of 2",style=MaterialTheme.typography.labelLarge)
+                }else{
+                    val pending=(0..1).count{i->
+                        val key="slot.last.$i"
+                        val name=h.prefs.getString(key,null)
+                        name==null || h.prefs.getString("$key.meta",null)!=Offline.hex(reader.list.metadata[i],21) ||
+                            !File(Exports.folder(h),name).isFile
+                    }
+                    FilledTonalButton({reader.request(0,UsbRecords.Mode.BATCH)},enabled=ready){Text("Import all new · $pending potentially new")}
+                    Small("Both slots are checked. Identical readings reuse the saved copy.")
+                }
             }
             if((usb||busy) && (reader?.active?:-1)<0)Box(full.heightIn(min=5.dp)){
               if(busy)Column{
@@ -438,6 +449,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     }
                 }
             }
+            if(usb && !busy)RecentUsbImports(h,close)
             TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
             var showReport by rememberSaveable{mutableStateOf(diagnostics)}
             TextButton({showReport=!showReport}){Text(if(showReport)"Hide diagnostics" else "Diagnostics")}
@@ -482,6 +494,34 @@ private fun parseSetting(i:Int,raw:String):Double?{
     }
 }
 
+@Composable private fun RecentUsbImports(h:Home,close:()->Unit){
+    val recent by produceState<List<File>>(emptyList(),h){
+        value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+            val dir=Exports.folder(h)
+            dir.listFiles().orEmpty().filter{f->
+                f.name.startsWith("C2-Recording-") && f.extension=="csv" && f.isFile &&
+                    (h.prefs.contains("usbTime:"+f.name) || (0..1).any{h.prefs.getString("slot.last.$it",null)==f.name} ||
+                     h.prefs.getString("label:"+f.name,"").orEmpty().endsWith(" · USB"))
+            }.sortedByDescending{h.prefs.getLong("usbTime:"+it.name,it.lastModified())}.take(3)
+        }
+    }
+    if(recent.isEmpty())return
+    Text("Recent imports",style=MaterialTheme.typography.titleMedium)
+    recent.forEach{f->
+        val slot=h.prefs.getInt("usbSlot:"+f.name,0).takeIf{it in 1..2}
+            ?: (1..2).find{h.prefs.getString("slot.last."+ (it-1),null)==f.name || h.title(f)=="Meter slot $it · USB"}
+        val time=h.prefs.getLong("usbTime:"+f.name,0)
+        val date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT)
+        Card(onClick={if(f.isFile){close();h.routes.graph(f)}else h.say("Recording unavailable")},modifier=Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp)){
+                Text(h.title(f),style=MaterialTheme.typography.titleSmall)
+                Small((slot?.let{"Slot $it"}?:"USB")+" · "+(if(time>0)"Imported "+date.format(java.util.Date(time)) else "Modified "+date.format(java.util.Date(f.lastModified()))))
+                Small(if(Synology.synced(f))"Synced" else "Local copy")
+            }
+        }
+    }
+}
+
 @Composable private fun SlotActions(h:Home,reader:UsbRecords,slot:Offline.Slot,busy:Boolean,progress:Float,close:()->Unit){
     val i=slot.id
     val key="slot.last.$i"
@@ -497,6 +537,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
             runCatching{ImportLibrary.fingerprint(file)==expected}.getOrDefault(false)
         }
     }
+    val previous=Offline.Slot.previous(h.prefs.getString("$key.meta",null))
+    val restarted=slot.restarted(previous)
+    var compare by remember(slot){mutableStateOf(false)}
     val saved=same && available && verified==true
     val working=busy && reader.active==i
     var more by remember(slot){mutableStateOf(false)}
@@ -507,14 +550,20 @@ private fun parseSetting(i:Int,raw:String):Double?{
         same && !available->"Local copy missing"
         same && verified==null->"Checking copy…"
         same->"Local copy changed"
-        name!=null->"Slot changed"
+        restarted->"New recording detected"
+        name!=null->"Review changes"
         else->"Ready to import"
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Slot ${i+1}",style=MaterialTheme.typography.titleMedium)
-                Text(status,color=if(saved)voltageInk() else MaterialTheme.colorScheme.primary)
+                Text(status,color=when{
+                    saved->voltageInk()
+                    same && !available->MaterialTheme.colorScheme.error
+                    !working && (same && verified==false || !same && name!=null && !restarted)->currentInk()
+                    else->MaterialTheme.colorScheme.primary
+                })
             }
             Row{
                 cell("Meter energy","%.6f Wh".format(slot.mwh/1000.0),energyInk())
@@ -524,8 +573,15 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 cell("Duration",Engine.duration((slot.n-1L)*slot.ms))
                 cell("Samples","%,d · %.3g SPS".format(slot.n,1000.0/slot.ms))
             }
-            if(available){
-                Small((if(same)"" else "Previous · ")+h.title(file))
+            if(!same && name!=null){
+                TextButton({compare=!compare}){Text(if(compare)"Hide comparison" else "Review changes")}
+                if(compare){
+                    Small(if(available)h.title(file)+(if(Synology.synced(file))" · Synced" else " · Local copy") else "Previous copy unavailable")
+                    previous?.let{Small("Previous · "+it.description())}
+                    Small("Previous recordings are kept. Matching samples reuse the saved copy.")
+                }
+            }else if(available){
+                Small(h.title(file))
                 if(saved)Small("Local copy verified"+if(Synology.synced(file))" · Synced" else "")
             }
             if(working){

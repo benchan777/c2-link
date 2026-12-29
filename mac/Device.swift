@@ -7,7 +7,7 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
     let store=CsvStore(),nas=Synology.shared
     let files=store.recent,verifyOnly=c2flag(27)==1
     guard !nas.busy,!nas.editingLibrary else{
-        c2archiveDone(nil,"Library busy. Retry after sync finishes.")
+        c2archiveDone(0,nil,"Library busy. Retry after sync finishes.")
         return
     }
     nas.editingLibrary=true
@@ -24,6 +24,7 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
             }
             if !files.contains(path){
                 let key=CsvStore.key(path)
+                prefs.set(Date(),forKey:key+".usbImportedAt")
                 prefs.removeObject(forKey:key)
                 prefs.set(result.stamp,forKey:key+".import")
             }
@@ -31,9 +32,9 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
             let key="slot.last.\(slot)"
             prefs.set(["path":path,"digest":result.digest,"summary":"\(Int(c2device(slot-1,0))) samples · "+String(format:"%.6f Wh",c2device(slot-1,2)),"revision":result.stamp,"meta":String(cString:c2slotKey(slot-1))],forKey:key)
             let message=result.reused ? "Existing recording verified. No copy added." : "Recording imported and verified."
-            c2archiveDone(path,"Slot \(slot) · "+message)
+            c2archiveDone(result.reused ? 1:0,path,"Slot \(slot) · "+message)
             nas.wake()
-        }catch{c2archiveDone(nil,error.localizedDescription)}
+        }catch{c2archiveDone(0,nil,error.localizedDescription)}
     }
 }
 
@@ -46,6 +47,7 @@ private struct SlotCard:View {
             .padding(.horizontal,9).padding(.vertical,4).background(tint.opacity(0.12),in:Capsule())
     }
     @State private var review=false
+    @State private var comparing=false
     @State private var details=false
     @State private var alertText=""
     private var number:Int32{slot+1}
@@ -72,6 +74,7 @@ private struct SlotCard:View {
         let saved=available && same
         let changed=listed && !same
         let candidate=imports.first{$0.slotCandidate(samples:Int(count),period:c2device(slot,1),wh:c2device(slot,2),mah:c2device(slot,3))}
+        let restarted=changed && candidate==nil && slotRestarted(last["meta"],count:Int(count))
         let working=busy && c2flag(24)==number
         VStack(alignment:.leading,spacing:10){
             HStack{
@@ -83,7 +86,8 @@ private struct SlotCard:View {
                     else if same && revision==nil{badge("Local copy missing","exclamationmark.circle",.red)}
                     else if same{badge("Local copy changed","exclamationmark.triangle",.orange)}
                     else if candidate != nil{badge("Possible match","magnifyingglass",Ink.input)}
-                    else if changed{badge("Recording changed","arrow.triangle.2.circlepath",.orange)}
+                    else if restarted{badge("New recording detected","arrow.down.circle",actionInk)}
+                    else if changed{badge("Review changes","arrow.triangle.2.circlepath",.orange)}
                     else{badge("Ready to import","arrow.down.circle",actionInk)}
                 }
             }
@@ -97,9 +101,19 @@ private struct SlotCard:View {
                 }
                 if !same,let candidate{
                     Text("Possible match · "+Recording.resolve(Recording.savedLabel(candidate.id),fallback:candidate.name)).lineLimit(1)
-                }else if available {
+                }
+                if available {
                     let title=Recording.savedLabel(path) ?? URL(fileURLWithPath:path).deletingPathExtension().lastPathComponent
-                    Text((changed ? "Previous recording: ":"Saved as: ")+title+(Synology.shared.synced(path,revision:revision) ? " · Synced":" · Local copy")).lineLimit(2)
+                    let label=title+(Synology.shared.synced(path,revision:revision) ? " · Synced":" · Local copy")
+                    if changed{
+                        DisclosureGroup("Compare with previous recording",isExpanded:$comparing){
+                            VStack(alignment:.leading,spacing:4){
+                                Text(label).bold()
+                                Text(last["summary"] ?? "Saved recording")
+                                Text("The previous recording is kept. Matching samples reuse the saved copy.")
+                            }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(TileInk.secondary)
+                        }
+                    }else{Text("Saved as: "+label).lineLimit(2)}
                 }
                 if working{
                     if c2flag(25)==1{ProgressView("Verifying recording…").controlSize(.small)}
@@ -116,7 +130,8 @@ private struct SlotCard:View {
                             Button("Open Recording"){verify(path,stamp,open:true)}.buttonStyle(.glassProminent)
                         }else if changed{
                             Button("Import as New"){read(false)}.help("Keeps the previous recording and reuses matching samples.")
-                            Button("Review Changes"){review=true}.buttonStyle(.glassProminent)
+                            Button("Review Changes"){review=true}
+                            Button("Import & Open"){read(true)}.buttonStyle(.glassProminent)
                         }else{
                             Button("Import Only"){read(false)}
                             Button(same && revision==nil ? "Restore Recording":"Import & Open"){read(true)}.buttonStyle(.glassProminent)
@@ -167,6 +182,13 @@ struct DevicePage:View {
     @Binding var requested:ImportMeter?
     let back:()->Void
     @ObservedObject private var km=KMModel.shared
+    private func importDetail(_ r:Recording)->String{
+        let name=URL(fileURLWithPath:r.id).lastPathComponent
+        let slot=name.hasPrefix("USB Slot 1 ") ? "Slot 1" : name.hasPrefix("USB Slot 2 ") ? "Slot 2" : "USB"
+        let date=UserDefaults.standard.object(forKey:CsvStore.key(r.id)+".usbImportedAt") as? Date
+        let time=date.map{"Imported "+$0.formatted(date:.abbreviated,time:.shortened)} ?? r.finish.map{"Estimated end "+$0.formatted(date:.abbreviated,time:.shortened)} ?? "Import time unavailable"
+        return slot+" · "+time+(Synology.shared.synced(r.id,revision:r.revision) ? " · Synced":" · Local copy")
+    }
     private func duration(_ ms:Double)->String{
         let seconds=Int(ms/1000)
         if seconds>=3600{return String(format:"%dh %02dm %02ds",seconds/3600,seconds/60%60,seconds%60)}
@@ -198,6 +220,12 @@ struct DevicePage:View {
                             Button("Import help",systemImage:"info.circle"){helpShown=true}.labelStyle(.iconOnly)
                                 .popover(isPresented:$helpShown){Text("Import adds recordings to this Mac and optional sync. Import & Open also opens the graph. Export CSV saves a standalone copy. Meter totals may differ from sample totals. Imports compare downloaded samples and leave meter memory unchanged. Refresh after recording new data.").frame(width:300).padding()}
                             if !busy && c2device(0,0)>0 && c2device(1,0)>0{
+                                let pending=(0..<2).filter{index in
+                                    let last=UserDefaults.standard.dictionary(forKey:"slot.last."+String(index+1)) as? [String:String]
+                                    guard let path=last?["path"],let stamp=last?["revision"],CsvStore().recent.contains(path) else{return true}
+                                    return last?["meta"] != String(cString:c2slotKey(Int32(index))) || CsvStore.stamp(path) != stamp
+                                }.count
+                                Text("\(pending) potentially new · 2 to check").foregroundStyle(TileInk.secondary)
                                 Button("Import All New"){c2action(18)}.help("Check both slots and skip existing recordings")
                             }
                             Button(busy ? "Cancel":"Refresh",systemImage:busy ? "xmark":"arrow.clockwise"){c2action(busy ? 11:10)}.buttonStyle(.glassProminent).disabled(c2flag(25)==1)
@@ -211,6 +239,7 @@ struct DevicePage:View {
                         }else{
                             HStack{
                                 if busy{ProgressView().controlSize(.small)}
+                                if c2flag(28)>0{Text("Slot "+String(c2flag(24))+" of 2").bold()}
                                 Text(info(3)).foregroundStyle(TileInk.secondary).lineLimit(2).help(info(3))
                             }.frame(height:36)
                         }
@@ -232,6 +261,7 @@ struct DevicePage:View {
                         HStack(spacing:16){
                             VStack(alignment:.leading,spacing:4){
                                 Text(Recording.resolve(Recording.savedLabel(r.id),fallback:r.name)).bold().lineLimit(1)
+                                Text(importDetail(r)).font(.callout).foregroundStyle(TileInk.secondary).lineLimit(2)
                                 Text(durationLabel(Int(r.seconds))+" · "+r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary)
                             }
                             Spacer()
@@ -257,7 +287,10 @@ struct DevicePage:View {
                         let row=await PreviewCache.shared.read(path,revision:MeterMerge.stamp(path),live:false)
                         if row.samples>0 && row.origin=="USB"{rows.append(row)}
                     }
-                    return rows.sorted{($0.finish ?? $0.date)>($1.finish ?? $1.date)}
+                    func imported(_ r:Recording)->Date{
+                        (prefs.object(forKey:CsvStore.key(r.id)+".usbImportedAt") as? Date) ?? r.finish ?? r.date
+                    }
+                    return rows.sorted{imported($0)>imported($1)}
                 }.value
                 if !Task.isCancelled{imports=result}
             }

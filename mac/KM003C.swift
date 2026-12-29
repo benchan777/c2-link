@@ -11,6 +11,7 @@ struct KMRoute:Decodable,Equatable {
 struct KMEntry:Decodable {
     let key:String,filename:String,sample_count:Int,interval_ms:Int
     let final_energy_uwh:Int
+    let max_samples:Int?
     var duration:Int{max(0,sample_count-1)*interval_ms}
     var description:String {
         let duration=clockText(Double(max(0,sample_count-1)*interval_ms))
@@ -409,7 +410,14 @@ struct KMPanel:View {
             Toggle(entry.filename,isOn:Binding(get:{selected.contains(i)},set:{checked in
                 if checked{selected.insert(i)}else{selected.remove(i)}
             })).toggleStyle(.checkbox).frame(maxWidth:.infinity,alignment:.leading)
-            Text(entry.sample_count.formatted()).frame(width:76,alignment:.trailing)
+            VStack(alignment:.trailing,spacing:3){
+                Text(entry.sample_count.formatted())
+                if let limit=entry.max_samples,limit>0,entry.sample_count<=limit{
+                    ProgressView(value:Double(entry.sample_count),total:Double(limit))
+                        .help("Capacity · "+limit.formatted()+" samples")
+                        .accessibilityLabel("Recording capacity")
+                }
+            }.frame(width:76,alignment:.trailing)
             Text("\(entry.interval_ms/1000)s").frame(width:50)
             Text(entry.interval_ms==0 ? "JSON only":String(clockText(Double(entry.duration)).prefix(while:{$0 != "."}))).frame(width:110)
             Text(String(format:"%.6f Wh",Double(abs(entry.final_energy_uwh))/1e6)).foregroundStyle(metricInk(Ink.energy)).frame(width:116,alignment:.trailing).help("Meter summary · processed totals may differ")

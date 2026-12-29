@@ -100,7 +100,7 @@ internal suspend fun removeConfirmed(h:Home,requests:List<DeleteRequest>,remote:
         val reason=r.blocked(h)?:Synology.removeRecording(f,remote,r.peer,r.peerRevision)
         if(reason!=null){errors+=f.name+" · "+reason;continue}
         val edit=h.prefs.edit()
-        listOf("label:","note:","star:","meter:").forEach{edit.remove(it+f.name)}
+        listOf("label:","note:","star:","meter:","usbTime:","usbSlot:").forEach{edit.remove(it+f.name)}
         edit.apply()
     }
     return if(errors.isEmpty())null else "${errors.size} skipped. "+errors.take(3).joinToString("\n")

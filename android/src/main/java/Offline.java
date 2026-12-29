@@ -18,6 +18,15 @@ final class Offline {
    if(id>1||n==0||ms==0||ms>86400000||!Float.isFinite(mah)||!Float.isFinite(mwh)||mah<0||mwh<0||type>1)
     throw new IllegalArgumentException();
   }
+  static Slot previous(String metadata){
+   if(metadata==null || metadata.length()!=62)return null;
+   try{
+    byte[] bytes=new byte[21];
+    for(int i=0;i<21;i++)bytes[i]=(byte)Integer.parseInt(metadata.substring(i*3,i*3+2),16);
+    return hex(bytes,21).equals(metadata)?new Slot(bytes):null;
+   }catch(IllegalArgumentException ignored){return null;}
+  }
+  boolean restarted(Slot previous){return previous!=null && previous.id==id && n<previous.n;}
   String name(){return "Meter slot "+(id+1);}
   String description(){
    return fmt("%,d samples   ·   %d ms   ·   %s\n%.3f mAh   ·   %.6f Wh",n,ms,duration((n-1L)*ms),mah,mwh/1000.);

@@ -58,12 +58,20 @@ final class UsbRecords {
   if(closed)return;
   meters.updateC2();
   meters.setC2Count(result!=null && meters.getC2().size()==1 && meters.getC2().contains(source)?result.found:null);
+  int completed=active;
   busy=saving=false;list=result;status=message;active=-1;refresh();
+  if(mode==Mode.BATCH){
+   if(result==null||stopped){
+    status=batchResult+"Slot "+(completed+1)+" · "+message+(completed==0?" · Slot 2 not started":"");
+    queued=null;return;
+   }
+   message=message.contains("already")?"already saved":"imported";
+  }
   if(mode==Mode.BATCH && !stopped && result!=null && queued!=null){
    boolean unchanged=java.util.Arrays.equals(queued,result.metadata[1]);
    queued=null;batchResult="Slot 1 · "+message+"\n";
    if(unchanged)request(1,Mode.BATCH);
-   else status="Slot 1 checked. Slot 2 changed. Refresh before importing.";
+   else status=batchResult+"Slot 2 changed. Refresh before importing.";
   }else if(mode==Mode.BATCH && !batchResult.isEmpty())status=batchResult+"Slot 2 · "+message;
  }
  static boolean matches(UsbDevice d){

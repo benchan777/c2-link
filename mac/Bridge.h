@@ -42,5 +42,5 @@ void *c2graphData(void);
 void *c2librarySnapshot(const char *,void **,void **);
 void *c2appendSnapshot(void *, const char *);
 void c2rememberExport(const char *,const char *);
-void c2archiveDone(const char *path,const char *message);
+void c2archiveDone(int reused,const char *path,const char *message);
 const char *c2slotKey(int index);

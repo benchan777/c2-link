@@ -211,6 +211,9 @@ extension CsvStore {
             }
             if usb{prefs.set(path,forKey:"c2sync.usb."+String(match.fingerprint.prefix(24)))}
         }
+        if let date=prefs.object(forKey:src+".usbImportedAt") as? Date{
+            prefs.set(date,forKey:dest+".usbImportedAt")
+        }
         if let meter{prefs.set(meter,forKey:match.meterPrefix+path)}
         if usb{prefs.set(true,forKey:"C2USB."+path)}
         if let start=prefs.object(forKey:"C2Start."+old) as? Date{prefs.set(start,forKey:"C2Start."+path)}
@@ -219,7 +222,7 @@ extension CsvStore {
             prefs.set(["source":source,"date":date,"size":size],forKey:"C2Origin."+path)
         }
         recent=recent.map{$0==old ? path:$0}
-        for suffix in ["",".stamp",".usb",".time",".import"]{prefs.removeObject(forKey:src+suffix)}
+        for suffix in ["",".stamp",".usb",".time",".import",".usbImportedAt"]{prefs.removeObject(forKey:src+suffix)}
     }
 }
 

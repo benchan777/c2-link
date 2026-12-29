@@ -27,6 +27,10 @@ class OfflineTest{
   assert Offline.hex(s.send(500),20).equals("AF 0A 03 08 02 00 05 35");
  }
  public static void main(String[] args)throws Exception{
+  Offline.Slot prior=Offline.Slot.previous(Offline.hex(info(0,6269),21));
+  assert prior!=null && new Offline.Slot(info(0,61)).restarted(prior);
+  assert !prior.restarted(prior) && !new Offline.Slot(info(0,6270)).restarted(prior);
+  assert Offline.Slot.previous("bad")==null && Offline.Slot.previous(null)==null;
   Offline s=new Offline();query(s);receive(s,4,new byte[199]);assert s.active&&s.count==0;
   receive(s,8,info(1,3));receive(s,8,info(1,3));assert s.active&&s.count==1;
   receive(s,8,info(0,3));assert s.complete&&s.count==2&&!s.active;

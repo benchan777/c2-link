@@ -57,7 +57,7 @@ internal fun processedWh(file:File):Double? = try{
     }
 }catch(_:IOException){null}
 
-internal data class KmEntry(val key:String,val name:String,val n:Int,val ms:Long,val energy:Double)
+internal data class KmEntry(val key:String,val name:String,val n:Int,val ms:Long,val energy:Double,val limit:Int=0)
 internal fun kmDevices(context:Context):List<UsbDevice> = runCatching {
     context.getSystemService(UsbManager::class.java).deviceList.values.filter{
         it.vendorId==0x5fc9 && it.productId==0x63
@@ -187,7 +187,7 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                         val key=m.getString("key")
                         val energy=java.nio.ByteBuffer.wrap(ByteArray(4){j->key.substring(64+j*2,66+j*2).toInt(16).toByte()})
                             .order(java.nio.ByteOrder.LITTLE_ENDIAN).int
-                        KmEntry(key,m.getString("name"),m.getInt("count"),m.getLong("ms"),kotlin.math.abs(energy.toDouble())/1e6)
+                        KmEntry(key,m.getString("name"),m.getInt("count"),m.getLong("ms"),kotlin.math.abs(energy.toDouble())/1e6,m.optInt("limit",0))
                     }
                     catalogKnown=true
                     log(if(catalog.isEmpty())"No recordings on meter" else "${catalog.size} recordings on meter")
@@ -379,6 +379,10 @@ class KmModel(private val app:Application):AndroidViewModel(app){
                             Column(Modifier.weight(1f)){
                                 Text((if(saved!=null)"✓ Imported · " else "")+e.name,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 Text("%,d samples · %ds · %s".format(e.n,e.ms/1000,if(e.ms>0)Engine.duration((e.n-1)*e.ms) else "JSON only"),style=MaterialTheme.typography.bodySmall)
+                                if(e.limit>0 && e.n in 1..e.limit){
+                                    LinearProgressIndicator(progress={e.n.toFloat()/e.limit},modifier=Modifier.fillMaxWidth())
+                                    Text("Capacity · %,d samples".format(e.limit),style=MaterialTheme.typography.labelSmall)
+                                }
                                 Text("Meter · %.6f Wh".format(e.energy),color=energyInk(),style=MaterialTheme.typography.labelMedium)
                                 if(saved!=null && e.ms>0){
                                     if(selected.isEmpty()){

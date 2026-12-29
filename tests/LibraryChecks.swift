@@ -10,6 +10,12 @@ enum KMStore {
 
 @main struct LibraryChecks {
     @MainActor static func main() async throws {
+        var header=Data(repeating:0,count:21)
+        header[10]=125; header[11]=24
+        let priorHeader=header.base64EncodedString()
+        precondition(slotRestarted(priorHeader,count:61))
+        precondition(!slotRestarted(priorHeader,count:6269) && !slotRestarted(priorHeader,count:6270))
+        precondition(!slotRestarted("bad",count:61) && !slotRestarted(nil,count:61))
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:dir)}

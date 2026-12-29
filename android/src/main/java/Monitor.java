@@ -107,6 +107,8 @@ public class Monitor extends Service {
      if(dest.exists()||!tmp.renameTo(dest))throw new IOException();
      String label=transfer.slot.name()+" · "+source;
      SharedPreferences.Editor edit=prefs.edit().putString(key,dest.getName()).putString("meter:"+dest.getName(),meter).putString("label:"+dest.getName(),label);
+     if("USB".equals(source))edit.putInt("usbSlot:"+dest.getName(),transfer.slot.id+1)
+          .putLong("usbTime:"+dest.getName(),System.currentTimeMillis());
      if(baseId!=null){
       String sync="sync:"+dest.getName(),revision=dest.length()+"-"+dest.lastModified();
       edit.putString(sync,baseId).putString("stamp:"+sync,revision).putBoolean("usb:"+sync,true)
