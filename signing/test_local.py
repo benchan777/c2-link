@@ -170,51 +170,67 @@ class LocalReleaseTests(unittest.TestCase):
             sums.write_text(local.digest(apk)+'  '+apk.name+'\n')
             manifest = dict(tag='v3.1.0', commit='abc', apps=['android'], sums=local.digest(sums))
             (folder/'source.json').write_text(json.dumps(manifest))
-            calls = []
-            def remote(op, *args):
-                calls.append(op)
-                if op == 'view':
-                    return json.dumps(dict(isDraft=True, targetCommitish='abc',
-                                           assets=[dict(name=p.name) for p in (apk, sums)]))
-                if op == 'download':
-                    for path in (apk, sums):
-                        (Path(args[-1])/path.name).write_bytes(path.read_bytes())
-                    if corrupt:
-                        (Path(args[-1])/apk.name).write_bytes(b'changed')
-                return 'simulated'
-            for corrupt in (True, False):
-                calls.clear()
-                with patch.object(local, 'gh', remote), patch.object(local, 'version', return_value='3.1'), \
-                     patch.object(local, 'output', side_effect=['abc', '', 'abc']):
-                    if corrupt:
-                        with self.assertRaisesRegex(SystemExit, 'download mismatch'):
-                            local.publish(folder, notes, 'abc')
-                        self.assertNotIn('edit', calls)
-                        cleanup.assert_not_called()
-                    else:
-                        local.publish(folder, notes, 'abc')
-                        self.assertEqual(calls, ['create','view','download','edit'])
-                        cleanup.assert_called_once_with(folder, ['android'], 'v3.1.0')
-            cleanup.reset_mock()
-            draft = dict(isDraft=True, targetCommitish='abc', apiUrl='https://api.github.com/releases/123',
-                         assets=[dict(name=p.name) for p in (apk, sums)])
-            release = dict(tag_name='v3.1.0', draft=True,
-                           assets=[dict(name=p.name, digest='sha256:'+local.digest(p)) for p in (apk, sums)])
-            for corrupt in (False, True):
-                if corrupt:
-                    release['assets'][0]['digest'] = 'wrong'
-                cleanup.reset_mock()
-                with patch.object(local, 'gh', return_value=json.dumps(draft)) as gh, patch.object(
-                        local, 'version', return_value='3.1'), patch.object(local, 'output',
-                        side_effect=['abc', '', json.dumps(release), 'abc']):
-                    if corrupt:
-                        with self.assertRaisesRegex(SystemExit, 'Staged asset mismatch'):
-                            local.publish(folder, None, 'abc', staged=True)
-                        self.assertEqual(gh.call_count, 1)
-                        cleanup.assert_not_called()
-                    else:
-                        local.publish(folder, None, 'abc', staged=True)
-                        cleanup.assert_called_once_with(folder, ['android'], 'v3.1.0')
+            for mode in ('create', 'resume', 'staged'):
+                for fault in ('download', 'digest', 'target', 'extra', None):
+                    with self.subTest(mode=mode, fault=fault):
+                        cleanup.reset_mock()
+                        files = {path.name:path for path in (sums, apk)}
+                        present = list(files)[:{'create':0,'resume':1,'staged':2}[mode]]
+                        calls = []
+                        def remote(op, *args):
+                            calls.append(op)
+                            if op == 'view':
+                                names = present + (['unknown'] if fault == 'extra' else [])
+                                return json.dumps(dict(isDraft=True, tagName=manifest['tag'],
+                                    targetCommitish='wrong' if fault == 'target' else 'abc',
+                                    apiUrl='https://api.github.com/releases/123',
+                                    assets=[dict(name=name) for name in names]))
+                            if op == 'upload':
+                                name = args[-1].name
+                                self.assertNotIn(name, present)
+                                present.append(name)
+                            if op == 'download':
+                                for name in present:
+                                    (Path(args[-1])/name).write_bytes(files[name].read_bytes())
+                                if fault == 'download':
+                                    (Path(args[-1])/apk.name).write_bytes(b'changed')
+                            return 'simulated'
+                        def command(*args):
+                            if args[0]=='git':
+                                return '' if 'refs/tags/' in args[-1] and 'edit' not in calls else 'abc'
+                            return json.dumps(dict(tag_name=manifest['tag'], draft=True,
+                                target_commitish='abc', assets=[dict(name=name,
+                                digest='wrong' if fault=='digest' else 'sha256:'+local.digest(files[name]))
+                                for name in present]))
+                        with patch.object(local,'gh',remote), patch.object(local,'output',command), \
+                             patch.object(local,'version',return_value='3.1'):
+                            def publish():
+                                local.publish(folder,notes,'abc',staged=mode=='staged',resume=mode=='resume')
+                            if fault:
+                                with self.assertRaises(SystemExit):
+                                    publish()
+                                self.assertNotIn('edit',calls)
+                                if fault in ('target','extra') or (fault=='digest' and mode=='resume'):
+                                    self.assertNotIn('upload',calls)
+                                cleanup.assert_not_called()
+                            else:
+                                publish()
+                                self.assertEqual(calls.count('create'),int(mode=='create'))
+                                self.assertEqual(calls.count('upload'),{'create':2,'resume':1,'staged':0}[mode])
+                                self.assertEqual(calls[-2:],['download','edit'])
+                                cleanup.assert_called_once_with(folder,['android'],'v3.1.0')
+
+    def test_upload_credential_scope(self):
+        with patch.dict(local.os.environ, GH_TOKEN='normal', C2_RELEASE_TOKEN='upload-only'), \
+             patch.object(local.subprocess,'run') as run:
+            run.return_value.returncode = 1
+            run.return_value.stderr = 'HTTP 401: Bad credentials'
+            with self.assertRaisesRegex(SystemExit, 'C2_RELEASE_TOKEN'):
+                local.gh('upload','v3.1.0','SHA256SUMS')
+            self.assertEqual(run.call_args.kwargs['env']['GH_TOKEN'],'upload-only')
+            self.assertEqual(local.os.environ['GH_TOKEN'],'normal')
+            self.assertNotIn('upload-only',str(run.call_args.args))
+
 
 
 if __name__ == '__main__':

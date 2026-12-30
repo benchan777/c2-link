@@ -110,7 +110,17 @@ Push the verified commit to main. Keep release notes outside the checkout or com
 python3 signing/local.py publish ../private-215 --notes ../notes.md
 ```
 
-A failed upload or comparison can leave a draft. Inspect it before retrying. An existing tag blocks publication. Test the local tooling with `python3 signing/test_local.py`, which simulates the GitHub write operations.
+Direct upload is the default. GitHub CLI needs repository Contents read and write access for both `api.github.com` and `uploads.github.com`. If the workspace account can create a draft but the upload host returns 401, configure a personal HTTP secret named `C2_RELEASE_TOKEN` for those two domains. Use a short-lived fine-grained GitHub token scoped to this repository with Contents read and write. Keep credentials out of files, shell history and chat. The publisher uses this override only for the upload subprocess. Normal GitHub CLI authentication remains in effect for all other calls.
+
+A failed upload or comparison leaves a draft. After fixing access, resume using the original preparation folder.
+
+```sh
+python3 signing/local.py publish ../private-215 --resume
+```
+
+Resume verifies the draft tag, target commit and existing asset digests before uploading missing files. It never overwrites existing assets. Stop and inspect mismatches. An existing tag blocks publication. Every path compares the SHA-256 hashes of all downloaded files with their local originals and checks the GitHub asset digests before publishing. Test the local tooling with `python3 signing/test_local.py`, which simulates GitHub writes.
+
+GitHub Actions is an optional fallback. For an empty draft, stage only the signed packages, TAG and SHA256SUMS as described below. Run stage.yml on the signed upload branch and wait for success. Never run a direct upload and a staging job against the same draft at the same time.
 
 ## Cleanup after publication
 

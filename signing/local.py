@@ -27,7 +27,24 @@ def output(*args):
 
 
 def gh(*args):
-    return output('gh', 'release', *args, '--repo', REPO)
+    # Scope the optional vault credential to the upload child only. Git, builds,
+    # checks and normal API calls continue to use the existing account.
+    cmd = ['gh', 'release', *args, '--repo', REPO]
+    if args[0] != 'upload':
+        return output(*cmd)
+    env = os.environ.copy()
+    token = env.pop('C2_RELEASE_TOKEN', None)
+    if token:
+        env['GH_TOKEN'] = token
+    result = subprocess.run(cmd, cwd=ROOT, env=env, text=True, capture_output=True)
+    if result.returncode:
+        if '401' in result.stderr or '403' in result.stderr:
+            raise SystemExit('GitHub rejected the asset upload. Configure C2_RELEASE_TOKEN '
+                             'for api.github.com and uploads.github.com with repository Contents write, '
+                             'then use --resume. The draft is unpublished.')
+        raise SystemExit('Upload failed. Check the draft and retry with --resume. '
+                         'Existing assets are never overwritten.')
+    return result.stdout.strip()
 
 
 def require(ok, message):
@@ -248,7 +265,35 @@ def cleanup_release(folder, apps, tag):
         run('git', 'worktree', 'remove', stage)
 
 
-def publish(folder, notes, commit, staged=False):
+def check_draft(tag, commit, files, complete):
+    draft = json.loads(gh('view', tag, '--json', 'isDraft,tagName,targetCommitish,assets,apiUrl'))
+    expected = {p.name for p in files}
+    names = [a['name'] for a in draft['assets']]
+    require(draft['isDraft'] and draft['targetCommitish'] == commit and draft['tagName'] == tag
+            and len(names) == len(set(names)) and set(names) <= expected
+            and (not complete or set(names) == expected), 'Unexpected draft contents')
+    return draft
+
+
+def check_digests(draft, files):
+    release = json.loads(output('gh', 'api', f'repos/{REPO}/releases/' + draft['apiUrl'].rsplit('/', 1)[-1]))
+    require(release['tag_name'] == draft['tagName'] and release['draft']
+            and release['target_commitish'] == draft['targetCommitish'] and
+            {a['name']: a.get('digest') for a in release['assets']} ==
+            {p.name: 'sha256:' + digest(p) for p in files}, 'Staged asset mismatch')
+
+
+def upload_missing(tag, commit, files):
+    draft = check_draft(tag, commit, files, complete=False)
+    present = {a['name'] for a in draft['assets']}
+    if present:
+        check_digests(draft, [p for p in files if p.name in present])
+    for path in files:
+        if path.name not in present:
+            gh('upload', tag, path)
+
+
+def publish(folder, notes, commit, staged=False, resume=False):
     manifest = json.loads((folder/'source.json').read_text())
     tag = manifest['tag']
     require(manifest['commit'] == commit and re.fullmatch(r'v\d+\.\d+\.\d+', tag),
@@ -268,24 +313,17 @@ def publish(folder, notes, commit, staged=False):
         files.append(path)
     require(not output('git', 'ls-remote', 'origin', 'refs/tags/'+tag), 'Tag already exists')
     if not staged:
-        require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
-        gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
-           '--notes-file', notes, *files)
-    draft = json.loads(gh('view', tag, '--json', 'isDraft,targetCommitish,assets,apiUrl'))
-    require(draft['isDraft'] and draft['targetCommitish'] == commit and
-            sorted(a['name'] for a in draft['assets']) == sorted(p.name for p in files),
-            'Unexpected draft contents')
-    if staged:
-        # stage.yml already downloaded and compared every asset on the runner.
-        release = json.loads(output('gh', 'api', f'repos/{REPO}/releases/' + draft['apiUrl'].rsplit('/', 1)[-1]))
-        require(release['tag_name'] == tag and release['draft'] and
-                {a['name']: a.get('digest') for a in release['assets']} ==
-                {p.name: 'sha256:' + digest(p) for p in files}, 'Staged asset mismatch')
-    else:
-        with tempfile.TemporaryDirectory() as tmp:
-            gh('download', tag, '--dir', tmp)
-            for path in files:
-                require(digest(Path(tmp)/path.name) == digest(path), 'Draft download mismatch')
+        if not resume:
+            require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
+            gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
+               '--notes-file', notes)
+        upload_missing(tag, commit, files)
+    draft = check_draft(tag, commit, files, complete=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        gh('download', tag, '--dir', tmp)
+        for path in files:
+            require(digest(Path(tmp)/path.name) == digest(path), 'Draft download mismatch')
+    check_digests(draft, files)
     print(gh('edit', tag, '--draft=false', '--latest'))
     require(output('git', 'ls-remote', 'origin', 'refs/tags/'+tag).split()[0] == commit,
             'Check published tag')
@@ -312,11 +350,12 @@ def main():
     command.add_argument('folder', type=Path)
     mode = command.add_mutually_exclusive_group(required=True)
     mode.add_argument('--notes', type=Path)
+    mode.add_argument('--resume', action='store_true', help='Upload missing files to an existing draft')
     mode.add_argument('--staged', action='store_true', help='Publish an existing verified stage.yml draft')
     args = parser.parse_args()
     commit = revision()
     if args.command == 'publish':
-        return publish(args.folder.resolve(), args.notes.resolve() if args.notes else None, commit, args.staged)
+        return publish(args.folder.resolve(), args.notes.resolve() if args.notes else None, commit, args.staged, args.resume)
     apps = changed() if args.platform == 'auto' else list(APPS) if args.platform == 'both' else [args.platform]
     if not apps:
         print('No app changes since release.')
