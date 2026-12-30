@@ -350,13 +350,23 @@ enum ExternalCSV {
     static func save(_ bytes:Data,paths:[String],root:URL)throws->Copy {
         let directory=root.appendingPathComponent("Recordings")
         let prefix=root.resolvingSymlinksInPath().path+"/"
+        // Only parse alternative formatting for files with the same number of rows.
+        // An exact byte match also works for large CSVs outside the sync limit.
+        lazy var rows=lineCount(bytes)
+        lazy var identity=try? Wire.validate(bytes,usb:true)
         for path in paths {
             let url=URL(fileURLWithPath:path)
             guard url.resolvingSymlinksInPath().path.hasPrefix(prefix),
                   url.pathExtension.lowercased()=="csv",let stamp=CsvStore.stamp(path),
                   let size=Int(stamp.prefix(while:{$0.isNumber})),
                   size==bytes.count || (size<=Wire.limit && bytes.count<=Wire.limit) else{continue}
-            let matches=matchesRecording(url,bytes)
+            guard let existing=try? Data(contentsOf:url,options:.mappedIfSafe) else{continue}
+            var matches=existing==bytes
+            if !matches,existing.count<=Wire.limit,bytes.count<=Wire.limit,
+               lineCount(existing)==rows,let identity,
+               (try? Wire.validate(existing,usb:true))==identity{
+                matches=SlotArchive.equivalent(existing,bytes)
+            }
             guard CsvStore.stamp(path)==stamp else{throw SyncFailure("Recording changed. Retry the import.")}
             if matches{return Copy(path:path,stamp:stamp,reused:true)}
         }
@@ -370,11 +380,7 @@ enum ExternalCSV {
             return Copy(path:url.path,stamp:stamp,reused:false)
         }catch{try? FileManager.default.removeItem(at:url);throw error}
     }
-    private static func matchesRecording(_ url:URL,_ bytes:Data)->Bool{
-        guard let existing=try? Data(contentsOf:url,options:.mappedIfSafe) else{return false}
-        if existing==bytes{return true}
-        guard existing.count<=Wire.limit,bytes.count<=Wire.limit,
-              (try? Wire.validate(existing,usb:true)) != nil,(try? Wire.validate(bytes,usb:true)) != nil else{return false}
-        return SlotArchive.equivalent(existing,bytes)
+    private static func lineCount(_ bytes:Data)->Int{
+        bytes.reduce(bytes.last==10 ? 0:1){$0+($1==10 ? 1:0)}
     }
 }

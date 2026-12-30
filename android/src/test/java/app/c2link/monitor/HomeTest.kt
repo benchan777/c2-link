@@ -338,7 +338,8 @@ class HomeTest {
         ui.waitUntil(10000){!snapshot.exists()}
         source.writeText(original)
         pick(Home.CSV_OPEN)
-        ui.waitUntil(10000){h.routes.graphPath==imports().single().name}
+        ui.waitUntil(10000){ui.runOnIdle{h.routes.graphPath.isNotEmpty() || h.routes.message.isNotEmpty()}}
+        assertEquals(h.routes.message,imports().single().name,h.routes.graphPath)
         ui.onNodeWithText("Add to Recordings").assertDoesNotExist()
         assertEquals(1,imports().size)
     }
