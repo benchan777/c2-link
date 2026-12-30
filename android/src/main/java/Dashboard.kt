@@ -535,6 +535,27 @@ private fun Entry.named(h:Home,note:String,favorite:Boolean):Entry {
  return copy(name=recordingTitle(h,file,fallback),generated=fallback,note=note,favorite=favorite)
 }
 internal fun libraryDefault(h:Home,file:File)=entry(h,file).generated
+internal fun Series.activeDurationMs():Long{
+    var activeMs=0L
+    for(i in 1 until size){
+        if(i%1024==0&&Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException()
+        val dt=raw(i)-raw(i-1)
+        if(dt in 1..1500&&!gap(i))activeMs+=dt
+    }
+    return activeMs
+}
+
+internal fun Home.datePrefix(file:File):String{
+    val origin=prefs.capture(file)
+    val kind=origin?.kind?:prefs.localKind(file)
+    return when{
+        file.isKm || kind=="KM003C" -> "Imported "
+        origin?.estimated ?: (kind=="USB" || kind=="CSV") -> "Estimated start "
+        kind=="Unknown" -> "File modified "
+        else -> "Started "
+    }
+}
+
 private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
  val key=f.path+":"+f.revision()
  val note=h.prefs.getString("note:"+f.name,"").orEmpty()
@@ -552,12 +573,7 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
  return try{
     val data=Series.load(f,h.cacheDir,size)
     val last=data.size-1
-    var activeMs=0L
-    for(i in 1 until data.size){
-        if(i%1024==0&&Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException()
-        val dt=data.raw(i)-data.raw(i-1)
-        if(dt in 1..1500&&!data.gap(i))activeMs+=dt
-    }
+    val activeMs=data.activeDurationMs()
     Entry(f,size,"","",data.minPower,data.maxPower,note,favorite,sparkPoints(data),data.value(last,3),data.raw(last)-data.raw(0),data.value(last,4),data.size,activeMs).named(h,note,favorite).also{
         synchronized(cards){
             if(generation==previewGeneration&&key==f.path+":"+f.revision())cards.put(key,it)
@@ -748,8 +764,8 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
          if(Synology.target!=null)IconButton({Synology.run()},enabled=!Synology.busy){
            Icon(painterResource(R.drawable.sync_arrows),"Sync now",Modifier.size(20.dp))
          }
-         if(compact)IconButton({h.routes.csvChoices=true}){Icon(painterResource(R.drawable.open_folder),"Open CSV",Modifier.size(21.dp))}
-         else TextButton({h.routes.csvChoices=true},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(18.dp));Text(" Open CSV")}
+         if(compact)IconButton({h.routes.csvChoices=true}){Icon(painterResource(R.drawable.open_folder),"CSV options",Modifier.size(21.dp))}
+         else TextButton({h.routes.csvChoices=true},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(18.dp));Text(" CSV ");Icon(Icons.Default.ArrowDropDown,"CSV options",Modifier.size(18.dp))}
          IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
          FilledTonalButton({selecting=true},contentPadding=PaddingValues(horizontal=12.dp)){Text("Select")}
        }
@@ -855,7 +871,7 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
               val title=if(f.isKm && e.name==e.generated && h.prefs.getString("label:"+f.name,null).isNullOrBlank())
                 e.generated.removePrefix("KM003C · ") else e.name
               @Composable fun timestamp(){
-                Text(recordingDate(starts.getValue(f),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),if(f.isKm)"Imported " else if(h.prefs.capture(f)?.estimated?: (h.prefs.localKind(f)=="USB"))"≈ " else ""),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+                Text(recordingDate(starts.getValue(f),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),h.datePrefix(f)),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
               }
               Row(verticalAlignment=Alignment.CenterVertically){
                 if(Synology.target!=null&&e.bytes<=MAX_SYNC_BYTES && (active || f.name!=recovery && e.bytes>Engine.HEADER.length+2)){
@@ -867,7 +883,7 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
                 }
-                if(active)timestamp() else Text(title,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if(active)timestamp() else Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!active&&!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
               if(!active)timestamp()
@@ -879,11 +895,13 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
               }
               if(!active&&Synology.target!=null&&e.bytes>MAX_SYNC_BYTES)Small("Local only · over 16 MiB")
             }
-            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.weight(.54f).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
-            if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
-            Column(horizontalAlignment=Alignment.End){
+            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.width((LocalConfiguration.current.screenWidthDp*.23f).coerceIn(80f,150f).dp).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
+            Column(Modifier.widthIn(min=scaled(if(open||latest!=null)98 else 78)),horizontalAlignment=Alignment.End){
               Text(if(latest!=null)Engine.fmt("%.6f Wh",latest.v[3]) else if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=metricInk(energyInk()))
-              Small(shortDuration(latest?.t?:e.duration)+(if(e.favorite)" ★" else ""))
+              Row(verticalAlignment=Alignment.CenterVertically){
+                if(!selecting && f.isKm && !f.jsonOnly)CounterWarning(h,f,e)
+                Small(shortDuration(latest?.t?:e.duration)+(if(e.favorite)" ★" else ""))
+              }
             }
           }
           }

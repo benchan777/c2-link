@@ -71,6 +71,14 @@ final class Snapshot:@unchecked Sendable {
     let date:String
     let meter:String,csv:ViewerCSV
     let total:C2Totals
+    static func timestamp(_ path:String,_ modified:String)->String{
+        if !path.isEmpty,let capture=Recording.capture(path,revision:MeterMerge.stamp(path)),capture.start>0{
+            let start=Date(timeIntervalSince1970:Double(capture.start)/1000)
+            if capture.kind=="KM003C"{return "Imported "+start.formatted()}
+            return (capture.estimated ? "Estimated start ":"Started ")+start.formatted()
+        }
+        return modified.isEmpty ? "" : "CSV modified "+modified
+    }
     init(_ handle:UnsafeMutableRawPointer,km:Bool=false,meterTitle:String="KM003C · USB",imported:String="",metadata:(String,String,String,ViewerCSV)?=nil){
         let stats=c2totals(handle,0,Int32(c2count(handle))-1)
         func resolved(_ path:String)->String{
@@ -92,7 +100,7 @@ final class Snapshot:@unchecked Sendable {
         }else{
         let path=info(23)
         title=resolved(path)
-        date=info(24)
+        date=Self.timestamp(path,info(24))
         }
         }
         ptr=handle
@@ -324,7 +332,7 @@ private struct Plot:View{
                 let a=x(t)
                 var guide=Path()
                 guide.move(to:CGPoint(x:a,y:0));guide.addLine(to:CGPoint(x:a,y:h))
-                c.stroke(guide,with:.color(t==reference ? actionInk:Color.white.opacity(0.88)),style:StrokeStyle(lineWidth:mini ? 1.2:1.6,dash:t==reference ? [5,4]:[]))
+                c.stroke(guide,with:.color(t==reference ? actionInk:Color.white.opacity(0.88)),style:StrokeStyle(lineWidth:mini ? 2.1:1.6,dash:t==reference ? [5,4]:[]))
             }
         }.background(colorTheme == .original ? Midnight.rgb(traces.config.mode==3 ? 0x1C2836:0x141C25) : (traces.config.mode==3 ? Midnight.raised : Midnight.window)).clipped()
     }
@@ -556,7 +564,7 @@ struct GraphViewer:View {
                                     Text(units[k]).font(.system(size:max(10,size*0.65),weight:.medium)).fixedSize()
                                 }
                             }
-                                .foregroundStyle(on ? Color.white:Midnight.rgb(0xA3B0C0))
+                                .foregroundStyle(on ? Color.white:Midnight.rgb(0xCBD5E1))
                                 .lineLimit(1).minimumScaleFactor(0.4)
                         }.padding(.horizontal,narrow ? 8:12).frame(width:g.size.width,height:61,alignment:.leading)
                     }.frame(height:61).background(panel,in:RoundedRectangle(cornerRadius:12))
@@ -841,7 +849,7 @@ struct GraphViewer:View {
     }
     private func graph(_ size:CGSize)->some View{
         let width=max(1,Double(size.width)-20)
-        let stripHeight=min(54,max(42,Double(size.height)-184))
+        let stripHeight=min(66,max(46,Double(size.height)-184))
         let height=max(60,Double(size.height)-stripHeight-78)
         let div=min(9,max(4,Int(height/55)))
         let config=Projection(bits:mask,mode:mode,width:Int(width),divisions:div,original:useOriginal,smooth:smooth,left:range.left,span:range.span,pins:limits)
@@ -898,7 +906,7 @@ struct GraphViewer:View {
         let percent=100*wh/sum
         let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
         let m=totals ?? file.total
-        let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"   ")
+        let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"      ")
         return VStack(alignment:.leading,spacing:3){
             HStack{
                 Text("Energy").foregroundStyle(pale)
@@ -928,9 +936,9 @@ struct GraphViewer:View {
                 }else{Text("Full session")}
                 Spacer()
                 if interval==nil || totals != nil{
-                    Text(summary)
+                    Text(summary).monospacedDigit()
                 }
-            }.font(.system(size:14,weight:.medium)).lineLimit(1).minimumScaleFactor(0.7).frame(height:26)
+            }.font(.system(size:16,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(height:26)
             if let chart,!chart.axes.contains(where:{$0.present != 0}){Text("No readings")}
             if !file.meter.isEmpty{
                 Text(file.meter+"   ·   Saved samples  "+num(file.total.wh,6)+" Wh  ·  "+num(file.total.mah,3)+" mAh")
@@ -954,7 +962,7 @@ struct GraphViewer:View {
             HStack{
                 Image(systemName:"chart.xyaxis.line").foregroundStyle(actionInk)
                 VStack(alignment:.leading,spacing:1){
-                    Text(file.title).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
+                    Text(String(file.count)+" samples · "+durationLabel(Int((file.duration/1000).rounded()))).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
                     if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}
                 }.frame(minWidth:165,alignment:.leading)
                 if let original,let counterNotice{
@@ -1036,7 +1044,7 @@ struct GraphViewer:View {
                         .font(.caption.bold()).foregroundStyle(csvResult == nil ? actionInk:Ink.efficiency)
                         .frame(width:64,height:22).background(actionInk.opacity(0.12),in:Capsule())
                         .help(csvResult?.confirmation ?? "Temporary preview · Not saved or synced")
-                }
+                }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement:.primaryAction){
                     Button{
                         guard !addingCSV,csvResult==nil else{return}
@@ -1049,9 +1057,10 @@ struct GraphViewer:View {
                     }label:{
                         Label(csvResult?.confirmation ?? (addingCSV ? "Saving…":"Add to Recordings"),
                               systemImage:csvResult == nil ? "tray.and.arrow.down":"checkmark.circle")
-                            .labelStyle(.titleAndIcon).lineLimit(1).frame(width:165)
-                    }.buttonStyle(.borderedProminent).disabled(addingCSV || csvResult != nil)
-                }
+                            .labelStyle(.titleAndIcon).lineLimit(1).frame(width:165,height:25)
+                            .foregroundStyle(Color.black).background(selectionInk,in:Capsule())
+                    }.buttonStyle(.plain).disabled(addingCSV || csvResult != nil)
+                }.sharedBackgroundVisibility(.hidden)
             }
             ToolbarItemGroup(placement:.primaryAction){
             if live{

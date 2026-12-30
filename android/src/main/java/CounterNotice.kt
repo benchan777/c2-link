@@ -82,7 +82,19 @@ private fun analyzeNotice(file:File):CounterNotice?{
         }
         return
     }
-    IconButton(onClick={h.routes.graph(file,event.index)},modifier=Modifier.size(32.dp)){
+    var details by remember(file,event){mutableStateOf(false)}
+    if(details)AlertDialog(onDismissRequest={details=false},
+        title={Text(event.level.label)},
+        text={Text(when(event.level){
+            CounterLevel.Tracked -> "The meter counter changed. C2 Link tracks the accumulated total across interruptions."
+            CounterLevel.Review -> "The meter counter changed unexpectedly. Compare the original and processed readings before relying on the total."
+            CounterLevel.Missing -> "Some counter events have no matching sample. Check the available readings in the graph."
+        })},
+        confirmButton={TextButton({details=false;h.routes.graph(file,event.index.takeIf{it>=0})}){
+            Text(if(event.index>=0)"Review sample "+(event.index+1) else "Open graph")
+        }},
+        dismissButton={TextButton({details=false}){Text("Close")}})
+    IconButton(onClick={details=true},modifier=Modifier.size(32.dp)){
         Icon(Icons.Default.Warning,event.level.label+" · Open counter event",Modifier.size(17.dp),
             tint=if(event.level==CounterLevel.Missing)MaterialTheme.colorScheme.error else currentInk())
     }

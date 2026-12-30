@@ -11,8 +11,8 @@ android {
         applicationId 'app.c2link.monitor'
         minSdk 33
         targetSdk 37
-        versionCode 58
-        versionName "2.58"
+        versionCode 59
+        versionName "2.59"
     }
     buildTypes {
         release {

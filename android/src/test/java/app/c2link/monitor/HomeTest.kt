@@ -625,20 +625,20 @@ class HomeTest {
         ui.onNodeWithContentDescription("Inspect graph").performClick()
         await("Set reference")
         val plot=ui.onNodeWithContentDescription("Measurement plot")
-        // Session line and energy progress take 28 dp. Collapsing it returns that space to the plot.
-        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(441.dp)
+        // Session line and energy progress take 48 dp. Collapsing it returns that space to the plot.
+        plot.assertWidthIsEqualTo(388.dp).assertHeightIsEqualTo(421.dp)
         ui.onNodeWithContentDescription("Viewer options").performClick()
         tap("Hide session statistics")
         plot.assertHeightIsEqualTo(469.dp)
         tap("›  Energy and session statistics")
-        plot.assertHeightIsEqualTo(441.dp)
+        plot.assertHeightIsEqualTo(421.dp)
         tap("W/Wh")
         ui.onNodeWithText("Voltage").assertIsNotSelected()
         tap("V/A/W/Wh")
         ui.onNodeWithText("Voltage").assertIsSelected()
         ui.onNodeWithText("Energy").assertIsSelected()
         val four=Focus.Frame(s,15,s.first.toDouble(),s.durationMs(),0,DoubleArray(12){Double.NaN},6)
-        val midpoint=PlotArea(four,1164f,441f*3,3f,6).x(.5f)
+        val midpoint=PlotArea(four,1164f,421f*3,3f,6).x(.5f)
         val energyBar=ui.onNodeWithContentDescription("Energy share")
         energyBar.assertIsDisplayed()
         plot.performTouchInput{
@@ -646,10 +646,13 @@ class HomeTest {
             moveTo(androidx.compose.ui.geometry.Offset(midpoint,centerY))
         }
         ui.onNodeWithText("Inspecting ·",substring=true).assertIsDisplayed()
-        plot.assertHeightIsEqualTo(441.dp)
+        ui.onNodeWithText("Elapsed · ",substring=true).assertIsDisplayed()
+        capture("drag259")
+        plot.assertHeightIsEqualTo(421.dp)
         plot.performTouchInput{up()}
+        ui.onNodeWithText("Elapsed · ",substring=true).assertDoesNotExist()
         ui.onNodeWithText("Selected ·",substring=true).assertIsDisplayed()
-        plot.assertHeightIsEqualTo(441.dp)
+        plot.assertHeightIsEqualTo(421.dp)
         val share=energyBar.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo].current
         assertEquals((s.value(300,3)/s.value(600,3)).toFloat(),share,0.00001f)
         await("Sample 301 of 601")
@@ -815,6 +818,7 @@ class HomeTest {
             val warning=hasContentDescription("Review counter change · Open counter event")
             ui.waitUntil(10000){ui.onAllNodes(warning).fetchSemanticsNodes().isNotEmpty()}
             ui.onNode(warning).performClick()
+            ui.onNodeWithText("Review sample ",substring=true).performClick()
             await("KM003C counter changes")
             ui.onNodeWithText("Possible counter conversion issue",substring=true).assertExists()
             tap("Go to sample")

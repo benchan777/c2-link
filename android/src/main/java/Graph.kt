@@ -334,7 +334,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
         val frac=if(data.size==1).5 else (data.time(index)-r.frame.left)/r.frame.span
         if(frac in 0.0..1.0){
             val x=margin+w*frac.toFloat()
-            drawLine(guide.copy(alpha=.95f),Offset(x,if(nav)0f else r.area.top),Offset(x,if(nav)this.size.height else r.area.bottom),(if(nav)1f else 1.5f).dp.toPx())
+            drawLine(guide.copy(alpha=.95f),Offset(x,if(nav)0f else r.area.top),Offset(x,if(nav)this.size.height else r.area.bottom),(if(nav)2f else 1.5f).dp.toPx())
             if(!nav)for(t in r.traces){
                 val v=data.value(index,t.k)
                 if(v.isFinite()){
@@ -634,7 +634,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
             if(details)AlertDialog(onDismissRequest={details=false},title={Text("Recording details")},
                 text={Column(Modifier.verticalScroll(rememberScrollState())){
                     Text(recordingTitle(h,file,fallback))
-                    Text(recordingDate(h.prefs.recorded(file),java.text.DateFormat.getDateTimeInstance()))
+                    Text(recordingDate(h.prefs.recorded(file),java.text.DateFormat.getDateTimeInstance(),if(preview)"Preview file · " else h.datePrefix(file)))
                     Text(h.prefs.getString("km.name:"+file.name,null)?:file.name)
                     Text("%,d samples".format(s.size)+" · "+shortDuration(s.raw(s.size-1)-s.raw(0)))
                 }},confirmButton={TextButton({details=false}){Text("Done")}})
@@ -645,7 +645,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                     modifier=Modifier.background(tint.copy(alpha=.13f),RoundedCornerShape(10.dp)).padding(horizontal=7.dp),
                     style=MaterialTheme.typography.labelSmall,maxLines=1)
             }else if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
-            else if(!compact)Reading(recordingDate(h.prefs.recorded(file),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),if(file.isKm)"Imported " else ""),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
+            else if(!compact)Reading(recordingDate(h.prefs.recorded(file),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),h.datePrefix(file)),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
         if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width((132*LocalDensity.current.fontScale.coerceIn(1f,1.15f)).dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
@@ -720,7 +720,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Text(if(following)"● Following live" else "Recording continues",Modifier.weight(1f),color=voltageInk())
         if(!following)TextButton({follow()}){Text("Return to live")}
     }
-    val sessionSummary="Full session · "+shortDuration(s.sourceEnd-s.raw(0))+" · "+s.wh(s.size-1)+" · "+(if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—")
+
     val sampleTime=if(s.raw(index)%1000==0L)shortDuration(s.raw(index)) else graphTime(s.raw(index))
     val w=Window(left,span)
     val progress=if(total>0&&part.isFinite())(part/total).coerceIn(0.0,1.0).toFloat() else 0f
@@ -736,11 +736,11 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         val tick=LocalHapticFeedback.current
         if(!full){
             if(!compact && config.screenHeightDp>=680 && config.screenWidthDp>=350 && density.fontScale<=1.15f){
-                SingleChoiceSegmentedButtonRow(Modifier.horizontalScroll(rememberScrollState()).width(maxOf(config.screenWidthDp-24,600).dp)){
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()){
                     presets.forEachIndexed{i,(name,bits)->
                         SegmentedButton(selected=mask==bits && (name!="Custom"||bits !in listOf(12,7,15,24,63)),onClick={preset(bits)},
-                            shape=SegmentedButtonDefaults.itemShape(i,presets.size),icon={}){
-                            Text(name,maxLines=1,style=MaterialTheme.typography.labelMedium)
+                            shape=SegmentedButtonDefaults.itemShape(i,presets.size),icon={},contentPadding=PaddingValues(horizontal=1.dp)){
+                            Reading(name,Modifier.fillMaxWidth(),MaterialTheme.typography.labelMedium,align=TextAlign.Center)
                         }
                     }
                 }
@@ -760,7 +760,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                         .border(1.dp,if(on)tint[k].copy(alpha=.74f) else mesh,shape)
                         .background(if(on)tint[k].copy(alpha=.12f).compositeOver(paper) else paper,shape)
                         .combinedClickable(onClick={solo=0;if(mask!=bit){tick.performHapticFeedback(HapticFeedbackType.TextHandleMove);change(mask xor bit)}},onLongClick={tick.performHapticFeedback(HapticFeedbackType.LongPress);if(mask==bit){mask=if(solo!=0)solo else 63;solo=0}else{if(solo==0)solo=mask;mask=bit}}).padding(horizontal=7.dp),verticalArrangement=Arrangement.Center){
-                        val ink=if(on)tint[k] else Color(0xffb2c0d2)
+                        val ink=if(on)tint[k] else Color(0xffd1dae5)
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Checkbox(on,null,Modifier.size(14.dp).graphicsLayer{scaleX=.65f;scaleY=.65f},colors=CheckboxDefaults.colors(checkedColor=ink,uncheckedColor=tint[k].copy(alpha=.7f),checkmarkColor=night))
                             Spacer(Modifier.width(4.dp))
@@ -774,7 +774,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                             val available=(config.screenWidthDp-24f)/columns-20f-if(v.isFinite())32f else 0f
                             val size=min(if(compact)15f else 18f,available/(.55f*number.length)).coerceAtLeast(10f)
                             Reading(number,Modifier.weight(1f).alignByBaseline(),MaterialTheme.typography.titleMedium.copy(fontSize=with(LocalDensity.current){size.dp.toSp()},fontWeight=FontWeight.Bold),valueInk,androidx.compose.ui.text.style.TextAlign.Start)
-                            if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelSmall,color=valueInk,maxLines=1)
+                            if(v.isFinite())Text(Focus.units[k],Modifier.padding(start=3.dp).alignByBaseline(),style=MaterialTheme.typography.labelMedium,color=valueInk,maxLines=1)
                         }
                     }
                 }
@@ -800,7 +800,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                     DropdownMenuItem({Text("Edit limits…")},{menu=false;settings=true})
                 }
             }
-            Row(Modifier.background(panel,RoundedCornerShape(12.dp)),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.background(panel.copy(alpha=.45f),RoundedCornerShape(9.dp)),verticalAlignment=Alignment.CenterVertically){
                 val canReset=span<s.durationMs()
                 val canZoom=span>s.minStep
                 val accent=theme.action
@@ -808,7 +808,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
                 IconButton({zoom(2.0)},enabled=canZoom){Icon(Icons.Default.Add,"Zoom in",tint=if(canZoom)accent else pale.copy(alpha=.6f))}
                 VerticalDivider(Modifier.height(20.dp),color=mesh)
-                TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text(if(compact)"Reset" else "Reset zoom",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.55f))}
+                TextButton({zoom(0.0)},enabled=canReset,contentPadding=PaddingValues(horizontal=6.dp)){Text(if(compact)"Reset" else "Reset zoom",fontSize=13.sp,color=if(canReset)accent else pale.copy(alpha=.85f))}
             }
         }
         }
@@ -818,13 +818,30 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)108.dp else 160.dp
         val height=(viewport-reserved).coerceAtLeast(minimum)
         Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
-            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it})
+            Box{
+                Column{
+                    Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it})
+                }
+                if(touching){
+                    val leftSide=s.time(index)-left<span/2
+                    Column(Modifier.align(if(leftSide)Alignment.TopEnd else Alignment.TopStart)
+                        .padding(8.dp).widthIn(max=170.dp).background(night.copy(alpha=.96f),RoundedCornerShape(10.dp))
+                        .border(1.dp,mesh,RoundedCornerShape(10.dp)).padding(8.dp)){
+                        Text("Elapsed · "+time(s.raw(index)),style=MaterialTheme.typography.labelSmall,color=guide)
+                        for(k in 0..5)if(mask and (1 shl k)!=0){
+                            val value=s.value(index,k)
+                            val number=if(!value.isFinite())"—" else Engine.fmt(when(k){3->"%.6f";4->"%.3f";else->"%.4f"},value)
+                            Text(Focus.names[k]+"  "+number+" "+Focus.units[k],style=MaterialTheme.typography.labelSmall,color=tint[k])
+                        }
+                    }
+                }
+            }
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
-                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)36.dp else 56.dp,fit={},move=::move,
+                Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)40.dp else 64.dp,fit={},move=::move,
                     markers=if(showMarks)markers else emptyList(),onMarker={step(it);marker=it})
                 val start=left.toLong()
                 val end=min(s.end,(left+span).toLong())
-                Row(Modifier.fillMaxWidth().heightIn(min=if(compact)37.dp else 44.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Row(Modifier.fillMaxWidth().heightIn(min=if(compact)37.dp else 36.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     listOf("Start" to start,"End" to end,"Width" to end-start).forEachIndexed{i,(label,t)->
                         val align=when(i){
                             0->androidx.compose.ui.text.style.TextAlign.Start
@@ -837,7 +854,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                         }
                     }
                 }
-                if(summary && !compact && !full)SessionLine(sessionSummary)
+                if(summary && !compact && !full)SessionLine(s)
                 if(full)Reading("$status · "+time(s.raw(index))+Engine.fmt("   %.4f V   %.4f A   %.4f W",s.value(index,0),s.value(index,1),s.value(index,2)),Modifier.fillMaxWidth().height(22.dp),MaterialTheme.typography.bodySmall,align=TextAlign.Start)
                 if(full)Reading(s.wh(index)+" · "+s.share(index),Modifier.fillMaxWidth().height(22.dp),MaterialTheme.typography.titleSmall,energyInk(),TextAlign.Start)
             }
@@ -847,7 +864,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 }
         val first=s.lower(left).coerceAtMost(s.size-1)
         val last=(s.lower(floor(left+span)+1)-1).coerceAtMost(s.size-1)
-        if(full && summary && !compact)SessionLine(sessionSummary)
+        if(full && summary && !compact)SessionLine(s)
         if(summary && last>first)Small(Engine.fmt("Visible · %,d samples · %.6f Wh · %.3f mAh",last-first+1,s.value(last,3)-s.value(first,3),s.value(last,4)-s.value(first,4)))
         if(precision)Slider(((s.time(index)-s.first)/s.durationMs()).toFloat().coerceIn(0f,1f),{s.pick(s.first+it*s.durationMs());step(s.at)},interactionSource=sliderSource)
         if(summary)h.prefs.getString("meter:"+file.name,null)?.let{Text("Meter    "+it)}
@@ -916,8 +933,23 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
 }
 
 
-@Composable private fun SessionLine(summary:String){
-    Box(Modifier.fillMaxWidth().heightIn(min=24.dp).padding(horizontal=6.dp),contentAlignment=Alignment.CenterStart){
-        Reading(summary,Modifier.fillMaxWidth(),MaterialTheme.typography.labelLarge,MaterialTheme.colorScheme.onSurfaceVariant,TextAlign.Start)
+@Composable private fun SessionLine(s:Series){
+    val active by produceState(0L,s){
+        value=withContext(Dispatchers.Default){runInterruptible{s.activeDurationMs()}}
+    }
+    val last=s.size-1
+    val energy=s.value(last,3)
+    val values=listOf(
+        s.wh(last),
+        if(s.finalMicroAh>=0)Engine.fmt("%.3f mAh",s.finalMicroAh/1000.0) else "—",
+        if(active>0 && energy.isFinite())Engine.fmt("%.3f W avg",energy*3600000/active) else "—",
+        if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—")
+    Column(Modifier.fillMaxWidth().heightIn(min=44.dp).padding(horizontal=4.dp),verticalArrangement=Arrangement.Center){
+        Text("Full session · "+shortDuration(s.sourceEnd-s.raw(0)),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        for(group in values.chunked(if(LocalDensity.current.fontScale>1.15f || LocalConfiguration.current.screenWidthDp<380)2 else 4)){
+            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                group.forEach{Reading(it,Modifier.weight(1f),MaterialTheme.typography.labelMedium,align=TextAlign.Start)}
+            }
+        }
     }
 }

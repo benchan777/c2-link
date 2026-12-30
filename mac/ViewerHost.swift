@@ -17,7 +17,7 @@ extension Snapshot {
         let detail=meter.map{Unmanaged<NSString>.fromOpaque($0).takeRetainedValue() as String} ?? ""
         let url=URL(fileURLWithPath:path)
         let date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate?.formatted()) ?? ""
-        return Snapshot(p,metadata:(path,date,detail,ViewerCSV(csv)))
+        return Snapshot(p,metadata:(path,timestamp(path,date),detail,ViewerCSV(csv)))
     }
     func growing(_ path:String)throws->Snapshot{
         let reader=try FileHandle(forReadingFrom:URL(fileURLWithPath:path))
