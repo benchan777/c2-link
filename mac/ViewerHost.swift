@@ -113,32 +113,10 @@ struct ViewerHost:View {
     @State private var message=""
     @State private var live=false
     @State private var visible=true
-    @State private var adding=false
-    @State private var saved:ExternalCSV.Copy?
-    @State private var importError=""
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         VStack(spacing:0){
             if !message.isEmpty{Text(message).foregroundStyle(.orange)}
-            if key.hasPrefix("preview-"),let snapshot{
-                HStack{
-                    if let saved{
-                        Label(saved.reused ? "Already in Recordings":"Added to Recordings",systemImage:"checkmark.circle")
-                    }else{
-                        Text("Preview · Not saved or synced")
-                        Spacer()
-                        Button("Add to Recordings",systemImage:"tray.and.arrow.down"){
-                            adding=true
-                            Task{
-                                saved=await desk.addCSV(snapshot)
-                                if saved==nil{importError=desk.problem;desk.problem=""}
-                                adding=false
-                            }
-                        }.disabled(adding).buttonStyle(.borderedProminent)
-                    }
-                }.padding(8)
-                if !importError.isEmpty && saved==nil{Text(importError).foregroundStyle(.red)}
-            }
             if let meter{KMChart(graph:meter,key:key,desk:desk)}
             else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live,previewCSV:key.hasPrefix("preview-"))}
             else if message.isEmpty{
@@ -148,6 +126,7 @@ struct ViewerHost:View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }.frame(minWidth:760,minHeight:580).tint(actionInk)
+        .overlay(alignment:.bottom){CSVReceipt(desk:desk,route:key)}
         .background(WindowActivity(visible:$visible))
         .task(id:key){
             let path=CsvStore().recent.first{viewerKey($0)==key}
@@ -205,6 +184,7 @@ struct ViewerHost:View {
                 return
             }
             if let result=await addCSV(file){
+                csvReceipt=ImportReceipt(route:open ? viewerKey(result.path):"library",message:result.confirmation)
                 if open{showRecording(result.path)}
                 else{libraryFocus=result.path;go(2)}
             }
@@ -239,8 +219,32 @@ struct ViewerHost:View {
 struct CSVActions:View {
     @EnvironmentObject private var desk:Desk
     var body:some View{
-        Button("Open CSV…",systemImage:"eye"){desk.go(20)}.help("Preview without saving or syncing")
+        Button("Open CSV (Preview)…",systemImage:"eye"){desk.go(20)}.help("Preview without saving or syncing")
+        Divider()
         Button("Import CSV…",systemImage:"tray.and.arrow.down"){desk.importCSV(open:false)}
         Button("Import & Open…",systemImage:"chart.xyaxis.line"){desk.importCSV(open:true)}
+    }
+}
+
+struct ImportReceipt:Identifiable {
+    let id=UUID()
+    let route:String
+    let message:String
+}
+
+struct CSVReceipt:View {
+    @ObservedObject var desk:Desk
+    let route:String
+    var body:some View{
+        if let receipt=desk.csvReceipt,receipt.route==route{
+            Label(receipt.message,systemImage:"checkmark.circle.fill")
+                .font(.callout.bold()).padding(10).background(.regularMaterial,in:Capsule())
+                .padding(.bottom,20).allowsHitTesting(false)
+                .task(id:receipt.id){
+                    do{try await Task.sleep(for:.seconds(3))}catch{return}
+                    if desk.csvReceipt?.id==receipt.id{desk.csvReceipt=nil}
+                }
+                .onDisappear{if desk.csvReceipt?.id==receipt.id{desk.csvReceipt=nil}}
+        }
     }
 }

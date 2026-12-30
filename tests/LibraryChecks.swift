@@ -86,6 +86,7 @@ enum KMStore {
         precondition(!added.reused && added.path != new.path)
         let repeated=try ExternalCSV.save(formatted,paths:[added.path],root:managed)
         precondition(repeated.reused && repeated.path==added.path)
+        precondition(added.confirmation=="Added to Recordings" && repeated.confirmation=="Already in Recordings")
         let conflicting=Data((Wire.header+"\n5,1,6,5,0,0,0\n").utf8)
         let otherCopy=try ExternalCSV.save(conflicting,paths:[added.path],root:managed)
         precondition(!otherCopy.reused && otherCopy.path != added.path)

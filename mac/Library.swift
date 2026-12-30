@@ -992,7 +992,14 @@ struct Library:View {
             }
         }.padding(.horizontal,12).padding(.top,10).padding(.bottom,20)
         .onChange(of:focus){old,new in if let old,old==editing,new==nil{commit()}}
-        .onAppear{if desk.libraryFocus != nil{clearFilters()}}
+        .overlay(alignment:.bottom){CSVReceipt(desk:desk,route:"library")}
+        .onChange(of:desk.csvReceipt?.id,initial:true){_,_ in
+            guard let target=desk.libraryFocus else{return}
+            clearFilters()
+            if displayed.contains(where:{$0.id==target}){
+                desk.libraryFocus=nil;expanded=target;scrollTo=target
+            }
+        }
         .onDisappear{commit();desk.libraryFocus=nil}
         .onChange(of:displayed.map(\.id)){_,ids in
             if let target=desk.libraryFocus,ids.contains(target){

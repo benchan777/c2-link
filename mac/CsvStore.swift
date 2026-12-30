@@ -346,7 +346,10 @@ extension CsvStore {
 // Only validated snapshots enter this path. Keep imports inside Application Support
 // so moving or deleting an external document cannot invalidate the saved copy.
 enum ExternalCSV {
-    struct Copy:Sendable {let path:String,stamp:String,reused:Bool}
+    struct Copy:Sendable {
+        let path:String,stamp:String,reused:Bool
+        var confirmation:String{reused ? "Already in Recordings":"Added to Recordings"}
+    }
     static func save(_ bytes:Data,paths:[String],root:URL)throws->Copy {
         let directory=root.appendingPathComponent("Recordings")
         let prefix=root.resolvingSymlinksInPath().path+"/"

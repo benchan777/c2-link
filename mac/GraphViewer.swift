@@ -336,6 +336,10 @@ struct GraphViewer:View {
     let processed:Snapshot,original:Snapshot?
     let live:Bool
     let previewCSV:Bool
+    @EnvironmentObject private var desk:Desk
+    @State private var addingCSV=false
+    @State private var csvResult:ExternalCSV.Copy?
+    @State private var csvError=""
     @State private var following=false
     @State private var windowVisible=true
     @State private var resizing=false
@@ -1010,6 +1014,9 @@ struct GraphViewer:View {
         .padding(.horizontal,14).padding(.top,8).padding(.bottom,12).background(Midnight.window).environment(\.colorScheme,.dark)
         .background(WindowActivity(visible:$windowVisible,resizing:$resizing))
         .navigationTitle("Graph · "+file.title)
+        .alert("Could not add recording",isPresented:Binding(get:{!csvError.isEmpty},set:{if !$0{csvError=""}})){
+            Button("OK"){csvError=""}
+        }message:{Text(csvError)}
         .onChange(of:useOriginal){_,_ in
             if let interval{totals=c2totals(file.ptr,Int32(interval.lowerBound),Int32(interval.upperBound))}
         }
@@ -1022,6 +1029,29 @@ struct GraphViewer:View {
         .toolbar{
             ToolbarItem(placement:.navigation){
                 Button("Back",systemImage:"chevron.backward"){if let close{close()}else{dismiss()}}.help("Close graph")
+            }
+            if previewCSV{
+                ToolbarItem(placement:.navigation){
+                    Text(csvResult == nil ? "Preview":"Saved")
+                        .font(.caption.bold()).foregroundStyle(csvResult == nil ? actionInk:Ink.efficiency)
+                        .frame(width:64,height:22).background(actionInk.opacity(0.12),in:Capsule())
+                        .help(csvResult?.confirmation ?? "Temporary preview · Not saved or synced")
+                }
+                ToolbarItem(placement:.primaryAction){
+                    Button{
+                        guard !addingCSV,csvResult==nil else{return}
+                        addingCSV=true
+                        Task{
+                            csvResult=await desk.addCSV(processed)
+                            if csvResult==nil{csvError=desk.problem;desk.problem=""}
+                            addingCSV=false
+                        }
+                    }label:{
+                        Label(csvResult?.confirmation ?? (addingCSV ? "Saving…":"Add to Recordings"),
+                              systemImage:csvResult == nil ? "tray.and.arrow.down":"checkmark.circle")
+                            .labelStyle(.titleAndIcon).lineLimit(1).frame(width:165)
+                    }.buttonStyle(.borderedProminent).disabled(addingCSV || csvResult != nil)
+                }
             }
             ToolbarItemGroup(placement:.primaryAction){
             if live{

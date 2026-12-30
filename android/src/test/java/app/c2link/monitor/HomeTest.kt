@@ -327,12 +327,19 @@ class HomeTest {
             h.onActivityResult(mode,android.app.Activity.RESULT_OK,android.content.Intent().setData(android.net.Uri.fromFile(source)))
         }
         pick(Home.CSV_PREVIEW)
-        await("Add to Recordings")
+        await("Preview")
+        tap("V/A/W/Wh")
+        val plot=ui.onNodeWithContentDescription("Measurement plot")
+        val bounds=plot.fetchSemanticsNode().boundsInRoot
         assertTrue(imports().isEmpty())
         val snapshot=File(h.cacheDir,h.routes.graphPath)
         source.writeText("changed")
-        tap("Add to Recordings")
-        await("Saved in Recordings")
+        ui.onNodeWithContentDescription("Add to Recordings").performClick()
+        await("Saved")
+        ui.onNodeWithContentDescription("Added to Recordings").assertExists()
+        assertEquals(bounds,plot.fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithText("Voltage").assertIsSelected()
+        assertEquals("Already in Recordings",Home.commitCSV(h,snapshot).confirmation())
         assertEquals(original,imports().single().readText())
         ui.onNodeWithContentDescription("Back").performClick()
         ui.waitUntil(10000){!snapshot.exists()}
@@ -340,7 +347,7 @@ class HomeTest {
         pick(Home.CSV_OPEN)
         ui.waitUntil(10000){ui.runOnIdle{h.routes.graphPath.isNotEmpty() || h.routes.message.isNotEmpty()}}
         assertEquals(h.routes.message,imports().single().name,h.routes.graphPath)
-        ui.onNodeWithText("Add to Recordings").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Add to Recordings").assertDoesNotExist()
         assertEquals(1,imports().size)
     }
 

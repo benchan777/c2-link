@@ -442,25 +442,6 @@ internal class GraphIndexes {
                 }
             }else {
                 if(failed)Text("Refresh failed · showing last saved samples")
-                if(file.parentFile==h.cacheDir && file.name.startsWith("C2-Preview-")){
-                    var saving by remember(file){mutableStateOf(false)}
-                    var added by rememberSaveable(file){mutableStateOf(false)}
-                    val scope=rememberCoroutineScope()
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text(if(added)"Saved in Recordings" else "Preview · Not synced",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
-                        if(!added)FilledTonalButton({
-                            saving=true
-                            scope.launch{
-                                try{
-                                    withContext(Dispatchers.IO){Home.commitCSV(h,file)}
-                                    added=true
-                                }catch(e:java.util.concurrent.CancellationException){throw e}
-                                catch(e:Exception){h.say("Could not save CSV. Check free storage and try again.")}
-                                finally{saving=false}
-                            }
-                        },enabled=!saving){Text(if(saving)"Saving…" else "Add to Recordings")}
-                    }
-                }
                 RecordingGraph(h,file,s,alternate,events,uncertain,diagnostics,back,active&&!failed)
             }
         }
@@ -632,7 +613,10 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     }
     val columns=if(config.screenWidthDp>=660)6 else 3
     val compact=columns==6 && config.screenHeightDp<540
-    val inline=!compact && config.screenWidthDp>=370 && LocalDensity.current.fontScale<=1.15f
+    val preview=file.parentFile==h.cacheDir && file.name.startsWith("C2-Preview-")
+    var savingCSV by remember(file){mutableStateOf(false)}
+    var receipt by rememberSaveable(file){mutableStateOf("")}
+    val inline=!compact && config.screenWidthDp>=(if(preview)410 else 370) && LocalDensity.current.fontScale<=1.15f
     var more by remember{mutableStateOf(false)}
     var precision by rememberSaveable{mutableStateOf(false)}
     var compareEnergy by rememberSaveable(file){mutableStateOf(false)}
@@ -655,12 +639,39 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                     Text("%,d samples".format(s.size)+" · "+shortDuration(s.raw(s.size-1)-s.raw(0)))
                 }},confirmButton={TextButton({details=false}){Text("Done")}})
             Text(recordingTitle(h,file,fallback),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall.copy(fontSize=if(compact)15.sp else 17.sp,fontWeight=FontWeight.SemiBold))
-            if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
+            if(preview){
+                val tint=if(receipt.isEmpty())MaterialTheme.colorScheme.primary else voltageInk()
+                Text(if(receipt.isEmpty())"Preview" else "Saved",color=tint,
+                    modifier=Modifier.background(tint.copy(alpha=.13f),RoundedCornerShape(10.dp)).padding(horizontal=7.dp),
+                    style=MaterialTheme.typography.labelSmall,maxLines=1)
+            }else if(alternate!=null && (original||compact))Text(if(original)"Original magnitudes" else "Processed counters",style=MaterialTheme.typography.labelSmall)
             else if(!compact)Reading(recordingDate(h.prefs.recorded(file),java.text.SimpleDateFormat("MMM d · h:mm a",java.util.Locale.getDefault()),if(file.isKm)"Imported " else ""),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,align=androidx.compose.ui.text.style.TextAlign.Start)
         }
         if(inline&&!settings)SingleChoiceSegmentedButtonRow(Modifier.width((132*LocalDensity.current.fontScale.coerceIn(1f,1.15f)).dp)){
             listOf("Raw","Smooth").forEachIndexed{i,label->
                 SegmentedButton(selected=smooth==(i==1),onClick={smoothing(i==1)},shape=SegmentedButtonDefaults.itemShape(i,2),icon={},contentPadding=PaddingValues(horizontal=3.dp)){Text(label,style=MaterialTheme.typography.labelMedium,maxLines=1)}
+            }
+        }
+        if(preview){
+            IconButton(onClick={
+                if(savingCSV || receipt.isNotEmpty())return@IconButton
+                savingCSV=true
+                scope.launch{
+                    try{
+                        val saved=withContext(Dispatchers.IO){Home.commitCSV(h,file)}
+                        receipt=saved.confirmation()
+                        saved.confirm(h)
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){h.say("Could not save CSV. Check free storage and try again.")}
+                    finally{savingCSV=false}
+                }
+            },enabled=!savingCSV && receipt.isEmpty()){
+                when{
+                    savingCSV->CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
+                    receipt.isNotEmpty()->Icon(Icons.Default.CheckCircle,receipt,tint=voltageInk())
+                    else->Icon(Icons.Default.Add,"Add to Recordings",tint=MaterialTheme.colorScheme.onPrimary,
+                        modifier=Modifier.background(MaterialTheme.colorScheme.primary,RoundedCornerShape(8.dp)).padding(5.dp))
+                }
             }
         }
         Box{

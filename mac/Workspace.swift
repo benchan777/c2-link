@@ -70,6 +70,7 @@ private struct MenuReading:View {
     @Published var opening=false
     @Published var problem=""
     var pending=[String:Snapshot]()
+    @Published var csvReceipt:ImportReceipt?
     var libraryFocus:String?
     var showGraph:((String)->Void)?
     @Published var counterRequests=[String:Int]()
@@ -140,7 +141,8 @@ private struct MenuReading:View {
                 Button("Settings…"){openWindow(id:"main");desk.go(3)}.keyboardShortcut(",")
             }
             CommandGroup(replacing:.newItem){
-                Button("Open CSV…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
+                Button("Open CSV (Preview)…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
+                Divider()
                 Button("Import CSV…"){openWindow(id:"main");desk.importCSV(open:false)}
                 Button("Import & Open…"){openWindow(id:"main");desk.importCSV(open:true)}
             }

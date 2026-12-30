@@ -158,7 +158,16 @@ public class Home extends androidx.activity.ComponentActivity {
   startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),mode);
  }
  // Serialize the duplicate check and final rename with meter imports.
- static File commitCSV(Home home,File snapshot)throws IOException{
+ static final class CsvResult {
+  final File file;
+  final boolean reused;
+  CsvResult(File file,boolean reused){this.file=file;this.reused=reused;}
+  String confirmation(){return reused?"Already in Recordings":"Added to Recordings";}
+  void confirm(Home home){
+   android.widget.Toast.makeText(home,confirmation(),android.widget.Toast.LENGTH_SHORT).show();
+  }
+ }
+ static CsvResult commitCSV(Home home,File snapshot)throws IOException{
   synchronized(Monitor.class){
    File dir=Exports.folder(home);
    File tmp=File.createTempFile("import-", ".tmp",dir);
@@ -166,12 +175,12 @@ public class Home extends androidx.activity.ComponentActivity {
     java.nio.file.Files.copy(snapshot.toPath(),tmp.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     if(tmp.length()==0||tmp.length()!=snapshot.length())throw new IOException();
     File existing=ImportLibrary.find(tmp,home.prefs,null,null);
-    if(existing!=null)return existing;
+    if(existing!=null)return new CsvResult(existing,true);
     String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
     File dest=new File(dir,"C2-Import-"+stamp+".csv");
     java.nio.file.Files.move(tmp.toPath(),dest.toPath());
     Synology.INSTANCE.committed();
-    return dest;
+    return new CsvResult(dest,false);
    }finally{tmp.delete();}
   }
  }
@@ -209,12 +218,13 @@ public class Home extends androidx.activity.ComponentActivity {
       });
       tmp=null;
      }else{
-      File saved=commitCSV(this,tmp);
+      CsvResult saved=commitCSV(this,tmp);
       runOnUiThread(()->{
        if(isDestroyed())return;
        history();
-       if(request==CSV_OPEN)routes.graph(saved);
-       else routes.setFocusRecording(saved.getName());
+       if(request==CSV_OPEN)routes.graph(saved.file);
+       else routes.setFocusRecording(saved.file.getName());
+       saved.confirm(this);
       });
      }
     }catch(IOException|RuntimeException ex){runOnUiThread(()->say("Could not open CSV. Choose a compatible file up to 256 MB and check free storage."));}

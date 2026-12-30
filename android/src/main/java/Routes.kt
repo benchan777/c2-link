@@ -68,12 +68,12 @@ class Routes {
         fun pick(mode:Int){r.csvChoices=false;h.pickCsv(mode)}
         AlertDialog(onDismissRequest={r.csvChoices=false},title={Text("CSV files")},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Button({pick(Home.CSV_PREVIEW)},Modifier.fillMaxWidth()){Text("Open CSV")}
+                Button({pick(Home.CSV_PREVIEW)},Modifier.fillMaxWidth()){Text("Open CSV (Preview)…")}
                 Text("Preview without saving or syncing.")
                 HorizontalDivider()
                 Text("Save a copy in Recordings and include it in optional sync. Matching recordings are reused.")
-                FilledTonalButton({pick(Home.CSV_IMPORT)},Modifier.fillMaxWidth()){Text("Import CSV")}
-                FilledTonalButton({pick(Home.CSV_OPEN)},Modifier.fillMaxWidth()){Text("Import & Open")}
+                FilledTonalButton({pick(Home.CSV_IMPORT)},Modifier.fillMaxWidth()){Text("Import CSV…")}
+                FilledTonalButton({pick(Home.CSV_OPEN)},Modifier.fillMaxWidth()){Text("Import & Open…")}
             }
         },confirmButton={TextButton({r.csvChoices=false}){Text("Cancel")}})
     }
