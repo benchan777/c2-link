@@ -59,6 +59,8 @@ final class UsbRecords {
   meters.updateC2();
   meters.setC2Count(result!=null && meters.getC2().size()==1 && meters.getC2().contains(source)?result.found:null);
   int completed=active;
+  failed=result==null&&!stopped;
+  if(result!=null && completed>=0 && mode!=Mode.EXPORT && mode!=Mode.BATCH)completedSlot=completed;
   busy=saving=false;list=result;status=message;active=-1;refresh();
   if(mode==Mode.BATCH){
    if(result==null||stopped){
@@ -78,7 +80,9 @@ final class UsbRecords {
   return d.getVendorId()==0x2e88&&d.getProductId()==0xc2c2||
          d.getVendorId()==0x2e3c&&d.getProductId()==0x5780;
  }
- enum Mode { OPEN, IMPORT, EXPORT, BATCH }
+ enum Mode { OPEN, IMPORT, EXPORT, BATCH, VERIFY }
+ int completedSlot=-1;
+ boolean failed;
  int active=-1;
  Mode mode;
  byte[] queued;
@@ -87,7 +91,7 @@ final class UsbRecords {
  void request(int id,Mode operation){
   if(busy)return;
   if(id>=0&&(list==null||list.metadata[id]==null))return;
-  active=id;mode=operation;
+  completedSlot=-1;failed=false;active=id;mode=operation;
   if(operation==Mode.BATCH&&id==0){queued=list.metadata[1];batchResult="";}
   else if(operation!=Mode.BATCH){queued=null;batchResult="";}
   selection=id<0?null:list.metadata[id];
@@ -127,7 +131,12 @@ final class UsbRecords {
      message="Choose a destination for the standalone CSV.";
     }else{
      h.h.post(()->{if(!closed){status="Verifying samples…";saving=true;progress=-1;}});
-     message=Monitor.storeImport(h.getApplicationContext(),t,"USB");
+     message=Monitor.storeImport(h.getApplicationContext(),t,"USB",mode==Mode.VERIFY);
+     if(mode==Mode.VERIFY && !message.contains("already")){
+      final String outcome=message;
+      h.h.post(()->{report=reader.report.toString();finish(outcome,reader);completedSlot=-1;failed=true;});
+      return;
+     }
      if(message.startsWith("Import failed"))throw new IOException(message);
      String saved=h.prefs.getString("import:"+t.fingerprint(),"");
      File imported=new File(Exports.folder(h),saved);
@@ -135,8 +144,9 @@ final class UsbRecords {
      String key="slot.last."+t.slot.id;
      h.prefs.edit().putString(key,saved).putString(key+".meta",Offline.hex(selection,21))
        .putString(key+".digest",ImportLibrary.fingerprint(imported)).apply();
+     if(mode!=Mode.BATCH)message=message.contains("already")?"Already saved · Verified · No duplicate added":fmt("Imported and verified · %,d samples",t.slot.n);
      if(mode==Mode.OPEN){
-      if(message.contains("already"))h.h.post(()->{if(!closed)h.say("Already imported · opening saved recording");});
+      final String receipt=message;h.h.post(()->{if(!closed)h.say(receipt);});
       h.h.post(()->{if(!closed&&!h.isDestroyed()){h.history();h.routes.graph(imported);}});
      }
     }

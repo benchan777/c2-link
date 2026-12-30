@@ -76,7 +76,10 @@ public class Monitor extends Service {
    if(code!=0)lost();
   }
  }
- static synchronized String storeImport(Context context, Offline.Transfer transfer,String source){
+ static String storeImport(Context context, Offline.Transfer transfer,String source){
+  return storeImport(context,transfer,source,false);
+ }
+ static synchronized String storeImport(Context context, Offline.Transfer transfer,String source,boolean verifyOnly){
   File dir=Exports.folder(context);
   SharedPreferences prefs=context.getSharedPreferences("c2",0);
    File tmp=null;
@@ -102,6 +105,7 @@ public class Monitor extends Service {
        return "This recording is already in History.";
       }
      }
+     if(verifyOnly)return "No identical recording found. Nothing imported.";
      String stamp=new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
      File dest=new File(dir,"C2-Recording-"+stamp+".csv");
      if(dest.exists()||!tmp.renameTo(dest))throw new IOException();

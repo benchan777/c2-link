@@ -31,7 +31,7 @@ public func beginArchive(_ bytes:UnsafeRawPointer,_ length:UInt,_ slot:Int32){
             prefs.set(path,forKey:"c2sync.usb."+result.hash)
             let key="slot.last.\(slot)"
             prefs.set(["path":path,"digest":result.digest,"summary":"\(Int(c2device(slot-1,0))) samples · "+String(format:"%.6f Wh",c2device(slot-1,2)),"revision":result.stamp,"meta":String(cString:c2slotKey(slot-1))],forKey:key)
-            let message=result.reused ? "Existing recording verified. No copy added." : "Recording imported and verified."
+            let message=result.reused ? "Existing recording verified. No copy added." : "Imported and verified · "+Int(c2device(slot-1,0)).formatted()+" samples"
             c2archiveDone(result.reused ? 1:0,path,"Slot \(slot) · "+message)
             nas.wake()
         }catch{c2archiveDone(0,nil,error.localizedDescription)}
@@ -46,7 +46,8 @@ private struct SlotCard:View {
         Label(text,systemImage:icon).font(.callout.weight(.medium)).foregroundStyle(tint)
             .padding(.horizontal,9).padding(.vertical,4).background(tint.opacity(0.12),in:Capsule())
     }
-    @State private var review=false
+    @State private var failedPath=""
+    @State private var receipt=false
     @State private var comparing=false
     @State private var details=false
     @State private var alertText=""
@@ -55,23 +56,48 @@ private struct SlotCard:View {
     private func read(_ open:Bool){c2action(open ? 13+2*slot:16+slot)}
     private func show(_ path:String){desk.libraryFocus=path;desk.go(2)}
     private func verify(_ path:String,_ stamp:String,open:Bool){
-        guard CsvStore().recent.contains(path),CsvStore.stamp(path)==stamp else{alertText="Local file changed. Download again to verify the samples.";return}
+        guard CsvStore().recent.contains(path),CsvStore.stamp(path)==stamp else{failedPath=path;alertText="Local file changed. Download again to verify the samples.";return}
         let expected=previous["digest"]
         Task{
             let fingerprint=await Task.detached{(try? Data(contentsOf:URL(fileURLWithPath:path)))?.fingerprint}.value
             guard let fingerprint,fingerprint==expected,CsvStore().recent.contains(path),CsvStore.stamp(path)==stamp else{
-                alertText="Could not verify this copy. Download again to compare with the meter.";return
+                failedPath=path;alertText="Could not verify this copy. Download again to compare with the meter.";return
             }
+            failedPath=""
             if open{desk.showRecording(path)}else{alertText="Local CSV verified."}
+        }
+    }
+    private func fields(_ v:SlotSummary)->[String]{
+        [String(format:"%.6f Wh",v.wh),String(format:"%.3f mAh",v.mah),
+         durationLabel((v.samples-1)*v.period/1000),v.samples.formatted(),String(format:"%.3g SPS",1000/Double(v.period))]
+    }
+    private let labels=["Meter energy","Meter charge","Duration","Samples","Sample rate"]
+    private func comparison(_ old:SlotSummary,_ current:SlotSummary)->some View{
+        let a=fields(old),b=fields(current)
+        return Grid(alignment:.leading,horizontalSpacing:30,verticalSpacing:5){
+            GridRow{Text("Measurement");Text("Previous");Text("Current")}.bold()
+            ForEach(labels.indices,id:\.self){i in
+                GridRow{Text(labels[i]);Text(a[i]);Text(b[i]).foregroundStyle(a[i]==b[i] ? Color.secondary:actionInk)}
+            }
+        }.monospacedDigit()
+    }
+    private func localActions(_ path:String,_ stamp:String)->some View{
+        Group{
+            Button("Show in Recordings"){show(path)}
+            Button("Show CSV in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])}
+            Button("Verify Local Copy"){verify(path,stamp,open:false)}
         }
     }
     var body:some View{
         let last=previous,path=last["path"] ?? "",stamp=last["revision"] ?? ""
-        let same=last["meta"]==String(cString:c2slotKey(slot))
+        let key=String(cString:c2slotKey(slot))
+        let same=last["meta"]==key
+        let verified=c2flag(21)==number
+        let failed=c2flag(29)==number
         let listed=CsvStore().recent.contains(path)
         let revision=listed ? CsvStore.stamp(path):nil
         let available=listed && revision==stamp
-        let saved=available && same
+        let saved=available && same && failedPath != path && !(failed && c2flag(30)==3)
         let changed=listed && !same
         let candidate=imports.first{$0.slotCandidate(samples:Int(count),period:c2device(slot,1),wh:c2device(slot,2),mah:c2device(slot,3))}
         let restarted=changed && candidate==nil && slotRestarted(last["meta"],count:Int(count))
@@ -82,12 +108,13 @@ private struct SlotCard:View {
                 if count==0{Label("Empty",systemImage:"tray").foregroundStyle(TileInk.secondary)}
                 Spacer()
                 if count>0 && !working{
-                    if saved{badge("Already imported","checkmark.circle.fill",Ink.efficiency)}
+                    if failed{badge(c2flag(30)==3 ? "Verification failed":"Import failed","exclamationmark.triangle",.red)}
+                    else if saved{badge(verified ? "Already imported · Verified":"Already imported","checkmark.circle.fill",Ink.efficiency)}
                     else if same && revision==nil{badge("Local copy missing","exclamationmark.circle",.red)}
-                    else if same{badge("Local copy changed","exclamationmark.triangle",.orange)}
+                    else if same{badge("Local verification failed","exclamationmark.triangle",.red)}
                     else if candidate != nil{badge("Possible match","magnifyingglass",Ink.input)}
-                    else if restarted{badge("New recording detected","arrow.down.circle",actionInk)}
-                    else if changed{badge("Review changes","arrow.triangle.2.circlepath",.orange)}
+                    else if restarted{badge("Likely new recording","arrow.down.circle",traceInk)}
+                    else if changed{badge("Recording changed","arrow.triangle.2.circlepath",.orange)}
                     else{badge("Ready to import","arrow.down.circle",actionInk)}
                 }
             }
@@ -102,18 +129,24 @@ private struct SlotCard:View {
                 if !same,let candidate{
                     Text("Possible match · "+Recording.resolve(Recording.savedLabel(candidate.id),fallback:candidate.name)).lineLimit(1)
                 }
-                if available {
+                if available || changed {
                     let title=Recording.savedLabel(path) ?? URL(fileURLWithPath:path).deletingPathExtension().lastPathComponent
                     let label=title+(Synology.shared.synced(path,revision:revision) ? " · Synced":" · Local copy")
                     if changed{
                         DisclosureGroup("Compare with previous recording",isExpanded:$comparing){
                             VStack(alignment:.leading,spacing:4){
                                 Text(label).bold()
-                                Text(last["summary"] ?? "Saved recording")
+                                if let old=SlotSummary(last["meta"],slot:slot),let current=SlotSummary(key,slot:slot){
+                                    comparison(old,current)
+                                }else{Text(last["summary"] ?? "Saved recording")}
+                                if available{HStack{localActions(path,stamp)}}else{Text("Previous file changed or unavailable.")}
                                 Text("The previous recording is kept. Matching samples reuse the saved copy.")
                             }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(TileInk.secondary)
                         }
                     }else{Text("Saved as: "+label).lineLimit(2)}
+                }
+                if receipt && verified && saved && !busy{
+                    Label(info(3),systemImage:"checkmark.circle.fill").foregroundStyle(Ink.efficiency)
                 }
                 if working{
                     if c2flag(25)==1{ProgressView("Verifying recording…").controlSize(.small)}
@@ -128,34 +161,40 @@ private struct SlotCard:View {
                         if saved{
                             Button("Show in Recordings"){show(path)}
                             Button("Open Recording"){verify(path,stamp,open:true)}.buttonStyle(.glassProminent)
-                        }else if changed{
-                            Button("Import as New"){read(false)}.help("Keeps the previous recording and reuses matching samples.")
-                            Button("Review Changes"){review=true}
-                            Button("Import & Open"){read(true)}.buttonStyle(.glassProminent)
                         }else{
-                            Button("Import Only"){read(false)}
+                            Button("Import Only"){read(false)}.help("Keeps the previous recording and reuses matching samples.")
                             Button(same && revision==nil ? "Restore Recording":"Import & Open"){read(true)}.buttonStyle(.glassProminent)
                         }
                         Menu{
-                            if available{
-                                Button("Show in Recordings"){show(path)}
-                                Button("Show CSV in Finder"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])}
+                            if saved{
+                                localActions(path,stamp)
+                                Button("Download Again"){read(false)}
+                                Divider()
+                            }else if same && listed{
                                 Button("Verify Local Copy"){verify(path,stamp,open:false)}
                             }
-                            Button("Download Again…"){read(false)}
-                            Button("View Recording Details"){details=true}
+                            Button("Export CSV…"){c2action(12+slot*2)}
+                            Button("View Meter Recording Details"){details=true}
+                            Button("Verify Against Saved Recordings"){c2action(60+slot)}
                         }label:{Image(systemName:"ellipsis").frame(width:26,height:20)}.controlSize(.regular).frame(height:24).menuIndicator(.hidden).fixedSize().accessibilityLabel("More slot actions")
                     }
                 }
             }
         }.card(tint:count>0 ? actionInk:.clear).disabled(busy)
-        .alert("Slot \(number) has changed",isPresented:$review){
-            if available{Button("View Previous Recording"){show(path)}}
-            Button("Import & Open"){read(true)}
-            Button("Cancel",role:.cancel){}
-        }message:{Text("Previous: "+(last["summary"] ?? "Saved recording")+"\nCurrent: \(Int(count)) samples · "+duration+"\nThe previous recording is kept. Identical readings are reused.")}
-        .alert("Recording details",isPresented:$details){Button("OK"){}}
-            message:{Text("Slot \(number) · \(Int(count)) samples · "+duration+"\n"+(available ? path:"No verified local path for this slot."))}
+        .task(id:verified && saved && !busy){
+            receipt=verified && saved && !busy
+            if receipt{
+                try? await Task.sleep(for:.seconds(7))
+                if !Task.isCancelled{receipt=false}
+            }
+        }
+        .onChange(of:stamp){failedPath=""}
+        .alert("Meter recording · Slot \(number)",isPresented:$details){Button("OK"){}}
+            message:{
+                if let current=SlotSummary(key,slot:slot){
+                    Text(zip(labels,fields(current)).map{$0+" · "+$1}.joined(separator:"\n"))
+                }else{Text("Refresh to read this slot.")}
+            }
         .alert("Verify local copy",isPresented:Binding(get:{!alertText.isEmpty},set:{if !$0{alertText=""}})){Button("OK"){}}message:{Text(alertText)}
     }
     private func value(_ label:String,_ text:String,_ color:Color)->some View{
@@ -179,6 +218,7 @@ struct DevicePage:View {
     @EnvironmentObject private var desk:Desk
     @State private var imports=[Recording]()
     @State private var helpShown=false
+    @State private var showAll=false
     @Binding var requested:ImportMeter?
     let back:()->Void
     @ObservedObject private var km=KMModel.shared
@@ -186,7 +226,7 @@ struct DevicePage:View {
         let name=URL(fileURLWithPath:r.id).lastPathComponent
         let slot=name.hasPrefix("USB Slot 1 ") ? "Slot 1" : name.hasPrefix("USB Slot 2 ") ? "Slot 2" : "USB"
         let date=UserDefaults.standard.object(forKey:CsvStore.key(r.id)+".usbImportedAt") as? Date
-        let time=date.map{"Imported "+$0.formatted(date:.abbreviated,time:.shortened)} ?? r.finish.map{"Estimated end "+$0.formatted(date:.abbreviated,time:.shortened)} ?? "Import time unavailable"
+        let time=date.map{"Imported "+$0.formatted(date:.abbreviated,time:.shortened)} ?? (r.estimated ? "Estimated start ":"Started ")+r.date.formatted(date:.abbreviated,time:.shortened)
         return slot+" · "+time+(Synology.shared.synced(r.id,revision:r.revision) ? " · Synced":" · Local copy")
     }
     private func duration(_ ms:Double)->String{
@@ -240,7 +280,15 @@ struct DevicePage:View {
                             HStack{
                                 if busy{ProgressView().controlSize(.small)}
                                 if c2flag(28)>0{Text("Slot "+String(c2flag(24))+" of 2").bold()}
-                                Text(info(3)).foregroundStyle(TileInk.secondary).lineLimit(2).help(info(3))
+                                if c2flag(21)==0 || busy{Text(info(3)).foregroundStyle(TileInk.secondary).lineLimit(2).help(info(3))}
+                                else{Text("Matching samples reuse the saved recording.").foregroundStyle(TileInk.secondary)}
+                                if !busy,c2flag(29)>0{
+                                    Button("Retry"){
+                                        let i=c2flag(29)-1
+                                        if c2device(i,0)==0 || c2flag(31)==0{c2action(10)}
+                                        else{c2action(c2flag(30)==3 ? 60+i : c2flag(30)==1 ? 13+2*i : 16+i)}
+                                    }
+                                }
                             }.frame(height:36)
                         }
                         if c2device(0,0)>0 || c2device(1,0)>0 {
@@ -254,13 +302,29 @@ struct DevicePage:View {
                     }.card(tint:actionInk)
                     if !imports.isEmpty{
                         VStack(alignment:.leading,spacing:10){
-                Text("Recent imports").font(.headline)
-                ForEach(Array(imports.prefix(3))){r in
+                HStack{
+                    Text("Recent imports").font(.headline)
+                    Spacer()
+                    if imports.count>3{Button(showAll ? "Show Less":"View All"){showAll.toggle()}}
+                    else{Button("View All Recordings"){desk.go(2)}}
+                }
+                ForEach(Array(imports.prefix(showAll ? imports.count:3))){r in
                     Divider()
                     Button{desk.showRecording(r.id)}label:{
                         HStack(spacing:16){
                             VStack(alignment:.leading,spacing:4){
-                                Text(Recording.resolve(Recording.savedLabel(r.id),fallback:r.name)).bold().lineLimit(1)
+                                HStack{
+                                    if Synology.shared.synced(r.id,revision:r.revision){
+                                        Image(systemName:"checkmark.icloud").foregroundStyle(Ink.efficiency).accessibilityLabel("Synced")
+                                    }
+                                    Text(Recording.resolve(Recording.savedLabel(r.id),fallback:r.name)).bold().lineLimit(1)
+                                    ForEach(0..<2,id:\.self){i in
+                                        let last=UserDefaults.standard.dictionary(forKey:"slot.last."+String(i+1)) as? [String:String]
+                                        if last?["path"]==r.id && c2device(Int32(i),0)>0 && last?["meta"] != String(cString:c2slotKey(Int32(i))){
+                                            Text("Previous · Slot "+String(i+1)).foregroundStyle(actionInk)
+                                        }
+                                    }
+                                }
                                 Text(importDetail(r)).font(.callout).foregroundStyle(TileInk.secondary).lineLimit(2)
                                 Text(durationLabel(Int(r.seconds))+" · "+r.samples.formatted()+" samples").foregroundStyle(TileInk.secondary)
                             }

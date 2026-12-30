@@ -428,9 +428,20 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     status.startsWith("Connect the")||reader?.list!=null&&!checked->"Tap Check slots to read this meter."
                     else->status
                 }
-                UsbHeader("Alientek C2 Pro",attached,message,empty){
+                val completed=reader?.completedSlot?:-1
+                var receipt by remember(reader,completed,status){mutableStateOf(completed>=0)}
+                LaunchedEffect(receipt,status,completed){if(receipt){delay(7000);receipt=false}}
+                UsbHeader("Alientek C2 Pro",attached,if(checked && completed>=0 && !receipt)"Choose a recording." else message,empty){
                     if(busy)TextButton({reader?.cancel()},enabled=reader?.saving!=true){Text("Cancel transfer")}
                     else Button({reader?.request(-1)},enabled=ready){Text("Check slots")}
+                }
+                if(checked && !busy && receipt && completed>=0){
+                    h.prefs.getString("slot.last.$completed",null)?.let{name->
+                        TextButton({h.routes.focusRecording=name;close();h.history()}){Text("Show in Recordings")}
+                    }
+                }
+                if(attached && ready && reader!=null && reader.failed){
+                    TextButton({reader.request(-1)}){Text("Retry slot check")}
                 }
             }else{
                 Text("Experimental Bluetooth retrieval. Back up both slots over USB first.")
@@ -470,7 +481,7 @@ private fun parseSetting(i:Int,raw:String):Double?{
                     }
                 }
             }
-            if(usb && !busy)RecentUsbImports(h,close)
+            if(usb && !busy)RecentUsbImports(h,if(checked)reader?.list else null,close)
             TextButton({close();h.history()},enabled=!busy){Text("Open Recordings")}
             var showReport by rememberSaveable{mutableStateOf(diagnostics)}
             TextButton({showReport=!showReport}){Text(if(showReport)"Hide diagnostics" else "Diagnostics")}
@@ -515,7 +526,8 @@ private fun parseSetting(i:Int,raw:String):Double?{
     }
 }
 
-@Composable private fun RecentUsbImports(h:Home,close:()->Unit){
+@Composable private fun RecentUsbImports(h:Home,inventory:UsbProtocol?,close:()->Unit){
+    var all by remember{mutableStateOf(false)}
     val recent by produceState<List<File>>(emptyList(),h){
         value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
             val dir=Exports.folder(h)
@@ -523,12 +535,16 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 f.name.startsWith("C2-Recording-") && f.extension=="csv" && f.isFile &&
                     (h.prefs.contains("usbTime:"+f.name) || (0..1).any{h.prefs.getString("slot.last.$it",null)==f.name} ||
                      h.prefs.getString("label:"+f.name,"").orEmpty().endsWith(" · USB"))
-            }.sortedByDescending{h.prefs.getLong("usbTime:"+it.name,it.lastModified())}.take(3)
+            }.sortedByDescending{h.prefs.getLong("usbTime:"+it.name,it.lastModified())}
         }
     }
     if(recent.isEmpty())return
-    Text("Recent imports",style=MaterialTheme.typography.titleMedium)
-    recent.forEach{f->
+    Row(verticalAlignment=Alignment.CenterVertically){
+        Text("Recent imports",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+        if(recent.size>3)TextButton({all=!all}){Text(if(all)"Show less" else "View all")}
+        else TextButton({close();h.history()}){Text("All recordings")}
+    }
+    (if(all)recent else recent.take(3)).forEach{f->
         val slot=h.prefs.getInt("usbSlot:"+f.name,0).takeIf{it in 1..2}
             ?: (1..2).find{h.prefs.getString("slot.last."+ (it-1),null)==f.name || h.title(f)=="Meter slot $it · USB"}
         val time=h.prefs.getLong("usbTime:"+f.name,0)
@@ -537,7 +553,39 @@ private fun parseSetting(i:Int,raw:String):Double?{
             Column(Modifier.padding(12.dp)){
                 Text(h.title(f),style=MaterialTheme.typography.titleSmall)
                 Small((slot?.let{"Slot $it"}?:"USB")+" · "+(if(time>0)"Imported "+date.format(java.util.Date(time)) else "Modified "+date.format(java.util.Date(f.lastModified()))))
-                Small(if(Synology.synced(f))"Synced" else "Local copy")
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    if(Synology.synced(f)){
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.sync_verified),null,Modifier.size(16.dp),tint=voltageInk())
+                        Text(" Synced",color=voltageInk(),style=MaterialTheme.typography.bodySmall)
+                    }else Small("Local copy")
+                    for(i in 0..1){
+                        val key="slot.last.$i"
+                        val meta=inventory?.metadata?.get(i)
+                        if(meta!=null && h.prefs.getString(key,null)==f.name && h.prefs.getString("$key.meta",null)!=Offline.hex(meta,21))
+                            Text(" · Previous · Slot ${i+1}",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Offline.Slot.comparisonValues()=listOf(
+    "%.6f Wh".format(mwh/1000.0),"%.3f mAh".format(mah),Engine.duration((n-1L)*ms),
+    "%,d".format(n),"%.3g SPS".format(1000.0/ms))
+
+@Composable private fun SlotComparison(previous:Offline.Slot,current:Offline.Slot){
+    val before=previous.comparisonValues()
+    val after=current.comparisonValues()
+    Column(Modifier.horizontalScroll(rememberScrollState())){
+        val width=scaled(104)
+        for(i in -1..4){
+            Row{
+                val style=MaterialTheme.typography.bodySmall
+                Text(if(i<0)"Measurement" else listOf("Meter energy","Meter charge","Duration","Samples","Sample rate")[i],Modifier.width(width),style=style)
+                Text(if(i<0)"Previous" else before[i],Modifier.width(width),style=style)
+                Text(if(i<0)"Current" else after[i],Modifier.width(width),style=style,
+                    color=if(i>=0 && before[i]!=after[i])MaterialTheme.colorScheme.primary else LocalContentColor.current)
             }
         }
     }
@@ -560,19 +608,24 @@ private fun parseSetting(i:Int,raw:String):Double?{
     }
     val previous=Offline.Slot.previous(h.prefs.getString("$key.meta",null))
     val restarted=slot.restarted(previous)
+    val possible=!same && available && previous?.id==i && previous.n==slot.n && previous.ms==slot.ms && previous.mah==slot.mah && previous.mwh==slot.mwh
+    fun showSaved(){h.routes.focusRecording=file!!.name;close();h.history()}
     var compare by remember(slot){mutableStateOf(false)}
-    val saved=same && available && verified==true
+    val mismatch=reader.failed && reader.mode==UsbRecords.Mode.VERIFY && reader.selection?.contentEquals(reader.list.metadata[i])==true
+    val saved=same && available && verified==true && !mismatch
     val working=busy && reader.active==i
     var more by remember(slot){mutableStateOf(false)}
     var details by remember(slot){mutableStateOf(false)}
     val status=when{
         working->"Transferring"
-        saved->"✓ Imported"
+        mismatch->"Verification failed"
+        saved->"Imported · Verified"
         same && !available->"Local copy missing"
         same && verified==null->"Checking copy…"
-        same->"Local copy changed"
-        restarted->"New recording detected"
-        name!=null->"Review changes"
+        same->"Local verification failed"
+        possible->"Possible match"
+        restarted->"Likely new recording"
+        name!=null->"Recording changed"
         else->"Ready to import"
     }
     Card(Modifier.fillMaxWidth()){
@@ -581,7 +634,9 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 Text("Slot ${i+1}",style=MaterialTheme.typography.titleMedium)
                 Text(status,color=when{
                     saved->voltageInk()
-                    same && !available->MaterialTheme.colorScheme.error
+                    mismatch || same && (!available || verified==false)->MaterialTheme.colorScheme.error
+                    possible->inputInk()
+                    restarted->outputInk()
                     !working && (same && verified==false || !same && name!=null && !restarted)->currentInk()
                     else->MaterialTheme.colorScheme.primary
                 })
@@ -595,10 +650,17 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 cell("Samples","%,d · %.3g SPS".format(slot.n,1000.0/slot.ms))
             }
             if(!same && name!=null){
-                TextButton({compare=!compare}){Text(if(compare)"Hide comparison" else "Review changes")}
+                TextButton({compare=!compare}){Text(if(compare)"Hide comparison" else "Compare with previous recording")}
                 if(compare){
                     Small(if(available)h.title(file)+(if(Synology.synced(file))" · Synced" else " · Local copy") else "Previous copy unavailable")
-                    previous?.let{Small("Previous · "+it.description())}
+                    if(previous?.id==i)SlotComparison(previous,slot)
+                    if(available){
+                        Row{
+                            TextButton({showSaved()},enabled=!busy){Text("Show in Recordings")}
+                            TextButton({revision++},enabled=!busy){Text("Verify local copy")}
+                        }
+                        Small(when(verified){true->"Previous copy verified";false->"Previous copy verification failed";null->"Checking previous copy…"})
+                    }
                     Small("Previous recordings are kept. Matching samples reuse the saved copy.")
                 }
             }else if(available){
@@ -615,12 +677,14 @@ private fun parseSetting(i:Int,raw:String):Double?{
                 Box{
                     IconButton({more=true},enabled=!busy){Icon(Icons.Default.MoreVert,"Slot actions")}
                     DropdownMenu(more,{more=false}){
-                        if(available){
-                            DropdownMenuItem({Text("Show in Recordings")},{more=false;h.routes.focusRecording=file.name;close();h.history()})
+                        if(same && available){
+                            DropdownMenuItem({Text("Show in Recordings")},{more=false;showSaved()})
                             DropdownMenuItem({Text("Verify local copy")},{more=false;revision++})
                         }
-                        DropdownMenuItem({Text("Download again")},{more=false;reader.request(i,UsbRecords.Mode.IMPORT)})
-                        DropdownMenuItem({Text("Recording details")},{more=false;details=true})
+                        if(saved)DropdownMenuItem({Text("Download again")},{more=false;reader.request(i,UsbRecords.Mode.IMPORT)})
+                        DropdownMenuItem({Text("Export CSV…")},{more=false;reader.request(i,UsbRecords.Mode.EXPORT)})
+                        DropdownMenuItem({Text("Verify against saved recordings")},{more=false;reader.request(i,UsbRecords.Mode.VERIFY)})
+                        DropdownMenuItem({Text("Meter recording details")},{more=false;details=true})
                     }
                 }
             }

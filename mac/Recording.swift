@@ -7,6 +7,23 @@ func slotRestarted(_ previous:String?,count:Int)->Bool {
     return count < Int(bytes[10])+256*Int(bytes[11])
 }
 
+// Same 21-byte little-endian header validated in usb_records.h.
+struct SlotSummary {
+    let samples:Int, period:Int, wh:Double, mah:Double
+    init?(_ key:String?,slot:Int32){
+        guard let key,let data=Data(base64Encoded:key),data.count==21,
+              Int32(data[1])==slot else{return nil}
+        func word(_ offset:Int)->UInt32{
+            UInt32(littleEndian:data.withUnsafeBytes{$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self)})
+        }
+        samples=Int(data[10])+256*Int(data[11])
+        period=Int(word(2))
+        wh=Double(Float(bitPattern:word(16)))/1000
+        mah=Double(Float(bitPattern:word(12)))
+        guard samples>0,(1...86400000).contains(period),wh.isFinite,mah.isFinite,wh>=0,mah>=0 else{return nil}
+    }
+}
+
 struct Recording:Identifiable,Sendable,Codable,Hashable {
     let id:String
     var watts:[Double]=[]

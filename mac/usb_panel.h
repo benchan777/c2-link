@@ -9,7 +9,7 @@ static void batchError(void){
 }
 static USBJob *usbJob;
 static MeterSlot shown[2];
-static int verifiedSlot,slotsChecked,checkingArchive;
+static int failedSlot,verifiedSlot,slotsChecked,checkingArchive;
 static int usbBusy,usbLastProgress=-1;
 static NSString *meterTotals(void){
  MeterSlot slot=usbJob->slots[usbJob->selected];
@@ -38,7 +38,7 @@ static void usbBegin(int index){
  USBJob *next=calloc(1,sizeof(*next));
  if(!next){put(&usbStatus,@"Not enough memory.");batchError();return;}
  if(usbJob){free(usbJob->csv);free(usbJob);}
- verifiedSlot=0;slotsChecked=0;
+ failedSlot=verifiedSlot=0;slotsChecked=0;
  usbJob=next;next->expected=-1;next->selected=index;
  if(index>=0)memcpy(next->wanted,shown[index].meta,21);
  else for(int i=0;i<2;i++){
@@ -73,7 +73,7 @@ static void usbTick(void){
   shown[i]=j->error&&!(j->selected>=0&&j->found==j->expected&&j->found>0)?(MeterSlot){0}:j->slots[i];
  }
  put(&usbStatus,j->error?fmt:@"%s",j->error]:j->selected>=0?@"Download complete. Select Save CSV to save another copy.":j->found?@"Choose a recording to download.":@"No saved recordings found.");
- if(j->error)batchError();
+ if(j->error){if(!usbStop && j->selected>=0 && viewUSB)failedSlot=j->selected+1;batchError();}
  if(!j->error&&j->selected==USB_SCAN_ONLY){
   put(&usbStatus,fmt:@"Scan complete    ·    %u devices    ·    %u matching interfaces    ·    No commands sent",j->devices,j->candidates]);
  }
@@ -99,7 +99,7 @@ void c2archiveDone(int reused,const char *p,const char *message){
  if(!checkingArchive)return;
  checkingArchive=usbBusy=0;
  put(&usbStatus,[NSString stringWithUTF8String:message]);
- if(!p){batchError();return;}
+ if(!p){failedSlot=usbJob->selected+1;batchError();return;}
  NSString *path=[NSString stringWithUTF8String:p];
  storeMeter(path,meterTotals());
  if(![recent() containsObject:path])remember(path);

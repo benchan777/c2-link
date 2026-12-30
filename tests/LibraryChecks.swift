@@ -16,6 +16,12 @@ enum KMStore {
         precondition(slotRestarted(priorHeader,count:61))
         precondition(!slotRestarted(priorHeader,count:6269) && !slotRestarted(priorHeader,count:6270))
         precondition(!slotRestarted("bad",count:61) && !slotRestarted(nil,count:61))
+        header[2]=232;header[3]=3
+        header[12...19]=Data([0,0,128,63,0,0,122,68])
+        let encoded=header.base64EncodedString()
+        let prior=SlotSummary(encoded,slot:0)!
+        precondition(prior.samples==6269 && prior.period==1000 && prior.mah==1 && prior.wh==1)
+        precondition(SlotSummary(encoded,slot:1)==nil && SlotSummary(priorHeader,slot:0)==nil)
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:dir)}

@@ -97,7 +97,7 @@ static void watch(void){
  if(!usbBusy&&!modal&&t-lastWatch>2){
   lastWatch=t;uint64_t found=connectedUSB();
   if(usbID!=found){
-   usbID=found;verifiedSlot=0;slotsChecked=0;memset(shown,0,sizeof shown);
+   usbID=found;failedSlot=verifiedSlot=0;slotsChecked=0;memset(shown,0,sizeof shown);
    if(found&&!off(@"USBManual")&&page!=4)usbBegin(USB_LIST);
    else put(&usbStatus,found?@"Choose Check slots to look for saved recordings.":@"Connect the C2 Pro’s PC port with a USB data cable.");
 
@@ -664,6 +664,10 @@ int c2flag(int key){
  case 19:return autoScan;
  case 20:return reconnectTimeout;
  case 21:return verifiedSlot;
+ case 29:return failedSlot;
+ case 30:return viewUSB;
+ // A retry must never import a different recording after a slot replacement.
+ case 31:return failedSlot>0&&failedSlot<=2&&usbJob&&!memcmp(usbJob->wanted,shown[failedSlot-1].meta,21);
  case 24:return usbBusy&&usbJob?usbJob->selected+1:0;
  case 25:return checkingArchive;
  case 26:return atomic_load(&usbRows);

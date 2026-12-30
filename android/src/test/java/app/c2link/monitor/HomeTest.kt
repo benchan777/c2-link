@@ -698,6 +698,31 @@ class HomeTest {
         await("Import meter recordings")
     }
 
+    @Test fun verificationOnlyNeverCreatesARecording(){
+        val h=ui.activity
+        val dir=Exports.folder(h)
+        val header=ByteArray(21)
+        header[0]=1
+        header[2]=232.toByte()
+        header[3]=3
+        header[10]=2
+        val slot=Offline.Slot(header)
+        val bytes=byteArrayOf(-120,19,0,-24,3,0,-120,19,0,-24,3,0)
+        val transfer=Offline.Transfer(slot,bytes)
+        fun names()=dir.list().orEmpty().toSet()
+        val before=names()
+        assertTrue(Monitor.storeImport(h,transfer,"USB",true).contains("Nothing imported"))
+        assertEquals(before,names())
+        assertTrue(Monitor.storeImport(h,transfer,"USB").contains("saved in History"))
+        val saved=names()
+        assertEquals(1,(saved-before).size)
+        assertTrue(Monitor.storeImport(h,transfer,"USB",true).contains("already"))
+        assertEquals(saved,names())
+        bytes[0]=-119
+        assertTrue(Monitor.storeImport(h,transfer,"USB",true).contains("Nothing imported"))
+        assertEquals(saved,names())
+    }
+
     @Test fun monitorOpensLatestUsbRecording(){
         tap("Monitor")
         val h=ui.activity
