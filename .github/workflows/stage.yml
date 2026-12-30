@@ -6,15 +6,15 @@ permissions:
 jobs:
   stage:
     if: startsWith(github.ref, 'refs/heads/signed-v') && endsWith(github.ref, '-upload')
-    runs-on: ubuntu-slim
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install verification tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y apksigner default-jre-headless openssl python3 gh
       - name: Verify signatures, upload to draft and check downloads
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,8 +32,8 @@ jobs:
             if [[ "$asset" == *.zip ]]; then
               python3 ../signing/verify.py "$asset"
             else
-              signer=$(command -v apksigner)
-              "$signer" verify --print-certs "$asset" | tee /tmp/signature
+              signer=$(find "$(cygpath -u "$ANDROID_HOME")/build-tools" -name apksigner.jar | sort -V | tail -1)
+              java -jar "$signer" verify --print-certs "$asset" | tee /tmp/signature
               grep -q '31a1c10453aeed8534e7d8e6ba673b387eef75b6a1a92c98ed04555a7f5d1b80' /tmp/signature
             fi
           done
