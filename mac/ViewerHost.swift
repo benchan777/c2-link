@@ -31,14 +31,14 @@ extension Snapshot {
         guard let p=c2appendSnapshot(ptr,text) else{throw CocoaError(.fileReadCorruptFile)}
         return Snapshot(p,metadata:(path,date,meter,csv.appending(suffix)))
     }
-    @MainActor func saveCopy(){
+    @MainActor func saveCopy(remember:Bool){
         let panel=NSSavePanel()
         panel.nameFieldStringValue=title+".csv"
         guard panel.runModal() == .OK,let url=panel.url,!CsvStore.active(url.path) else{return}
         Task{
             do{
                 try await Task.detached{[csv] in try csv.data.write(to:url,options:.atomic)}.value
-                c2rememberExport(url.path,meter)
+                if remember{c2rememberExport(url.path,meter)}
             }catch{NSApp.presentError(error)}
         }
     }
@@ -113,12 +113,34 @@ struct ViewerHost:View {
     @State private var message=""
     @State private var live=false
     @State private var visible=true
+    @State private var adding=false
+    @State private var saved:ExternalCSV.Copy?
+    @State private var importError=""
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         VStack(spacing:0){
             if !message.isEmpty{Text(message).foregroundStyle(.orange)}
+            if key.hasPrefix("preview-"),let snapshot{
+                HStack{
+                    if let saved{
+                        Label(saved.reused ? "Already in Recordings":"Added to Recordings",systemImage:"checkmark.circle")
+                    }else{
+                        Text("Preview · Not saved or synced")
+                        Spacer()
+                        Button("Add to Recordings",systemImage:"tray.and.arrow.down"){
+                            adding=true
+                            Task{
+                                saved=await desk.addCSV(snapshot)
+                                if saved==nil{importError=desk.problem;desk.problem=""}
+                                adding=false
+                            }
+                        }.disabled(adding).buttonStyle(.borderedProminent)
+                    }
+                }.padding(8)
+                if !importError.isEmpty && saved==nil{Text(importError).foregroundStyle(.red)}
+            }
             if let meter{KMChart(graph:meter,key:key,desk:desk)}
-            else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live)}
+            else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live,previewCSV:key.hasPrefix("preview-"))}
             else if message.isEmpty{
                 VStack(spacing:12){
                     Text(loadingTitle).font(.headline).lineLimit(2)
@@ -167,5 +189,58 @@ struct ViewerHost:View {
             }
             if snapshot==nil{message="No saved samples. Check the recording in Recordings."}
         }
+    }
+}
+
+@MainActor extension Desk {
+    func importCSV(open:Bool){
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.commaSeparatedText]
+        panel.prompt=open ? "Import & Open":"Import CSV"
+        panel.message="Save a copy in Recordings. Saved copies are included in optional sync."
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        Task{
+            guard let file=await Task.detached(priority:.userInitiated,operation:{Snapshot.library(url.path)}).value else{
+                problem="Cannot open this CSV. Choose a compatible seven-column recording."
+                return
+            }
+            if let result=await addCSV(file){
+                if open{showRecording(result.path)}
+                else{libraryFocus=result.path;go(2)}
+            }
+        }
+    }
+
+    func addCSV(_ file:Snapshot) async ->ExternalCSV.Copy?{
+        let nas=Synology.shared,store=CsvStore()
+        guard !nas.busy,!nas.editingLibrary else{problem="Recordings are busy. Retry after sync finishes.";return nil}
+        nas.editingLibrary=true
+        defer{nas.editingLibrary=false}
+        do{
+            let paths=store.recent.filter{!CsvStore.active($0)}
+            let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link")
+            let copy=try await Task.detached(priority:.userInitiated){
+                try ExternalCSV.save(file.csv.data,paths:paths,root:root)
+            }.value
+            guard CsvStore.stamp(copy.path)==copy.stamp,!CsvStore.active(copy.path),
+                  !copy.reused || store.recent.contains(copy.path) else{throw SyncFailure("Recording changed. Retry the import.")}
+            if !copy.reused {
+                var labels=store.labels
+                labels[copy.path]=file.title
+                store.labels=labels
+                c2rememberExport(copy.path,file.meter)
+                nas.wake()
+            }
+            return copy
+        }catch{problem="CSV import failed. "+error.localizedDescription;return nil}
+    }
+}
+
+struct CSVActions:View {
+    @EnvironmentObject private var desk:Desk
+    var body:some View{
+        Button("Open CSV…",systemImage:"eye"){desk.go(20)}.help("Preview without saving or syncing")
+        Button("Import CSV…",systemImage:"tray.and.arrow.down"){desk.importCSV(open:false)}
+        Button("Import & Open…",systemImage:"chart.xyaxis.line"){desk.importCSV(open:true)}
     }
 }

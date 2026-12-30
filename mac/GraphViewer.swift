@@ -335,6 +335,7 @@ private struct WindowRange:Equatable{
 struct GraphViewer:View {
     let processed:Snapshot,original:Snapshot?
     let live:Bool
+    let previewCSV:Bool
     @State private var following=false
     @State private var windowVisible=true
     @State private var resizing=false
@@ -478,11 +479,11 @@ struct GraphViewer:View {
     @State private var chart:Traces?
     @State private var overview:Traces?
     @FocusState private var focused:Bool
-    init(file:Snapshot,original:Snapshot?=nil,diagnostics:KMCounterDiagnostics?=nil,notice:CounterNotice?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
+    init(file:Snapshot,original:Snapshot?=nil,diagnostics:KMCounterDiagnostics?=nil,notice:CounterNotice?=nil,close:(()->Void)?=nil,events:Set<Int> = [],uncertain:Set<Int> = [],live:Bool=false,previewCSV:Bool=false,counterRequest:Binding<Int?> = .constant(nil)){
         _counterRequest=counterRequest
         self.diagnostics=diagnostics
         counterNotice=notice
-        self.live=live;_following=State(initialValue:live)
+        self.previewCSV=previewCSV;self.live=live;_following=State(initialValue:live)
         self.processed=file;self.original=original;self.close=close;self.events=events;self.uncertain=uncertain
         _cursor=State(initialValue:live ? file.count-1:Int(c2peak(file.ptr)))
         _range=State(initialValue:WindowRange(left:file.start,span:file.duration))
@@ -1027,8 +1028,8 @@ struct GraphViewer:View {
                 Button(following ? "Following live":"Return to live"){goLive()}.disabled(following)
             }
             if original==nil{
-            Button("Open CSV",systemImage:"folder"){c2action(20)}
-            Button("Save CSV…",systemImage:"square.and.arrow.up"){file.saveCopy()}.help("Export recording as CSV")
+            Menu("CSV",systemImage:"folder"){CSVActions()}
+            Button("Save CSV…",systemImage:"square.and.arrow.up"){file.saveCopy(remember:!previewCSV)}.help("Export recording as CSV")
             }
             Button("Export PNG",systemImage:"photo"){
                 if let chart{

@@ -43,6 +43,7 @@ import java.io.File
 class Routes {
     var title by mutableStateOf("")
     var message by mutableStateOf("")
+    var csvChoices by mutableStateOf(false)
     var graphPath by mutableStateOf("")
     var transferring=false
     var current:File?=null
@@ -63,9 +64,29 @@ class Routes {
 
 @Composable fun RoutesContent(h:Home){
     val r=h.routes
+    if(r.csvChoices){
+        fun pick(mode:Int){r.csvChoices=false;h.pickCsv(mode)}
+        AlertDialog(onDismissRequest={r.csvChoices=false},title={Text("CSV files")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Button({pick(Home.CSV_PREVIEW)},Modifier.fillMaxWidth()){Text("Open CSV")}
+                Text("Preview without saving or syncing.")
+                HorizontalDivider()
+                Text("Save a copy in Recordings and include it in optional sync. Matching recordings are reused.")
+                FilledTonalButton({pick(Home.CSV_IMPORT)},Modifier.fillMaxWidth()){Text("Import CSV")}
+                FilledTonalButton({pick(Home.CSV_OPEN)},Modifier.fillMaxWidth()){Text("Import & Open")}
+            }
+        },confirmButton={TextButton({r.csvChoices=false}){Text("Cancel")}})
+    }
     if(r.graphPath.isNotEmpty()){
         BackHandler {r.graphPath=""}
-        Viewer(h,File(Exports.folder(h),r.graphPath)){r.graphPath=""}
+        val preview=r.graphPath.startsWith("C2-Preview-")
+        val file=File(if(preview)h.cacheDir else Exports.folder(h),r.graphPath)
+        key(file){
+            if(preview)DisposableEffect(file){
+                onDispose{if(!h.isChangingConfigurations)file.delete()}
+            }
+            Viewer(h,file){r.graphPath=""}
+        }
     }
     if(r.message.isNotEmpty())AlertDialog(onDismissRequest={r.message=""},text={Text(r.message)},confirmButton={TextButton({r.message=""}){Text("OK")}})
     val scope=rememberCoroutineScope()

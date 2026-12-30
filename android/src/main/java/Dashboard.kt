@@ -190,7 +190,7 @@ fun mount(h:Home){
               Small(cached?:"No cached previews")
               DrawerAction("Clear preview cache",Icons.Default.Delete,cached!=null){clearPreviews();h.model.graphs.clear();cached=cacheSummary(h);h.say("Preview cache cleared. Recordings are unchanged.")}
               DrawerAction("View recordings",Icons.Default.List){action{recordings()}}
-              DrawerAction("Open CSV",Icons.Default.Add){action{h.openCsv()}}
+              DrawerAction("Open CSV",Icons.Default.Add){action{h.routes.csvChoices=true}}
             }
             if(search.isBlank())HorizontalDivider()
             DrawerCard(expandedCard,"Connection",Icons.Default.Refresh,if(autoConnect)"Auto-connect on" else "Auto-connect off"){InlineSettings(h,"Connection")}
@@ -748,8 +748,8 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
          if(Synology.target!=null)IconButton({Synology.run()},enabled=!Synology.busy){
            Icon(painterResource(R.drawable.sync_arrows),"Sync now",Modifier.size(20.dp))
          }
-         if(compact)IconButton({h.openCsv()}){Icon(painterResource(R.drawable.open_folder),"Open CSV",Modifier.size(21.dp))}
-         else TextButton({h.openCsv()},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(18.dp));Text(" Open CSV")}
+         if(compact)IconButton({h.routes.csvChoices=true}){Icon(painterResource(R.drawable.open_folder),"Open CSV",Modifier.size(21.dp))}
+         else TextButton({h.routes.csvChoices=true},contentPadding=PaddingValues(2.dp)){Icon(painterResource(R.drawable.open_folder),null,Modifier.size(18.dp));Text(" Open CSV")}
          IconButton({h.routes.show("USB recordings")}){Icon(painterResource(R.drawable.settings_cable),"USB recordings & diagnostics",Modifier.size(20.dp))}
          FilledTonalButton({selecting=true},contentPadding=PaddingValues(horizontal=12.dp)){Text("Select")}
        }

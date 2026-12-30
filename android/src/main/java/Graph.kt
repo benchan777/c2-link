@@ -442,6 +442,25 @@ internal class GraphIndexes {
                 }
             }else {
                 if(failed)Text("Refresh failed · showing last saved samples")
+                if(file.parentFile==h.cacheDir && file.name.startsWith("C2-Preview-")){
+                    var saving by remember(file){mutableStateOf(false)}
+                    var added by rememberSaveable(file){mutableStateOf(false)}
+                    val scope=rememberCoroutineScope()
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(added)"Saved in Recordings" else "Preview · Not synced",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        if(!added)FilledTonalButton({
+                            saving=true
+                            scope.launch{
+                                try{
+                                    withContext(Dispatchers.IO){Home.commitCSV(h,file)}
+                                    added=true
+                                }catch(e:java.util.concurrent.CancellationException){throw e}
+                                catch(e:Exception){h.say("Could not save CSV. Check free storage and try again.")}
+                                finally{saving=false}
+                            }
+                        },enabled=!saving){Text(if(saving)"Saving…" else "Add to Recordings")}
+                    }
+                }
                 RecordingGraph(h,file,s,alternate,events,uncertain,diagnostics,back,active&&!failed)
             }
         }

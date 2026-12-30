@@ -104,7 +104,7 @@ static void pollGraph(void){
     put(&chartPath,j->path);
     NSDate *date=j->path?[[[NSFileManager defaultManager] attributesOfItemAtPath:j->path error:NULL] fileModificationDate]:nil;
     put(&chartDate,date?[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]:nil);
-    if(j->path)remember(j->path);displayGraph(j->title,j->bytes);
+    displayGraph(j->title,j->bytes);
    }
   }
   [j->title release];[j->path release];[j->meter release];[j->bytes release];free(j->result.v);free(j);

@@ -316,6 +316,43 @@ class HomeTest {
         assertTrue(f.canQueueRecording())
     }
 
+    @Test fun previewAndAddCsv(){
+        val h=ui.activity
+        val source=File(h.cacheDir,"external.csv")
+        val original=Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n"
+        source.writeText(original)
+        val dir=Exports.folder(h)
+        fun imports()=dir.listFiles().orEmpty().filter{it.name.startsWith("C2-Import-") && it.extension=="csv"}
+        fun pick(mode:Int)=ui.runOnIdle{
+            h.onActivityResult(mode,android.app.Activity.RESULT_OK,android.content.Intent().setData(android.net.Uri.fromFile(source)))
+        }
+        pick(Home.CSV_PREVIEW)
+        await("Add to Recordings")
+        assertTrue(imports().isEmpty())
+        val snapshot=File(h.cacheDir,h.routes.graphPath)
+        source.writeText("changed")
+        tap("Add to Recordings")
+        await("Saved in Recordings")
+        assertEquals(original,imports().single().readText())
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.waitUntil(10000){!snapshot.exists()}
+        source.writeText(original)
+        pick(Home.CSV_OPEN)
+        ui.waitUntil(10000){h.routes.graphPath==imports().single().name}
+        ui.onNodeWithText("Add to Recordings").assertDoesNotExist()
+        assertEquals(1,imports().size)
+    }
+
+    @Test fun importCsvWithoutOpening(){
+        val h=ui.activity
+        val source=File(h.cacheDir,"external.csv")
+        source.writeText(Engine.HEADER+"5,1,5,5,0,0,0\n5,1,5,5,0.001389,0.000278,1000\n")
+        ui.runOnIdle{h.onActivityResult(Home.CSV_IMPORT,android.app.Activity.RESULT_OK,android.content.Intent().setData(android.net.Uri.fromFile(source)))}
+        await("1 recording")
+        assertEquals("",h.routes.graphPath)
+        assertTrue(source.exists())
+    }
+
     @Test fun verifiedUsbCopies(){
         val h=ui.activity
         val dir=Exports.folder(h)

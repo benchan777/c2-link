@@ -89,7 +89,8 @@ private struct MenuReading:View {
         let p=c2page(),text=info(0),found=c2usb() != 0
         if c2flag(8) != serial,let handle=c2snapshot(){
             serial=c2flag(8)
-            let key=info(23).isEmpty ? UUID().uuidString:viewerKey(info(23))
+            let path=info(23)
+            let key=path.isEmpty ? UUID().uuidString : (CsvStore().recent.contains(path) ? viewerKey(path):"preview-"+UUID().uuidString)
             let file=Snapshot(handle)
             pending[key]=file
             showGraph?(key)
@@ -140,6 +141,8 @@ private struct MenuReading:View {
             }
             CommandGroup(replacing:.newItem){
                 Button("Open CSV…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
+                Button("Import CSV…"){openWindow(id:"main");desk.importCSV(open:false)}
+                Button("Import & Open…"){openWindow(id:"main");desk.importCSV(open:true)}
             }
             CommandGroup(after:.sidebar){
                 Button("Monitor"){desk.go(0)}.keyboardShortcut("1")
@@ -150,7 +153,7 @@ private struct MenuReading:View {
             }
         }
         WindowGroup("Recording",id:"viewer",for:String.self){ $key in
-            if let key{ViewerHost(key:key,desk:desk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme)}
+            if let key{ViewerHost(key:key,desk:desk).environmentObject(desk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme)}
         }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact)
         WindowGroup("Power preview",for:[Recording].self){ $items in
             if let items {

@@ -342,3 +342,39 @@ extension CsvStore {
         return true
     }
 }
+
+// Only validated snapshots enter this path. Keep imports inside Application Support
+// so moving or deleting an external document cannot invalidate the saved copy.
+enum ExternalCSV {
+    struct Copy:Sendable {let path:String,stamp:String,reused:Bool}
+    static func save(_ bytes:Data,paths:[String],root:URL)throws->Copy {
+        let directory=root.appendingPathComponent("Recordings")
+        let prefix=root.resolvingSymlinksInPath().path+"/"
+        for path in paths {
+            let url=URL(fileURLWithPath:path)
+            guard url.resolvingSymlinksInPath().path.hasPrefix(prefix),
+                  url.pathExtension.lowercased()=="csv",let stamp=CsvStore.stamp(path),
+                  let size=Int(stamp.prefix(while:{$0.isNumber})),
+                  size==bytes.count || (size<=Wire.limit && bytes.count<=Wire.limit) else{continue}
+            let matches=matchesRecording(url,bytes)
+            guard CsvStore.stamp(path)==stamp else{throw SyncFailure("Recording changed. Retry the import.")}
+            if matches{return Copy(path:path,stamp:stamp,reused:true)}
+        }
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let url=directory.appendingPathComponent("CSV "+UUID().uuidString+".csv")
+        try bytes.write(to:url,options:.withoutOverwriting)
+        do{
+            guard let stamp=CsvStore.stamp(url.path),try Data(contentsOf:url,options:.mappedIfSafe)==bytes else{
+                throw SyncFailure("Could not verify the saved CSV.")
+            }
+            return Copy(path:url.path,stamp:stamp,reused:false)
+        }catch{try? FileManager.default.removeItem(at:url);throw error}
+    }
+    private static func matchesRecording(_ url:URL,_ bytes:Data)->Bool{
+        guard let existing=try? Data(contentsOf:url,options:.mappedIfSafe) else{return false}
+        if existing==bytes{return true}
+        guard existing.count<=Wire.limit,bytes.count<=Wire.limit,
+              (try? Wire.validate(existing,usb:true)) != nil,(try? Wire.validate(bytes,usb:true)) != nil else{return false}
+        return SlotArchive.equivalent(existing,bytes)
+    }
+}

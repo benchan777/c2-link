@@ -627,7 +627,7 @@ struct Library:View {
                 }
             }.buttonStyle(.borderedProminent).disabled(nas.busy || nas.editingLibrary).help(nas.status)
         }
-        Button("Open CSV…"){c2action(20)}.buttonStyle(.borderedProminent)
+        Menu("CSV…",systemImage:"folder"){CSVActions()}.fixedSize()
     }
     private func selectAllButton(_ displayed:[Recording])->some View{
         let eligible=Set(displayed.map(\.id).filter{!locked($0)})

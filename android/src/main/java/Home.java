@@ -152,18 +152,38 @@ public class Home extends androidx.activity.ComponentActivity {
     Uri u=Exports.uri(f);Intent i=new Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM,u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     i.setClipData(ClipData.newRawUri("CSV",u));startActivity(Intent.createChooser(i,"Share CSV"));
  }
- void openCsv(){
-  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),18);
+ static final int CSV_PREVIEW=18,CSV_IMPORT=19,CSV_OPEN=20;
+ void openCsv(){pickCsv(CSV_PREVIEW);}
+ void pickCsv(int mode){
+  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),mode);
+ }
+ // Serialize the duplicate check and final rename with meter imports.
+ static File commitCSV(Home home,File snapshot)throws IOException{
+  synchronized(Monitor.class){
+   File dir=Exports.folder(home);
+   File tmp=File.createTempFile("import-", ".tmp",dir);
+   try{
+    java.nio.file.Files.copy(snapshot.toPath(),tmp.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    if(tmp.length()==0||tmp.length()!=snapshot.length())throw new IOException();
+    File existing=ImportLibrary.find(tmp,home.prefs,null,null);
+    if(existing!=null)return existing;
+    String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
+    File dest=new File(dir,"C2-Import-"+stamp+".csv");
+    java.nio.file.Files.move(tmp.toPath(),dest.toPath());
+    Synology.INSTANCE.committed();
+    return dest;
+   }finally{tmp.delete();}
+  }
  }
  public void onActivityResult(int request,int code,Intent data){
   super.onActivityResult(request,code,data);
-  if(request==18&&code==RESULT_OK&&data!=null&&data.getData()!=null){
+  if((request==CSV_PREVIEW||request==CSV_IMPORT||request==CSV_OPEN)&&code==RESULT_OK&&data!=null&&data.getData()!=null){
    Uri uri=data.getData();
    new Thread(()->{
     File tmp=null;
     try(InputStream in=getContentResolver().openInputStream(uri)){
      if(in==null)throw new IOException();
-     tmp=File.createTempFile("import-", ".tmp",Exports.folder(this));
+     tmp=File.createTempFile("C2-Preview-", ".csv",getCacheDir());
      try(OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp))){
       byte[] buf=new byte[65536];long total=0;int lineBytes=0;
       for(int n;(n=in.read(buf))!=-1;){
@@ -181,23 +201,25 @@ public class Home extends androidx.activity.ComponentActivity {
       if(header==null||!HEADER.trim().equals(header.replace("\uFEFF","").trim()))throw new IOException();
      }
      Series.load(tmp,getCacheDir(),tmp.length());
-     File existing=ImportLibrary.find(tmp,prefs,null,null);
-     if(existing!=null){
+     if(request==CSV_PREVIEW){
+      File snapshot=tmp;
       runOnUiThread(()->{
-       if(!isDestroyed())new android.app.AlertDialog.Builder(this).setTitle("Already in Recordings")
-        .setMessage(title(existing)).setPositiveButton("Open existing",(dialog,which)->{
-          if(existing.isFile()){history();routes.graph(existing);}else say("File unavailable. Try again.");
-        }).setNegativeButton("Cancel",null).show();
+       if(isDestroyed()){snapshot.delete();return;}
+       routes.graph(snapshot);
       });
-      return;
+      tmp=null;
+     }else{
+      File saved=commitCSV(this,tmp);
+      runOnUiThread(()->{
+       if(isDestroyed())return;
+       history();
+       if(request==CSV_OPEN)routes.graph(saved);
+       else routes.setFocusRecording(saved.getName());
+      });
      }
-     String stamp=new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.US).format(new Date());
-     File dest=new File(Exports.folder(this),"C2-Import-"+stamp+".csv");
-     java.nio.file.Files.move(tmp.toPath(),dest.toPath());
-     runOnUiThread(()->{Synology.INSTANCE.committed();history();routes.graph(dest);});
-    }catch(IOException|RuntimeException ex){runOnUiThread(()->say("Choose a C2 Link or compatible ATK-C CSV up to 256 MB. Check free storage."));}
+    }catch(IOException|RuntimeException ex){runOnUiThread(()->say("Could not open CSV. Choose a compatible file up to 256 MB and check free storage."));}
     finally{if(tmp!=null)tmp.delete();}
-   }).start();
+   },"CSV reader").start();
    return;
   }
   if(request==17&&code==RESULT_OK&&data!=null){
