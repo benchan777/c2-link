@@ -825,13 +825,14 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 if(touching){
                     val leftSide=s.time(index)-left<span/2
                     Column(Modifier.align(if(leftSide)Alignment.TopEnd else Alignment.TopStart)
-                        .padding(8.dp).widthIn(max=170.dp).background(night.copy(alpha=.96f),RoundedCornerShape(10.dp))
+                        .padding(8.dp).widthIn(max=if(mask and 8!=0)184.dp else 170.dp).background(night.copy(alpha=.96f),RoundedCornerShape(10.dp))
                         .border(1.dp,mesh,RoundedCornerShape(10.dp)).padding(8.dp)){
                         Text("Elapsed · "+time(s.raw(index)),style=MaterialTheme.typography.labelSmall,color=guide)
                         for(k in 0..5)if(mask and (1 shl k)!=0){
                             val value=s.value(index,k)
                             val number=if(!value.isFinite())"—" else Engine.fmt(when(k){3->"%.6f";4->"%.3f";else->"%.4f"},value)
-                            Text(Focus.names[k]+"  "+number+" "+Focus.units[k],style=MaterialTheme.typography.labelSmall,color=tint[k])
+                            val share=if(k==3 && value.isFinite())s.share(index).takeUnless{it=="—"} else null
+                            Text(Focus.names[k]+"  "+number+" "+Focus.units[k]+(share?.let{" · $it"}.orEmpty()),style=MaterialTheme.typography.labelSmall,color=tint[k])
                         }
                     }
                 }

@@ -647,6 +647,7 @@ class HomeTest {
         }
         ui.onNodeWithText("Inspecting ·",substring=true).assertIsDisplayed()
         ui.onNodeWithText("Elapsed · ",substring=true).assertIsDisplayed()
+        ui.onNodeWithText("Energy  "+s.wh(300)+" · "+s.share(300)).assertIsDisplayed()
         capture("drag259")
         plot.assertHeightIsEqualTo(421.dp)
         plot.performTouchInput{up()}

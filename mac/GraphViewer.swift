@@ -746,7 +746,7 @@ struct GraphViewer:View {
     }
     private func tooltip(_ data:Traces,_ size:CGSize)->some View{
         let width=size.width
-        let w=min(250,max(110,floor(width/2)-16))
+        let w=min(data.config.visible.contains(3) ? 300:250,max(110,floor(width/2)-16))
         let x=file.count==1 ? width/2:cursorAnchor*width
         let height=48+25*Double(data.config.visible.count)
         let scale=min(1,size.height/height,width/w)
@@ -762,7 +762,8 @@ struct GraphViewer:View {
                 HStack(spacing:3){
                     Text(w<179 ? units[k]:channels[k]).font(.callout)
                     Spacer(minLength:1)
-                    Text(mark+metric(v,k)).fontWeight(.semibold)
+                    let suffix=k==3 ? (energyShare.map{" · "+$0} ?? ""):""
+                    Text(mark+metric(v,k)+suffix).fontWeight(.semibold)
                 }.frame(height:25).foregroundStyle(palette[k])
             }
         }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
@@ -901,17 +902,23 @@ struct GraphViewer:View {
             if !Task.isCancelled{overview=result}
         }
     }
-    private var readout:some View{
+    private var energyShare:String?{
         let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
+        guard sum>0,sum.isFinite,wh.isFinite else{return nil}
         let percent=100*wh/sum
         let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
+        return share+"%"
+    }
+    private var readout:some View{
+        let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
+        let share=energyShare
         let m=totals ?? file.total
         let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"      ")
         return VStack(alignment:.leading,spacing:3){
             HStack{
                 Text("Energy").foregroundStyle(pale)
                 Text(num(wh,6)+" Wh").font(.title3.bold()).foregroundStyle(.tint)
-                if sum>0 && wh.isFinite{Text(share+"% of total").font(.headline)}
+                if let share{Text(share+" of total").font(.headline)}
                 Spacer()
                 if let ref=reference{Text("Δ "+num(wh-file.at(ref,3),6)+" Wh")}
                 Button(reference==nil ? "Set reference":"Clear reference"){reference=reference==nil ? cursor:nil}
@@ -920,13 +927,13 @@ struct GraphViewer:View {
             // Native determinate progress animates independently of the cursor.
             // Reserve the track even when a sample has no energy value.
             GeometryReader{proxy in
-                if sum>0 && wh.isFinite{
+                if let share{
                     let fraction=min(1,max(0,wh/sum))
                     Capsule().fill(Color.secondary.opacity(0.22))
                         .overlay(alignment:.leading){
                             Capsule().fill(Color.mint).frame(width:proxy.size.width*fraction)
                         }
-                        .accessibilityLabel("Energy share").accessibilityValue(share+"%")
+                        .accessibilityLabel("Energy share").accessibilityValue(share)
                 }
             }.frame(height:7).transaction{$0.animation=nil;$0.disablesAnimations=true}
             HStack{
