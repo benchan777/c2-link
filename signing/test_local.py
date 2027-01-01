@@ -171,11 +171,14 @@ class LocalReleaseTests(unittest.TestCase):
             manifest = dict(tag='v3.1.0', commit='abc', apps=['android'], sums=local.digest(sums))
             (folder/'source.json').write_text(json.dumps(manifest))
             for mode in ('create', 'resume', 'staged'):
-                for fault in ('download', 'digest', 'target', 'extra', None):
+                for fault in ('download', 'digest', 'target', 'extra', 'missing', None):
+                    if mode!='staged' and fault in ('download','missing'): continue
+                    if mode=='create' and fault=='digest': continue
                     with self.subTest(mode=mode, fault=fault):
                         cleanup.reset_mock()
                         files = {path.name:path for path in (sums, apk)}
                         present = list(files)[:{'create':0,'resume':1,'staged':2}[mode]]
+                        if fault=='missing': present.pop()
                         calls = []
                         def remote(op, *args):
                             calls.append(op)
@@ -183,12 +186,9 @@ class LocalReleaseTests(unittest.TestCase):
                                 names = present + (['unknown'] if fault == 'extra' else [])
                                 return json.dumps(dict(isDraft=True, tagName=manifest['tag'],
                                     targetCommitish='wrong' if fault == 'target' else 'abc',
-                                    apiUrl='https://api.github.com/releases/123',
+                                    apiUrl='https://api.github.com/releases/123',url='draft-url',
                                     assets=[dict(name=name) for name in names]))
-                            if op == 'upload':
-                                name = args[-1].name
-                                self.assertNotIn(name, present)
-                                present.append(name)
+                            self.assertNotEqual(op, 'upload')
                             if op == 'download':
                                 for name in present:
                                     (Path(args[-1])/name).write_bytes(files[name].read_bytes())
@@ -210,27 +210,24 @@ class LocalReleaseTests(unittest.TestCase):
                                 with self.assertRaises(SystemExit):
                                     publish()
                                 self.assertNotIn('edit',calls)
-                                if fault in ('target','extra') or (fault=='digest' and mode=='resume'):
-                                    self.assertNotIn('upload',calls)
                                 cleanup.assert_not_called()
-                            else:
+                            elif mode=='staged':
                                 publish()
-                                self.assertEqual(calls.count('create'),int(mode=='create'))
-                                self.assertEqual(calls.count('upload'),{'create':2,'resume':1,'staged':0}[mode])
-                                self.assertEqual(calls[-2:],['download','edit'])
+                                self.assertEqual(calls,['view','download','edit'])
                                 cleanup.assert_called_once_with(folder,['android'],'v3.1.0')
+                            else:
+                                with patch('builtins.print') as log:
+                                    publish()
+                                self.assertEqual(calls, ['create','view'] if mode=='create' else ['view'])
+                                self.assertIn(str(apk),str(log.call_args_list))
+                                self.assertEqual(str(sums) in str(log.call_args_list),mode=='create')
+                                cleanup.assert_not_called()
 
-    def test_upload_credential_scope(self):
-        with patch.dict(local.os.environ, GH_TOKEN='normal', C2_RELEASE_TOKEN='upload-only'), \
-             patch.object(local.subprocess,'run') as run:
-            run.return_value.returncode = 1
-            run.return_value.stderr = 'HTTP 401: Bad credentials'
-            with self.assertRaisesRegex(SystemExit, 'C2_RELEASE_TOKEN'):
+    def test_browser_upload_only(self):
+        with patch.object(local,'output') as command:
+            with self.assertRaisesRegex(SystemExit, 'browser'):
                 local.gh('upload','v3.1.0','SHA256SUMS')
-            self.assertEqual(run.call_args.kwargs['env']['GH_TOKEN'],'upload-only')
-            self.assertEqual(local.os.environ['GH_TOKEN'],'normal')
-            self.assertNotIn('upload-only',str(run.call_args.args))
-
+            command.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -27,24 +27,8 @@ def output(*args):
 
 
 def gh(*args):
-    # Scope the optional vault credential to the upload child only. Git, builds,
-    # checks and normal API calls continue to use the existing account.
-    cmd = ['gh', 'release', *args, '--repo', REPO]
-    if args[0] != 'upload':
-        return output(*cmd)
-    env = os.environ.copy()
-    token = env.pop('C2_RELEASE_TOKEN', None)
-    if token:
-        env['GH_TOKEN'] = token
-    result = subprocess.run(cmd, cwd=ROOT, env=env, text=True, capture_output=True)
-    if result.returncode:
-        if '401' in result.stderr or '403' in result.stderr:
-            raise SystemExit('GitHub rejected the asset upload. Configure C2_RELEASE_TOKEN '
-                             'for api.github.com and uploads.github.com with repository Contents write, '
-                             'then use --resume. The draft is unpublished.')
-        raise SystemExit('Upload failed. Check the draft and retry with --resume. '
-                         'Existing assets are never overwritten.')
-    return result.stdout.strip()
+    require(args[0] != 'upload', 'Use the signed-in browser for release uploads.')
+    return output('gh', 'release', *args, '--repo', REPO)
 
 
 def require(ok, message):
@@ -266,7 +250,7 @@ def cleanup_release(folder, apps, tag):
 
 
 def check_draft(tag, commit, files, complete):
-    draft = json.loads(gh('view', tag, '--json', 'isDraft,tagName,targetCommitish,assets,apiUrl'))
+    draft = json.loads(gh('view', tag, '--json', 'isDraft,tagName,targetCommitish,assets,apiUrl,url'))
     expected = {p.name for p in files}
     names = [a['name'] for a in draft['assets']]
     require(draft['isDraft'] and draft['targetCommitish'] == commit and draft['tagName'] == tag
@@ -283,14 +267,18 @@ def check_digests(draft, files):
             {p.name: 'sha256:' + digest(p) for p in files}, 'Staged asset mismatch')
 
 
-def upload_missing(tag, commit, files):
+def browser_handoff(tag, commit, files, folder):
     draft = check_draft(tag, commit, files, complete=False)
     present = {a['name'] for a in draft['assets']}
     if present:
         check_digests(draft, [p for p in files if p.name in present])
+    print('Unpublished draft:', draft['url'])
+    print('In the signed-in browser, edit the draft and attach only these missing files:')
     for path in files:
         if path.name not in present:
-            gh('upload', tag, path)
+            print(path)
+    print('Save as draft. If sign-in or upload fails, pause and retry in the browser.')
+    print('After upload, verify and publish with:', 'python3 signing/local.py publish', folder, '--uploaded')
 
 
 def publish(folder, notes, commit, staged=False, resume=False):
@@ -317,7 +305,7 @@ def publish(folder, notes, commit, staged=False, resume=False):
             require(notes.is_file() and notes.read_text().strip(), 'Missing release notes')
             gh('create', tag, '--draft', '--target', commit, '--title', 'C2 Link '+tag[1:],
                '--notes-file', notes)
-        upload_missing(tag, commit, files)
+        return browser_handoff(tag, commit, files, folder)
     draft = check_draft(tag, commit, files, complete=True)
     with tempfile.TemporaryDirectory() as tmp:
         gh('download', tag, '--dir', tmp)
@@ -349,9 +337,9 @@ def main():
     command = sub.add_parser('publish')
     command.add_argument('folder', type=Path)
     mode = command.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--notes', type=Path)
-    mode.add_argument('--resume', action='store_true', help='Upload missing files to an existing draft')
-    mode.add_argument('--staged', action='store_true', help='Publish an existing verified stage.yml draft')
+    mode.add_argument('--notes', type=Path, help='Create a draft and list files for browser upload')
+    mode.add_argument('--resume', action='store_true', help='Verify existing assets and list missing files for browser upload')
+    mode.add_argument('--uploaded', '--staged', dest='staged', action='store_true', help='Verify browser uploads and publish')
     args = parser.parse_args()
     commit = revision()
     if args.command == 'publish':

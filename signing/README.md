@@ -104,36 +104,28 @@ This is local only. It verifies cache hashes, signing identities, app versions, 
 
 ## Publish only when requested
 
-Push the verified commit to main. Keep release notes outside the checkout or commit them before preparing. The following command creates a GitHub draft, downloads and compares each asset and publishes only after all checks pass.
+Use the authenticated shared browser for every C2 Link release upload. Never use GitHub Actions as a fallback. If the browser is unavailable or sign-in expires, keep the draft unpublished and ask the owner to sign in directly when browser access is available. Never request a password or personal access token in chat.
+
+Push the verified source commit to main. Create the draft with the original preparation folder and release notes.
 
 ```sh
 python3 signing/local.py publish ../private-215 --notes ../notes.md
 ```
 
-Direct upload is the default. GitHub CLI needs repository Contents read and write access for both `api.github.com` and `uploads.github.com`. If the workspace account can create a draft but the upload host returns 401, configure a personal HTTP secret named `C2_RELEASE_TOKEN` for those two domains. Use a short-lived fine-grained GitHub token scoped to this repository with Contents read and write. Keep credentials out of files, shell history and chat. The publisher uses this override only for the upload subprocess. Normal GitHub CLI authentication remains in effect for all other calls.
-
-A failed upload or comparison leaves a draft. After fixing access, resume using the original preparation folder.
+Open the printed GitHub draft in the shared browser. Choose Edit and attach only the listed signed packages and SHA256SUMS. Save as draft. Keep private files, signing material, TAG and .idsig files out of the upload. For interrupted uploads, verify existing files and list missing ones with the following command.
 
 ```sh
 python3 signing/local.py publish ../private-215 --resume
 ```
 
-Resume verifies the draft tag, target commit and existing asset digests before uploading missing files. It never overwrites existing assets. Stop and inspect mismatches. An existing tag blocks publication. Every path compares the SHA-256 hashes of all downloaded files with their local originals and checks the GitHub asset digests before publishing. Test the local tooling with `python3 signing/test_local.py`, which simulates GitHub writes.
+After browser upload, verify and publish locally.
 
-GitHub Actions is an optional fallback. For an empty draft, stage only the signed packages, TAG and SHA256SUMS as described below. Run stage.yml on the signed upload branch and wait for success. Never run a direct upload and a staging job against the same draft at the same time.
+```sh
+python3 signing/local.py publish ../private-215 --uploaded
+```
+
+The publisher checks the draft tag, commit and exact file list, downloads all assets, compares their SHA-256 hashes with the local originals and verifies GitHub digests before publication. Stop on any mismatch. Test the publisher with `python3 signing/test_local.py` using simulated GitHub writes.
 
 ## Cleanup after publication
 
-Use the local publisher for the final step of every release. For a draft already uploaded by the signed asset workflow, wait for stage.yml to finish successfully and use the original preparation folder. For example, for a future release run
-
-```sh
-python3 signing/local.py publish ../private-247 --staged
-```
-
-This verifies the draft commit and GitHub asset digests against the signed files before publication. Both publication paths check the remote tag before removing generated outputs and signing copies for the released platforms. Run only one build or publish operation at a time. Keep the preparation folder dedicated to the release. Copy any test screenshots or reports you need before publishing.
-
-The publisher keeps signed packages, manifests, the private build cache (including Android mappings), per-platform KM003C checkouts, Cargo targets, Kotlin caches, SDKs and compiler caches. It removes only a clean upload worktree with the matching branch and packages/TAG. When staging, copy only the signed ZIP or APK, SHA256SUMS and TAG. Leave .idsig files in the preparation folder. Modified worktrees and Git branches are retained. Direct GitHub publication bypasses local cleanup.
-
-## Optional Ubuntu workflows
-
-All workflows are manual or reusable. The Mac workflow only runs portable checks on Ubuntu. It never receives an Apple SDK or produces a Mac package. The Release builds workflow stages Android only. Use the local commands above for Mac or combined builds. The legacy signed-asset workflow still requires a signed upload branch and an existing draft.
+After checking the published tag, the publisher removes reproducible outputs. It keeps signed packages, manifests, the private build cache, SDKs and compiler caches. Run only one build or publish operation at a time. Copy any test screenshots or reports you need before publishing.
