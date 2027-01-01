@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.layer.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -172,7 +173,50 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
 }
 
-@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={},markers:List<Int> = emptyList(),onMarker:(Int)->Unit={}){
+// Use the same physical plot bounds as the cursor. Keep the overlay out of layout
+// sizing and shrink it as a unit when the plot is short or many traces are enabled.
+@Composable private fun BoxScope.InspectionTooltip(s:Series,index:Int,mask:Int,area:PlotArea,fraction:Float,tint:List<Color>){
+    val shape=RoundedCornerShape(10.dp)
+    val style=MaterialTheme.typography.labelMedium.copy(fontFeatureSettings="tnum",letterSpacing=0.sp)
+    val gap=with(LocalDensity.current){6.dp.roundToPx()}
+    val available=(area.span.roundToInt()-2*gap).coerceAtLeast(1)
+    val cursor=(area.span*fraction).roundToInt()-gap
+    val room=(max(cursor,available-cursor)-gap).coerceAtLeast(1)
+    val compact=room<with(LocalDensity.current){188.sp.roundToPx()}
+    Column(Modifier.matchParentSize().layout{measurable,constraints->
+        val width=room.coerceIn(148.sp.roundToPx(),if(mask and 8!=0)212.sp.roundToPx() else 166.sp.roundToPx())
+        val box=measurable.measure(Constraints.fixedWidth(width))
+        val scale=minOf(1f,room.toFloat()/width,(area.bottom-area.top-2*gap).coerceAtLeast(1f)/box.height)
+        val x=area.left.roundToInt()+gap+tooltipLeft(available,ceil(width*scale).toInt(),cursor,gap)
+        layout(constraints.maxWidth,constraints.maxHeight){
+            box.placeWithLayer(x,area.top.roundToInt()+gap){
+                transformOrigin=TransformOrigin(0f,0f)
+                scaleX=scale
+                scaleY=scale
+            }
+        }
+    }.background(LocalPalette.current.window.copy(alpha=.97f),shape).border(1.dp,mesh,shape).padding(7.dp)){
+        @Composable fun line(label:String,value:String,color:Color,share:String?=null){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                if(label.isNotEmpty()){
+                    Text(label,style=style,color=color)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Reading(value,Modifier.weight(1f),style,color)
+                if(share!=null)Text(" · "+share,style=style,color=color,fontWeight=FontWeight.Bold)
+            }
+        }
+        line("Elapsed",time(s.raw(index)),pale)
+        for(k in 0..5)if(mask and (1 shl k)!=0){
+            val value=s.value(index,k)
+            val number=if(!value.isFinite())"—" else Engine.fmt(when(k){3->"%.6f";4->"%.3f";else->"%.4f"},value)
+            val share=if(k==3 && value.isFinite())s.share(index).takeUnless{it=="—"} else null
+            line(if(compact && share!=null)"" else Focus.names[k],number+" "+Focus.units[k],tint[k],share)
+        }
+    }
+}
+
+@Composable private fun Chart(data:Series,window:Window,index:Int,ref:Int,mask:Int,style:Int,pins:DoubleArray,stack:Boolean,smooth:Boolean,nav:Boolean,height:Dp,noticeHeight:(Int)->Unit={},fit:(Boolean)->Unit,move:(Int,Window)->Unit,inspect:(Boolean)->Unit={},showTooltip:Boolean=false,markers:List<Int> = emptyList(),onMarker:(Int)->Unit={}){
     val theme=LocalPalette.current
     val night=theme.window
     val panel=theme.raised
@@ -204,6 +248,7 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
     }
     val area by rememberUpdatedState(model?.area)
     val updatedData by rememberUpdatedState(data)
+    Box {
     Canvas(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(6.dp)).background(if(nav)panel else night)
         .semantics{contentDescription=if(nav)"Recording timeline" else "Measurement plot"}
         .onSizeChanged{size=it}
@@ -344,6 +389,11 @@ private class Render(val data:Series,val frame:Focus.Frame,val lanes:Boolean,val
                 }
             }
         }
+    }
+    if(showTooltip)model?.let{render->
+        val fraction=if(data.size==1).5 else (data.time(index)-render.frame.left)/render.frame.span
+        InspectionTooltip(data,index,mask,render.area,fraction.toFloat(),tint)
+    }
     }
     if(!nav)Box(Modifier.onSizeChanged{noticeHeight(it.height)}){model?.frame?.let{f->
         if(!f.present){
@@ -495,7 +545,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                 }
                 items(changes.sortedByDescending{it==focus}){i->
                     HorizontalDivider()
-                    Text(time(raw.raw(i))+" · Sample "+(i+1),fontWeight=FontWeight.Bold)
+                    Text(time(raw.raw(i))+" · Sample %,d".format(i+1),fontWeight=FontWeight.Bold)
                     val probable=i in uncertain && diagnostics?.rollover(i)==true
                     if(i in uncertain)Text(if(probable)"Probable counter rollover" else "Uncertain counter change",color=currentInk())
                     Text(Engine.fmt("Voltage · %.3f V → %.3f V",raw.value(i-1,0),raw.value(i,0)))
@@ -767,7 +817,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
                             Reading(Focus.names[k],Modifier.weight(1f),MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold),ink,androidx.compose.ui.text.style.TextAlign.Start)
                         }
                         Spacer(Modifier.height(if(compact)1.dp else 5.dp))
-                        val valueInk=if(on && (theme==MeterPalette.Contrast || k==2 && theme!=MeterPalette.Original)) theme.text else ink
+                        val valueInk=if(!on)Color(0xffdfe7f1) else if(theme==MeterPalette.Contrast || k==2 && theme!=MeterPalette.Original) theme.text else ink
                         val v=s.value(index,k)
                         val number=if(!v.isFinite())"—" else if(v==0.0)"0" else Engine.fmt(listOf("%.4f","%.4f","%.4f","%.6f","%.3f","%.4f")[k],v)
                         Row(verticalAlignment=Alignment.CenterVertically){
@@ -783,7 +833,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f).padding(start=6.dp)){
                 Reading("$status · $sampleTime",Modifier.fillMaxWidth().height(25.dp),MaterialTheme.typography.titleSmall.copy(fontWeight=FontWeight.SemiBold),MaterialTheme.colorScheme.primary,androidx.compose.ui.text.style.TextAlign.Start)
-                Reading("Sample "+(index+1)+" of "+s.size,Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,guide,androidx.compose.ui.text.style.TextAlign.Start)
+                Reading("Sample %,d of %,d".format(index+1,s.size),Modifier.fillMaxWidth(),MaterialTheme.typography.labelSmall,guide,androidx.compose.ui.text.style.TextAlign.Start)
             }
             var menu by remember{mutableStateOf(false)}
             Box{
@@ -818,25 +868,8 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
         val minimum=if(stack)(mask.countOneBits()*100).dp else if(compact)108.dp else 160.dp
         val height=(viewport-reserved).coerceAtLeast(minimum)
         Column(Modifier.fillMaxWidth().drawWithContent{layer.record{this@drawWithContent.drawContent()};drawLayer(layer)}.background(MaterialTheme.colorScheme.surface)){
-            Box{
-                Column{
-                    Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},{empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it})
-                }
-                if(touching){
-                    val leftSide=s.time(index)-left<span/2
-                    Column(Modifier.align(if(leftSide)Alignment.TopEnd else Alignment.TopStart)
-                        .padding(8.dp).widthIn(max=if(mask and 8!=0)184.dp else 170.dp).background(night.copy(alpha=.96f),RoundedCornerShape(10.dp))
-                        .border(1.dp,mesh,RoundedCornerShape(10.dp)).padding(8.dp)){
-                        Text("Elapsed · "+time(s.raw(index)),style=MaterialTheme.typography.labelSmall,color=guide)
-                        for(k in 0..5)if(mask and (1 shl k)!=0){
-                            val value=s.value(index,k)
-                            val number=if(!value.isFinite())"—" else Engine.fmt(when(k){3->"%.6f";4->"%.3f";else->"%.4f"},value)
-                            val share=if(k==3 && value.isFinite())s.share(index).takeUnless{it=="—"} else null
-                            Text(Focus.names[k]+"  "+number+" "+Focus.units[k]+(share?.let{" · $it"}.orEmpty()),style=MaterialTheme.typography.labelSmall,color=tint[k])
-                        }
-                    }
-                }
-            }
+            Chart(s,w,index,ref,mask,mode,pins,stack,smooth,false,height,{noticePx=it},
+                {empty->if(empty){preset(4);zoom(0.0)}else mode=1},::move,inspect={touching=it},showTooltip=touching)
             Column(Modifier.fillMaxWidth().onSizeChanged{footerPx=it.height}){
                 Chart(s,w,index,ref,mask,Focus.NAV,navPins,false,false,true,if(compact)40.dp else 64.dp,fit={},move=::move,
                     markers=if(showMarks)markers else emptyList(),onMarker={step(it);marker=it})
@@ -943,7 +976,7 @@ internal fun possibleConversion(whDrop:Double,mahDrop:Double):Boolean =
     val values=listOf(
         s.wh(last),
         if(s.finalMicroAh>=0)Engine.fmt("%.3f mAh",s.finalMicroAh/1000.0) else "—",
-        if(active>0 && energy.isFinite())Engine.fmt("%.3f W avg",energy*3600000/active) else "—",
+        if(active>0 && energy.isFinite())Engine.fmt("%.3f W active avg",energy*3600000/active) else "—",
         if(s.maxPower.isFinite())Engine.fmt("%.3f W peak",s.maxPower) else "—")
     Column(Modifier.fillMaxWidth().heightIn(min=44.dp).padding(horizontal=4.dp),verticalArrangement=Arrangement.Center){
         Text("Full session · "+shortDuration(s.sourceEnd-s.raw(0)),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

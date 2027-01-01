@@ -597,7 +597,7 @@ struct MonitorPage:View{
             }
             HStack{
                 summary("Energy",flag(6) ? value(energy,6,"Wh"):"—",Ink.energy)
-                summary("Average power",duration>0 ? value(3600*energy/duration,3,"W"):"—",readingInk).help("Time-weighted over active readings")
+                summary("Active avg power",duration>0 ? value(3600*energy/duration,3,"W"):"—",readingInk).help("Time-weighted over active readings")
                 summary("Peak power",value(c2metric(3,2),3,"W"),Ink.loss)
                 summary("Coverage",value(c2metric(7,4),2,"%"),c2metric(7,5)>0 ? Ink.loss:Ink.efficiency)
             }
@@ -632,7 +632,7 @@ struct MonitorPage:View{
             GridRow{
                 Text("Measurement").gridColumnAlignment(.leading)
                 Text("Minimum")
-                Text("Average").help("Arithmetic mean of recorded samples")
+                Text("Sample mean").help("Arithmetic mean of recorded samples")
                 Text("Maximum")
             }.foregroundStyle(TileInk.secondary)
             Divider()

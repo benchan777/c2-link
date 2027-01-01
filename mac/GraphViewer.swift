@@ -425,7 +425,7 @@ struct GraphViewer:View {
         let boundary=CounterNotice.conversion(wh,mah)
         return VStack(alignment:.leading,spacing:5){
             HStack{
-                Text(clockText(raw.at(i,7))+" · Sample "+String(i+1)).bold()
+                Text(clockText(raw.at(i,7))+" · Sample "+(i+1).formatted()).bold()
                 Spacer()
                 Button("Go to sample"){showCounters=false;choose(i)}
             }
@@ -564,7 +564,7 @@ struct GraphViewer:View {
                                     Text(units[k]).font(.system(size:max(10,size*0.65),weight:.medium)).fixedSize()
                                 }
                             }
-                                .foregroundStyle(on ? Color.white:Midnight.rgb(0xCBD5E1))
+                                .foregroundStyle(on ? Color.white:Midnight.rgb(0xDFE7F1))
                                 .lineLimit(1).minimumScaleFactor(0.4)
                         }.padding(.horizontal,narrow ? 8:12).frame(width:g.size.width,height:61,alignment:.leading)
                     }.frame(height:61).background(panel,in:RoundedRectangle(cornerRadius:12))
@@ -662,12 +662,12 @@ struct GraphViewer:View {
     }
     private var sampleStamp:some View{
         let status = following ? "Live" : hover == nil && drag == nil ? "Selected" : "Inspecting"
-        let count = String(file.count)
+        let count = file.count.formatted()
         let time = clockText(file.at(cursor,7))
         // Keep the ViewThatFits breakpoint independent of the cursor.
         return Text("Inspecting   000:00:00.000   ·   Sample "+count+" of "+count)
             .hidden().overlay(alignment:.leading){
-                Text(status+"   "+time+"   ·   Sample "+String(cursor+1)+" of "+count)
+                Text(status+"   "+time+"   ·   Sample "+(cursor+1).formatted()+" of "+count)
                     .lineLimit(1).minimumScaleFactor(0.65)
             }.font(.system(size:14,weight:.semibold).monospacedDigit())
     }
@@ -753,20 +753,26 @@ struct GraphViewer:View {
         let box=CGSize(width:w*scale,height:height*scale)
         let origin=tooltipOrigin(plot:size,box:box,cursor:x)
         return VStack(alignment:.leading,spacing:0){
-            Text("Elapsed   "+clockText(file.at(cursor,7))).fontWeight(.medium).frame(height:33)
+            HStack{
+                Text("Elapsed")
+                Spacer(minLength:1)
+                Text(clockText(file.at(cursor,7))).fontWeight(.medium)
+            }.frame(height:33)
             Divider().padding(.bottom,4)
             ForEach(data.config.visible,id:\.self){k in
                 let v=file.at(cursor,k)
                 let a=data.axes[k]
                 let mark=mode != 0 ? "":v<a.low ? "↓ ":v>a.high ? "↑ ":""
                 HStack(spacing:3){
-                    Text(w<179 ? units[k]:channels[k]).font(.callout)
+                    Text(w<205 ? units[k]:channels[k])
                     Spacer(minLength:1)
-                    let suffix=k==3 ? (energyShare.map{" · "+$0} ?? ""):""
-                    Text(mark+metric(v,k)+suffix).fontWeight(.semibold)
+                    Text(mark+metric(v,k)).fontWeight(.semibold)
+                    if k==3,let share=energyShare{
+                        Text("· "+share).fontWeight(.bold)
+                    }
                 }.frame(height:25).foregroundStyle(palette[k])
             }
-        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        }.font(.system(size:14)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
         .padding(.horizontal,12).padding(.bottom,9).frame(width:w)
         .background(Midnight.rgb(0x080E16).opacity(reduced || contrast == .increased ? 1:0.94),in:RoundedRectangle(cornerRadius:14))
         .overlay(RoundedRectangle(cornerRadius:14).stroke(contrast == .increased ? pale:Midnight.rgb(0x475363)))
@@ -819,7 +825,7 @@ struct GraphViewer:View {
     private func eventLabel(_ i:Int)->String{
         let kind=diagnostics?.rollover(i)==true ? "Probable counter rollover" :
             uncertain.contains(i) ? "Uncertain counter change":"Counter event"
-        return kind+" · "+clockText(file.at(i,7))+" · Sample "+String(i+1)
+        return kind+" · "+clockText(file.at(i,7))+" · Sample "+(i+1).formatted()
     }
     private func strip(_ width:Double,_ height:Double)->some View{
         let w=range.span*width/file.duration
@@ -913,7 +919,7 @@ struct GraphViewer:View {
         let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
         let share=energyShare
         let m=totals ?? file.total
-        let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W avg",num(m.peak)+" W peak"].joined(separator:"      ")
+        let summary=[num(m.wh,6)+" Wh",num(m.mah,3)+" mAh",num(m.avg)+" W sample avg",num(m.peak)+" W peak"].joined(separator:"      ")
         return VStack(alignment:.leading,spacing:3){
             HStack{
                 Text("Energy").foregroundStyle(pale)
@@ -931,7 +937,7 @@ struct GraphViewer:View {
                     let fraction=min(1,max(0,wh/sum))
                     Capsule().fill(Color.secondary.opacity(0.22))
                         .overlay(alignment:.leading){
-                            Capsule().fill(Color.mint).frame(width:proxy.size.width*fraction)
+                            Capsule().fill(Ink.energy).frame(width:proxy.size.width*fraction)
                         }
                         .accessibilityLabel("Energy share").accessibilityValue(share)
                 }
@@ -969,7 +975,7 @@ struct GraphViewer:View {
             HStack{
                 Image(systemName:"chart.xyaxis.line").foregroundStyle(actionInk)
                 VStack(alignment:.leading,spacing:1){
-                    Text(String(file.count)+" samples · "+durationLabel(Int((file.duration/1000).rounded()))).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
+                    Text(file.count.formatted()+" samples · "+durationLabel(Int((file.duration/1000).rounded()))).font(.system(size:15,weight:.semibold)).lineLimit(1).truncationMode(.middle).help(file.title)
                     if !subtitle.isEmpty{Text(subtitle).font(.system(size:12)).foregroundStyle(pale).lineLimit(1).help(subtitle)}
                 }.frame(minWidth:165,alignment:.leading)
                 if let original,let counterNotice{

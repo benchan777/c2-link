@@ -341,7 +341,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     }
   }
   val inspecting=inGap||anchor!=null||selected!=null||zoom!=1.0
-  Row(full.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+  Row(full.heightIn(min=if(!follows&&!inspecting)22.dp else 48.dp),verticalAlignment=Alignment.CenterVertically){
    Small(if(inGap||selected!=null)"Drag to inspect" else "Pinch to zoom · drag to inspect",Modifier.weight(1f))
    if(inspecting)TextButton({follow();if(!follows&&range!=0)chooseWindow(0)}){
     Text(when{follows->"Return to live";zoom!=1.0->"Reset zoom";else->"Fit all"})
@@ -362,6 +362,12 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
  var sampling by rememberSaveable{mutableStateOf(prefs?.getBoolean("showSampling",false)?:false)}
  val last=points.lastOrNull()
  val elapsed=last?.t?:0L
+ @Composable fun samplingRow(){
+  Line{
+   cell("Samples","%,d".format(count))
+   cell("Overall rate",if(elapsed>0)Engine.fmt("%.2f SPS",(count-1)*1000.0/elapsed) else "—")
+  }
+ }
  val wh=last?.v?.get(3)?:0.0
  val mah=last?.v?.get(4)?:0.0
  if(prefs!=null){
@@ -392,7 +398,7 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
   }
   Line{
    cell("Energy",formatValue(wh,3),energyInk())
-   cell("Average power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
+   cell("Active avg power",if(active>0)formatValue(wh*3600000/active,2) else "—",outputInk())
    cell("Peak power",if(count>0)formatValue(peak,2) else "—",outputInk())
   }
   HorizontalDivider()
@@ -407,15 +413,15 @@ private fun formatValue(x:Double,k:Int)=if(x==0.0)"0 "+units[k] else if(x.isFini
     cell("Estimated energy","None")
     IconButton({explain=!explain}){Icon(Icons.Default.Info,"About timing and coverage",Modifier.size(18.dp))}
   }
-  if(explain)Small("Coverage is active time divided by elapsed time. Gaps add no energy or charge. C2 Link does not estimate missing readings, so the recorded total may be lower than the actual energy used.")
+  if(prefs==null)samplingRow()
+  if(explain)Small("Active average power is energy divided by active time. Coverage is active time divided by elapsed time. Gaps add no energy or charge. C2 Link does not estimate missing readings, so the recorded total may be lower than the actual energy used.")
  }
- Disclosure("Sampling",sampling){sampling=!sampling;prefs?.edit()?.putBoolean("showSampling",sampling)?.apply()}
- if(sampling)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
-  Line{
-   cell("Samples",count.toString())
-   cell("Overall rate",if(elapsed>0)Engine.fmt("%.2f SPS",(count-1)*1000.0/elapsed) else "—")
+ if(prefs!=null){
+  Disclosure("Sampling",sampling){sampling=!sampling;prefs.edit().putBoolean("showSampling",sampling).apply()}
+  if(sampling)Panel(MaterialTheme.colorScheme.surfaceContainerHigh){
+   samplingRow()
+   samplingDetails()
   }
-  samplingDetails()
  }
  var advanced by rememberSaveable{mutableStateOf(prefs?.getBoolean("showElectrical",false)?:false)}
  Disclosure("Advanced electrical statistics",advanced){
@@ -449,16 +455,17 @@ internal fun axisTick(metric:Int,value:Double,extent:Double):String{
 }
 
 @Composable internal fun ElectricalTable(stats:List<List<String>>){
+ Small("Mean is the arithmetic average of the samples.")
  val colors=listOf(voltageInk(),currentInk(),outputInk())
  val scroll=rememberScrollState()
  Column(Modifier.horizontalScroll(scroll)){
    @Composable fun cells(label:String,values:List<String>,color:Color){
      Row(Modifier.padding(vertical=4.dp)){
        Text(label,Modifier.width(scaled(96)),style=MaterialTheme.typography.labelLarge,color=color)
-       values.forEach{Text(it,Modifier.width(scaled(72)),textAlign=TextAlign.End,style=MaterialTheme.typography.labelLarge)}
+       values.forEach{Reading(it,Modifier.width(scaled(74)).padding(start=4.dp),MaterialTheme.typography.labelLarge,align=TextAlign.End)}
      }
    }
-   cells("Measure",listOf("Min","Avg","Max"),MaterialTheme.colorScheme.onSurfaceVariant)
+   cells("Measure",listOf("Min","Mean","Max"),MaterialTheme.colorScheme.onSurfaceVariant)
    stats.forEachIndexed{i,row->cells(metrics[i]+" ("+units[i]+")",row,colors[i])}
  }
 }

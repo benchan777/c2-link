@@ -883,7 +883,7 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
                         tint=when{synced->voltageInk();failed->c.error;active->c.onSurfaceVariant;else->currentInk()})
                     Spacer(Modifier.width(5.dp))
                 }
-                if(active)timestamp() else Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold),maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if(active)timestamp() else Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium.copy(fontSize=15.sp,fontWeight=FontWeight.SemiBold),maxLines=if(open)4 else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if(!active&&!selecting)Icon(if(open)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,Modifier.size(16.dp))
               }
               if(!active)timestamp()
@@ -895,7 +895,7 @@ private fun entry(h:Home,f:File,refresh:Boolean=false):Entry {
               }
               if(!active&&Synology.target!=null&&e.bytes>MAX_SYNC_BYTES)Small("Local only · over 16 MiB")
             }
-            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.width((LocalConfiguration.current.screenWidthDp*.23f).coerceIn(80f,150f).dp).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=6.dp,end=12.dp,top=6.dp,bottom=6.dp))
+            if(!selecting && LocalConfiguration.current.screenWidthDp>=350 && LocalDensity.current.fontScale<=1.15f && e.trace.size>1)Spark(e,a,power,blue,Modifier.width((LocalConfiguration.current.screenWidthDp*.19f).coerceIn(68f,150f).dp).height(48.dp).semantics{contentDescription="Inspect graph"}.combinedClickable(onClickLabel="Inspect graph",onClick={h.routes.graph(f)},onLongClick={if(active)rename(f) else{selecting=true;toggle()}}).padding(start=4.dp,end=7.dp,top=6.dp,bottom=6.dp))
             Column(Modifier.widthIn(min=scaled(if(open||latest!=null)98 else 78)),horizontalAlignment=Alignment.End){
               Text(if(latest!=null)Engine.fmt("%.6f Wh",latest.v[3]) else if(e.wh.isFinite())Engine.fmt(if(open)"%.6f Wh" else "%.3f Wh",e.wh) else "— Wh",style=MaterialTheme.typography.labelLarge,color=metricInk(energyInk()))
               Row(verticalAlignment=Alignment.CenterVertically){
@@ -1222,7 +1222,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
            HorizontalDivider()
            Small("Duration");Text(Engine.duration(e.duration))
            Small("Energy");Text(Engine.fmt("%.6f Wh",e.wh))
-           Small("Average power");Text(if(e.activeMs>0)Engine.fmt("%.3f W",e.wh*3600000/e.activeMs) else "—")
+           Small("Active avg power");Text(if(e.activeMs>0)Engine.fmt("%.3f W",e.wh*3600000/e.activeMs) else "—")
            Small("Peak power");Text(Engine.fmt("%.3f W",e.high))
            Small(Engine.fmt("%.3f mAh",e.mah))
            HorizontalDivider()
@@ -1288,7 +1288,7 @@ internal fun previewWatts(trace:List<PreviewPoint>,fraction:Float):Float?{
      plan?.let{p->
        Text("Chronological order")
        p.parts.forEach{Small(fmt.format(java.util.Date(it.start))+" · "+items.first{row->row.file==it.file}.name)}
-       Text(Engine.duration(p.elapsed)+" · "+p.rows+" samples")
+       Text(Engine.duration(p.elapsed)+" · %,d samples".format(p.rows))
        Text(p.wh.toPlainString()+" Wh · "+p.ah.movePointRight(3).toPlainString()+" mAh")
      }
     }

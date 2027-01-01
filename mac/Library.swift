@@ -171,7 +171,7 @@ struct Comparison:View {
                                 Button("Open full graph"){desk.showRecording(r.id,title:title(r))}
                             }
                             Text(r.displayedDate+" · "+durationLabel(Int(r.seconds)))
-                            Text(num(r.energy,6)+" Wh · "+(r.averageWatts.map{num($0,3)+" W avg"} ?? "— W avg")+" · "+num(r.peak,3)+" W peak")
+                            Text(num(r.energy,6)+" Wh · "+(r.averageWatts.map{num($0,3)+" W sample avg"} ?? "— W sample avg")+" · "+num(r.peak,3)+" W peak")
                             Text(position.map{reading(r,$0)} ?? " ").foregroundStyle(colors[i%colors.count])
                         }.frame(width:322,alignment:.leading).monospacedDigit()
                     }
@@ -243,10 +243,14 @@ struct SessionPreview:View {
                 Text("Session totals").font(.headline).foregroundStyle(headingInk)
                 HStack{
                     metric("Energy",num(r.energy,6)+" Wh",Ink.energy)
-                    metric("Average power",r.averageWatts.map{number($0,3)+" W"} ?? "—",readingInk)
+                    metric("Sample avg power",r.averageWatts.map{number($0,3)+" W"} ?? "—",readingInk)
                         .help("Average across all saved power samples")
                     metric("Peak power",num(r.peak,3)+" W",Ink.loss)
                     metric("Elapsed",clockText(r.seconds*1000),.primary)
+                }
+                HStack{
+                    metric("Samples",r.samples.formatted(),.primary)
+                    if r.seconds>0{metric("Overall rate",num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS",readingInk)}
                 }
             }.card(verticalPadding:10)
             VStack(spacing:8){
@@ -306,19 +310,13 @@ struct SessionPreview:View {
                 .help("Hover to inspect · Click to hold or release · Double-click for all")
                 if domain != viewport.full{overview}
             }.card(verticalPadding:10)
-            DisclosureGroup("Sampling"){
-                HStack{
-                    metric("Samples",r.samples.formatted(),.primary)
-                    if r.seconds>0{metric("Overall rate",num(Double(max(0,r.samples-1))/r.seconds,2)+" SPS",readingInk)}
-                }.padding(.top,6)
-            }.tint(actionInk).card(verticalPadding:9)
             if let stats=r.electrical,stats.count==3,stats[2].count==r.samples{
                 DisclosureGroup("Advanced electrical statistics"){
                     Grid(alignment:.trailing,horizontalSpacing:24,verticalSpacing:8){
                         GridRow{
                             Text("Measurement").gridColumnAlignment(.leading)
                             Text("Minimum")
-                            Text("Average").help("Arithmetic mean of saved readings")
+                            Text("Sample mean").help("Arithmetic mean of saved readings")
                             Text("Maximum")
                         }.foregroundStyle(TileInk.secondary)
                         Divider()
@@ -808,7 +806,7 @@ struct Library:View {
                 Button("Save name",systemImage:"checkmark"){commit()}.buttonStyle(.borderedProminent).labelStyle(.iconOnly)
                 Button("Cancel",systemImage:"xmark"){editing=nil}.labelStyle(.iconOnly)
             }else{
-                Text(Recording.cardTitle(dictionary(labels)[r.id],generated:r.name,origin:r.origin)).font(.headline).lineLimit(1).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
+                Text(Recording.cardTitle(dictionary(labels)[r.id],generated:r.name,origin:r.origin)).font(.headline).lineLimit(2).help(title(r)==r.name ? r.name:title(r)+" · "+r.name)
                 Button("Rename",systemImage:"pencil"){rename(r)}.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(TileInk.secondary)
             }
             if !(dictionary(notes)[r.id] ?? "").isEmpty{Image(systemName:"note.text").help("Has notes")}
