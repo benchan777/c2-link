@@ -100,3 +100,34 @@ func comparisonTick(_ milliseconds:Double,step:Double)->String {
 func deltaSign(_ value:Double)->String {
     value>0 ? "+":value<0 ? "−":""
 }
+
+// Walk distinct coordinates, including irregular sample spacing and energy plateaus.
+func adjacentCoordinate(count:Int,position:Double,forward:Bool,at:(Int)->Double)->Double? {
+    var lo=0,hi=count
+    while lo<hi {
+        let m=(lo+hi)/2
+        let x=at(m)
+        if x<position || (forward && x==position){lo=m+1}else{hi=m}
+    }
+    let n=forward ? lo:lo-1
+    guard n>=0,n<count else{return nil}
+    let x=at(n)
+    return (0...1).contains(x) ? x:nil
+}
+
+func comparisonTipOrigin(plot:CGSize,box:CGSize,cursor:Double,ends:[Double],points:[CGPoint])->CGPoint{
+    let right=max(0,plot.width-box.width),bottom=max(0,plot.height-box.height)
+    let xs=[min(right,cursor+12),max(0,cursor-12-box.width),0,right]
+    var best=CGPoint.zero,cost=Double.infinity
+    for x in xs {
+        for y in [min(8,bottom),max(0,bottom-8)] {
+            let rect=CGRect(origin:CGPoint(x:x,y:y),size:box).insetBy(dx:-4,dy:-4)
+            var score=abs(rect.midX-cursor)/max(1,plot.width)
+            if rect.minX<=cursor && cursor<=rect.maxX{score+=10000}
+            for end in ends where rect.minX<=end && end<=rect.maxX{score+=1000}
+            for p in points where rect.contains(p){score+=1}
+            if score<cost{cost=score;best=CGPoint(x:x,y:y)}
+        }
+    }
+    return best
+}

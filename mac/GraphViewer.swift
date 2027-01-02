@@ -1168,6 +1168,9 @@ private struct PairDrawing {
 struct CSVComparison:View {
     @State private var files:[Snapshot]
     let done:()->Void
+    @State private var stacked=false
+    @State private var pinned=false
+    @FocusState private var plotFocused:Bool
     @State private var bits=4
     @State private var custom=4
     @State private var energyReady=false
@@ -1223,17 +1226,17 @@ struct CSVComparison:View {
         }
         return PairDrawing(req,pair)
     }
-    private func index(_ i:Int,_ fraction:Double)->Int?{
+    private func index(_ i:Int,_ fraction:Double,_ timeline:ComparisonTimeline?=nil)->Int?{
         let file=files[i]
         if alignment == .energy {
             guard energyReady else{return nil}
             let n=c2energyIndex(file.ptr,fraction)
             return n<0 ? nil:Int(n)
         }
-        guard let t=times[i].time(fraction) else{return nil}
+        guard let t=(timeline ?? times[i]).time(fraction) else{return nil}
         let n=file.nearest(t), stamp=file.at(n,6)
         let right=stamp<t ? n+1:n
-        if stamp != t && right<file.count && c2splitBefore(file.ptr,Int32(right)) != 0{return nil}
+        if abs(stamp-t)>0.000001 && right<file.count && c2splitBefore(file.ptr,Int32(right)) != 0{return nil}
         return n
     }
     private func value(_ i:Int,_ k:Int)->Double{
@@ -1264,14 +1267,32 @@ struct CSVComparison:View {
             reset()
         }
     }
-    private func reset(){range=ComparisonWindow();position=0;hover=nil;drag=nil}
+    private func reset(){pinned=false;range=ComparisonWindow();position=0;hover=nil;drag=nil}
     private func inspect(_ x:Double){
+        guard !pinned else{return}
         hover=min(1,max(0,x))
         position=range.left+range.span*(hover ?? 0)
     }
     private func move(_ next:ComparisonWindow){
         range=next
-        position=min(next.left+next.span,max(position,next.left))
+        if !pinned{position=min(next.left+next.span,max(position,next.left))}
+    }
+    private func step(_ forward:Bool){
+        let timelines=times
+        var choices=[Double]()
+        for i in 0...1 where shown[i] {
+            let file=files[i],t=timelines[i]
+            let first=file.at(0,3),gain=file.at(file.count-1,3)-first
+            let energy=alignment == .energy
+            if let next=adjacentCoordinate(count:file.count,position:position,forward:forward,at:{n in
+                energy ? (file.at(n,3)-first)/gain:(file.at(n,6)-t.start)/t.scale
+            }){choices.append(next)}
+        }
+        guard let target=forward ? choices.min():choices.max() else{return}
+        position=target
+        if target<range.left || target>range.left+range.span{
+            range=ComparisonWindow(target-range.span/2,range.span)
+        }
     }
     private func zoom(_ factor:Double,_ anchor:Double,_ original:ComparisonWindow){
         move(original.zoom(factor,anchor:anchor,minimum:minimum))
@@ -1280,7 +1301,13 @@ struct CSVComparison:View {
         let file=files[i], name=i==0 ? "A ━":"B ┄"
         return VStack(alignment:.leading,spacing:4){
             HStack{
-                Text(name).bold().foregroundStyle(recordingInk(i))
+                Text(i==0 ? "A":"B").bold().foregroundStyle(recordingInk(i))
+                Canvas{c,s in
+                    var line=Path()
+                    line.move(to:CGPoint(x:0,y:5))
+                    line.addLine(to:CGPoint(x:s.width,y:5))
+                    c.stroke(line,with:.color(recordingInk(i)),style:StrokeStyle(lineWidth:2.5,dash:i==0 ? []:[8,5]))
+                }.frame(width:35,height:10).accessibilityLabel(i==0 ? "Solid line":"Dashed line")
                 Text(file.title).bold().lineLimit(1).truncationMode(.middle).help(file.title)
                 Spacer()
                 Button("Replace…"){change(i)}.disabled(loading)
@@ -1327,13 +1354,40 @@ struct CSVComparison:View {
         let percent=comparisonPercent(a,b).map{deltaSign($0)+num(abs($0),2)+"%"} ?? "—"
         return deltaSign(b-a)+metric(abs(b-a),k)+" ("+percent+")"
     }
-    private func tip(_ size:CGSize,_ x:Double)->some View{
+    private var lanes:Bool{stacked && keys.count>1}
+    private func endpoint(_ i:Int,_ req:PairRequest)->Double{
+        let t=req.times[i]
+        return ((normalized ? 1:(t.end-t.start)/t.scale)-req.range.left)/req.range.span
+    }
+    private func placement(_ drawing:PairDrawing,_ size:CGSize,_ box:CGSize,_ x:Double)->CGPoint{
+        let req=drawing.request,channels=keys
+        let rows=lanes ? channels.count:1
+        let h=size.height/Double(rows)
+        var points=[CGPoint](),ends=[Double]()
+        for i in 0...1 where shown[i]{
+            let end=endpoint(i,req)
+            if (0...1).contains(end){ends.append(end*size.width)}
+            for j in 0...24{
+                let f=Double(j)/24
+                guard let n=index(i,req.range.left+f*req.range.span,req.times[i]) else{continue}
+                for (row,k) in channels.enumerated(){
+                    let axis=drawing.axes[k],v=files[i].at(n,k)
+                    if axis.max>axis.min && v.isFinite {
+                        let y=(axis.max-v)/(axis.max-axis.min)
+                        points.append(CGPoint(x:f*size.width,y:h*(Double(lanes ? row:0)+y)))
+                    }
+                }
+            }
+        }
+        return comparisonTipOrigin(plot:size,box:box,cursor:x,ends:ends,points:points)
+    }
+    private func tip(_ drawing:PairDrawing,_ size:CGSize,_ x:Double)->some View{
         let w=460.0
         let height=Double(105+keys.count*42)
         let scale=max(0,min(1,size.height/height,(size.width-6)/w))
-        let origin=tooltipOrigin(plot:size,box:CGSize(width:w*scale,height:height*scale),cursor:x)
+        let origin=placement(drawing,size,CGSize(width:w*scale,height:height*scale),x)
         return VStack(spacing:3){
-            HStack{Text(alignment.rawValue);Spacer();Text(stamp(position))}
+            HStack{Text((pinned ? "Pinned · ":"")+alignment.rawValue);Spacer();Text(stamp(position))}
             Divider()
             HStack{
                 ForEach(0...1,id:\.self){i in
@@ -1360,7 +1414,7 @@ struct CSVComparison:View {
             .scaleEffect(scale,anchor:.topLeading).offset(x:origin.x,y:origin.y).allowsHitTesting(false)
     }
 
-    private func lines(_ drawing:PairDrawing,_ small:Bool,_ markers:Bool)->some View{
+    private func lines(_ drawing:PairDrawing,_ small:Bool,_ markers:Bool,_ channel:Int?=nil)->some View{
         Canvas{c,s in
             let w=s.width,h=s.height
             let bounds=CGRect(origin:.zero,size:s)
@@ -1373,15 +1427,16 @@ struct CSVComparison:View {
                     let x=w*Double(i)/Double(n)
                     grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:h))
                 }
-                for i in 0...6{
-                    let y=h*Double(i)/6
+                let divisions=channel == nil ? 6:2
+                for i in 0...divisions{
+                    let y=h*Double(i)/Double(divisions)
                     grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))
                 }
                 c.stroke(grid,with:.color(plotGridInk),style:plotGridStyle)
                 c.stroke(Path(bounds),with:.color(pale.opacity(0.5)))
             }
             let req=drawing.request
-            for k in keys {
+            for k in keys where channel == nil || channel == k {
                 let scale=drawing.axes[k], dy=scale.max-scale.min
                 guard dy>0 else{continue}
                 for i in 0...1 where shown[i] {
@@ -1393,7 +1448,7 @@ struct CSVComparison:View {
                     if trace.sampleCount==1,let p=path.currentPoint{
                         c.fill(Path(ellipseIn:CGRect(x:-3,y:p.y-3,width:6,height:6)),with:.color(ink))
                     }else{
-                        let style=StrokeStyle(lineWidth:small ? 1:1.8,lineCap:.round,dash:i==0 ? []:[6,4])
+                        let style=StrokeStyle(lineWidth:small ? 1.3:2,lineCap:.round,dash:i==0 ? []:[8,5])
                         c.stroke(path,with:.color(ink),style:style)
                     }
                     if markers,!small,let n=index(i,position) {
@@ -1409,34 +1464,25 @@ struct CSVComparison:View {
             }
             if !small {
                 for i in 0...1 where shown[i] {
-                    let t=req.times[i]
-                    let end=normalized ? 1:(t.end-t.start)/t.scale
-                    let x=w*(end-req.range.left)/req.range.span
+                    let x=w*endpoint(i,req)
                     guard x>=0,x<=w+0.001 else{continue}
                     let color=recordingInk(i)
                     c.fill(Path(CGRect(x:min(x,w-1),y:0,width:1,height:h)),with:.color(color.opacity(0.45)))
-                    let file=files[i]
-                    let duration=durationLabel(Int((file.at(file.count-1,6)-file.start)/1000))
-                    let label=(i==0 ? "A  ":"B  ")+duration+" · "+metric(file.at(file.count-1,3),3)
-                    let text=c.resolve(Text(label).font(.caption.bold()).foregroundColor(color))
-                    let width=text.measure(in:s).width+12
-                    let box=CGRect(x:max(0,min(w-width,x-width)),y:4+Double(i)*22,width:width,height:20)
-                    c.fill(Path(roundedRect:box,cornerRadius:5),with:.color(panel.opacity(0.95)))
-                    c.draw(text,at:CGPoint(x:box.midX,y:box.midY))
                 }
             }
             if small{
                 let rect=CGRect(x:w*range.left,y:0,width:w*range.span,height:h)
-                c.fill(Path(rect),with:.color(pale.opacity(0.14)))
-                c.stroke(Path(rect),with:.color(pale))
+                c.fill(Path(rect),with:.color(actionInk.opacity(0.12)))
+                c.stroke(Path(rect),with:.color(actionInk),lineWidth:2)
                 for x in [rect.minX,rect.maxX]{
-                    let grip=CGRect(x:max(0,min(w-7,x-3.5)),y:h/2-12,width:7,height:24)
-                    c.fill(Path(roundedRect:grip,cornerRadius:3),with:.color(pale))
+                    let grip=CGRect(x:max(0,min(w-11,x-5.5)),y:h/2-17,width:11,height:34)
+                    c.fill(Path(roundedRect:grip,cornerRadius:4),with:.color(actionInk))
+                    c.fill(Path(CGRect(x:grip.midX-1,y:h/2-9,width:2,height:18)),with:.color(Midnight.window))
                 }
             }
             if markers{
                 let x=w*(position-req.range.left)/req.range.span
-                c.fill(Path(CGRect(x:x,y:0,width:1,height:h)),with:.color(.white.opacity(0.8)))
+                c.fill(Path(CGRect(x:x,y:0,width:pinned ? 2:1,height:h)),with:.color(pinned ? actionInk:Color.white.opacity(0.8)))
             }
         }
     }
@@ -1475,10 +1521,17 @@ struct CSVComparison:View {
             }
         }.frame(height:20)
     }
+    private func plots(_ drawing:PairDrawing,_ markers:Bool)->some View{
+        VStack(spacing:0){
+            if lanes{
+                ForEach(keys,id:\.self){k in lines(drawing,false,markers,k).padding(.vertical,3)}
+            }else{lines(drawing,false,markers)}
+        }
+    }
     private func interactive(_ drawing:PairDrawing)->some View{
         GeometryReader{g in
             let w=max(1,g.size.width)
-            lines(drawing,false,true)
+            plots(drawing,true)
                 .contentShape(Rectangle())
                 .gesture(DragGesture().onChanged{v in
                     let base=drag ?? range
@@ -1491,6 +1544,12 @@ struct CSVComparison:View {
                     zoom(1/v.magnification,v.startAnchor.x,base)
                 }.onEnded{_ in drag=nil})
                 .onTapGesture(count:2){p in zoom(0.5,p.x/w,range)}
+                .onTapGesture{p in
+                    pinned=false
+                    inspect(p.x/w)
+                    pinned=true
+                    plotFocused=true
+                }
                 .overlay{
                     PlotWheel(inspect:{f in
                         if let f,drag==nil{inspect(f)}else{hover=nil}
@@ -1507,18 +1566,64 @@ struct CSVComparison:View {
                         inspect(anchor)
                     }
                 }
-            if let hover,drag==nil{tip(g.size,hover*w)}
+            let f=(position-drawing.request.range.left)/drawing.request.range.span
+            if (pinned || hover != nil),drag==nil,(0...1).contains(f){tip(drawing,g.size,f*w)}
         }
     }
+    // Reserve a separate strip so labels remain readable even at coincident endpoints.
+    private func endings(_ drawing:PairDrawing)->some View{
+        GeometryReader{g in
+            let width=min(225,g.size.width/2-3)
+            let a=endpoint(0,drawing.request),b=endpoint(1,drawing.request)
+            ForEach(0...1,id:\.self){i in
+                let f=i==0 ? a:b
+                if shown[i] && (0...1).contains(f){
+                    let other=i==0 ? b:a
+                    let both=shown[1-i] && (0...1).contains(other)
+                    let first=a<=b ? i==0:i==1
+                    let limit=both && first ? g.size.width/2-width:g.size.width-width
+                    let start=both && !first ? g.size.width/2:0
+                    let file=files[i]
+                    let duration=durationLabel(Int((file.at(file.count-1,6)-file.start)/1000))
+                    Text((i==0 ? "A  ":"B  ")+duration+" · "+metric(file.at(file.count-1,3),3))
+                        .font(.system(size:13,weight:.semibold)).foregroundStyle(recordingInk(i))
+                        .lineLimit(1).minimumScaleFactor(0.5).frame(width:width,height:22)
+                        .background(recordingInk(i).opacity(0.10),in:RoundedRectangle(cornerRadius:5))
+                        .offset(x:max(start,min(limit,f*g.size.width-width)))
+                }
+            }
+        }.frame(height:24)
+    }
+    private func laneScale(_ drawing:PairDrawing)->some View{
+        VStack(spacing:0){
+            ForEach(keys,id:\.self){k in
+                GeometryReader{g in
+                    let axis=drawing.axes[k]
+                    VStack(alignment:.trailing,spacing:0){
+                        Text(axis.present==0 ? "—":tickLabel(axis,6,6,false))
+                        Spacer(minLength:0)
+                        Text(units[k]).bold()
+                        Spacer(minLength:0)
+                        if g.size.height>42{Text(tickLabel(axis,0,6,false))}
+                    }.font(.caption).lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(palette[k]).frame(width:54,height:g.size.height,alignment:.trailing)
+                }
+            }
+        }.frame(width:54)
+    }
+    private var leftInset:Double{12+57*Double(lanes ? 1:(keys.count+1)/2)}
+    private var rightInset:Double{lanes || keys.count==1 ? 8:12+57*Double(keys.count/2)}
     private func chart(_ drawing:PairDrawing,export:Bool)->some View{
         HStack(spacing:7){
-            scales(drawing,false).padding(.bottom,26)
+            if lanes{laneScale(drawing).padding(.top,30).padding(.bottom,26)}
+            else{scales(drawing,false).padding(.top,30).padding(.bottom,26)}
             VStack(spacing:6){
-                if export{lines(drawing,false,false)}else{interactive(drawing)}
+                endings(drawing)
+                if export{plots(drawing,false)}else{interactive(drawing)}
                 timeline(drawing)
             }
-            scales(drawing,true).padding(.bottom,26)
-        }.padding(.top,28).padding(.horizontal,8).padding(.bottom,3)
+            if !lanes && keys.count>1{scales(drawing,true).padding(.top,30).padding(.bottom,26)}
+        }.padding(.top,4).padding(.horizontal,8).padding(.bottom,3)
             .background(panel,in:RoundedRectangle(cornerRadius:12))
     }
     private func overview(_ drawing:PairDrawing)->some View{
@@ -1531,7 +1636,7 @@ struct CSVComparison:View {
                     drag=base
                     let right=base.left+base.span
                     let dl=abs(start-base.left),dr=abs(start-right)
-                    if min(dl,dr)*w<=9 {
+                    if min(dl,dr)*w<=12 {
                         if dl<=dr {
                             let left=min(right-minimum,end)
                             move(ComparisonWindow(left,right-left))
@@ -1545,7 +1650,7 @@ struct CSVComparison:View {
                     }
                 }.onEnded{_ in drag=nil})
                 .onTapGesture(count:2){reset()}
-        }.frame(height:54).help("Drag an edge to resize, drag inside to pan, or double-click to reset.")
+        }.frame(height:58).padding(.leading,leftInset).padding(.trailing,rightInset).help("Drag an edge to resize, drag inside to pan, or double-click to reset.")
     }
 
     private func row(_ name:String,_ a:Double,_ b:Double,_ format:@escaping (Double)->String)->some View{
@@ -1557,13 +1662,23 @@ struct CSVComparison:View {
             }
         }
     }
-    private var summary:String{
+    private var summary:some View{
         let a=files[0],b=files[1]
         let dt=(b.at(b.count-1,6)-b.start)-(a.at(a.count-1,6)-a.start)
         func delta(_ v:Double,_ k:Int)->String{v.isFinite ? deltaSign(v)+metric(abs(v),k):"—"}
-        return ["Full session Δ B − A","Duration "+deltaSign(dt)+clockText(abs(dt)),
-                "Energy "+delta(b.total.wh-a.total.wh,3),"Average "+delta(b.total.avg-a.total.avg,2),
-                "Peak "+delta(b.total.peak-a.total.peak,2)].joined(separator:"    ·    ")
+        let values=[deltaSign(dt)+clockText(abs(dt)),
+                delta(b.total.wh-a.total.wh,3),delta(b.total.avg-a.total.avg,2),delta(b.total.peak-a.total.peak,2)]
+        return HStack{
+            Text("Full session Δ B − A").bold()
+            ForEach(0..<4,id:\.self){i in
+                Divider().frame(height:24)
+                VStack(spacing:2){
+                    Text(["Duration","Energy","Average power","Peak power"][i]).foregroundStyle(pale)
+                    Text(values[i]).bold()
+                }.frame(maxWidth:.infinity)
+            }
+        }.font(.system(size:13)).lineLimit(1).minimumScaleFactor(0.7)
+            .padding(6).background(panel,in:RoundedRectangle(cornerRadius:8))
     }
     private var statistics:some View{
         let a=files[0],b=files[1]
@@ -1601,6 +1716,10 @@ struct CSVComparison:View {
             Picker("Display",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
                 .pickerStyle(.segmented).labelsHidden().frame(width:135)
             Spacer()
+            if pinned{
+                Button("Unpin",systemImage:"pin.slash"){pinned=false;hover=nil}
+                    .help("Resume hover inspection (Esc)")
+            }
             Text(stamp(position)).bold()
             if keys.count==1{
                 Text("Δ B − A  "+difference(keys[0])).lineLimit(1).minimumScaleFactor(0.65)
@@ -1615,6 +1734,22 @@ struct CSVComparison:View {
         let req=request(range),nav=request(ComparisonWindow())
         VStack(spacing:7){
             controls
+            HStack{
+                Picker("Measurements",selection:Binding(get:{
+                    presets.contains(where:{$0.1==bits}) ? bits:0
+                },set:{bits=$0==0 ? custom:$0})){
+                    ForEach(presets,id:\.1){p in Text(p.0).tag(p.1)}
+                }.pickerStyle(.segmented).labelsHidden().help("Custom restores your last manual trace combination.")
+                Spacer()
+                ViewThatFits(in:.horizontal){
+                    Text("Click to pin · ← → step · Esc to resume").font(.caption).foregroundStyle(pale).fixedSize()
+                    Color.clear.frame(width:0,height:1)
+                }
+                Picker("Layout",selection:$stacked){
+                    Text("Overlay").tag(false)
+                    Text("Stacked").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().frame(width:160)
+            }.controlSize(.small).tint(actionInk)
             HStack{
                 card(0)
                 Button("Swap",systemImage:"arrow.left.arrow.right"){
@@ -1631,17 +1766,22 @@ struct CSVComparison:View {
             if let mini,mini.request==nav{overview(mini)}
             DisclosureGroup("Session comparison",isExpanded:$expanded){statistics}
             if !expanded{
-                Text(summary).lineLimit(1).minimumScaleFactor(0.65)
-                    .font(.caption).foregroundStyle(pale)
+                summary
             }
         }.monospacedDigit().padding(10).background(Midnight.window).environment(\.colorScheme,.dark)
+        .focusable().focusEffectDisabled().focused($plotFocused)
+        .onKeyPress{press in
+            guard pinned else{return .ignored}
+            switch press.key{
+            case .leftArrow:step(false)
+            case .rightArrow:step(true)
+            case .escape:pinned=false;hover=nil
+            default:return .ignored
+            }
+            return .handled
+        }
         .navigationTitle("Compare CSVs")
         .toolbar{
-            Picker("Measurements",selection:Binding(get:{
-                presets.contains(where:{$0.1==bits}) ? bits:0
-            },set:{bits=$0==0 ? custom:$0})){
-                ForEach(presets,id:\.1){p in Text(p.0).tag(p.1)}
-            }.pickerStyle(.segmented).labelsHidden().help("Custom restores your last manual trace combination.")
             Button("Export PNG",systemImage:"photo"){if let main{save(main)}}.disabled(main?.request != req)
             Button("Done",action:done)
         }

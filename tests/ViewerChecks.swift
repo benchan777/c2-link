@@ -18,6 +18,18 @@ import Foundation
         precondition(comparisonTick(3599999,step:1000)=="1:00:00")
         precondition(comparisonTick(614100,step:250)=="10:14.100")
         precondition(deltaSign(-1)=="−" && deltaSign(1)=="+" && deltaSign(0)=="")
+        let samples=[-0.1,0,0.15,0.15,0.82,1]
+        func adjacent(_ f:Double,_ forward:Bool)->Double?{
+            adjacentCoordinate(count:samples.count,position:f,forward:forward){samples[$0]}
+        }
+        precondition(adjacent(0,false)==nil && adjacent(1,true)==nil)
+        precondition(adjacent(0.15,true)==0.82 && adjacent(0.15,false)==0)
+        precondition(adjacent(0.25,false)==0.15 && adjacent(0.25,true)==0.82)
+        let area=CGSize(width:1200,height:500),tip=CGSize(width:400,height:200)
+        let clear=comparisonTipOrigin(plot:area,box:tip,cursor:560,ends:[640],points:[CGPoint(x:250,y:60)])
+        precondition(clear.x+tip.width<560 && clear.y>60)
+        let compact=comparisonTipOrigin(plot:tip,box:tip,cursor:120,ends:[120],points:[])
+        precondition(compact == .zero)
         let normalized=ComparisonTimeline(start:500,end:2500,scale:2000)
         let elapsed=ComparisonTimeline(start:500,end:2500,scale:4000)
         precondition(normalized.time(0.5)==1500 && normalized.time(1)==2500)
