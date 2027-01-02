@@ -1483,7 +1483,7 @@ struct CSVComparison:View {
         }.frame(height:38)
     }
 
-    private func row(_ name:String,_ a:Double,_ b:Double,_ format:(Double)->String)->some View{
+    private func row(_ name:String,_ a:Double,_ b:Double,_ format:@escaping (Double)->String)->some View{
         HStack{
             Text(name).frame(maxWidth:.infinity,alignment:.leading)
             ForEach(0...2,id:\.self){i in
