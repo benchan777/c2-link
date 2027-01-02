@@ -5,11 +5,13 @@
 static Series series;
 #include "Snapshot.h"
 
-typedef struct { int count,starts,edges; } Check;
+typedef struct { int count,starts,edges; double first,last; } Check;
 static void sample(void *context,int channel,int code,double x,double y){
     Check *c=context;
     assert(channel>=0 && channel<6);
     assert(x>=0 && x<=1 && y>=0 && y<=1);
+    if(!c->count)c->first=x;
+    c->last=x;
     c->count++;
     c->starts+=code>=9;
     c->edges+=code!=10 && code!=0;
@@ -84,11 +86,23 @@ int main(void){
   v[i]=(Sample){{12+(i%3-1)*.01,1.7+(i%5-2)*.01,i==140?60:20+(i%5-2)*.05},i*.005,i*.0004,t,t,i==200?NAN:7.1};
  }
  assert(c2nearest(&file,304500)==299);
+ assert(!c2splitBefore(&file,299) && c2splitBefore(&file,300));
  assert(fabs(filtered(file,300,2)-19.95)<1e-9);
  assert(isnan(filtered(file,200,5)));
  assert(c2at(&file,250,4)==100);
  Sample copy[601];memcpy(copy,v,sizeof v);
  double limits[12];for(int i=0;i<12;i++)limits[i]=NAN;
+ // A shorter CSV starts at the same origin and stops midway through the
+ // comparison. The projection must preserve both ends and the outage.
+ {
+  C2Axis axes[6]={0};Check out={0};
+  c2render(&file,4,1,limits,0,0,1220000,800,6,axes,sample,&out);
+  assert(out.first==0 && out.last==.5 && out.starts==2);
+  Series shifted={v+10,101,0,1000,1,NULL};
+  out=(Check){0};
+  c2render(&shifted,4,1,limits,0,10000,200000,800,6,axes,sample,&out);
+  assert(out.first==0 && out.last==.5 && out.starts==1);
+ }
  for(int mode=0;mode<4;mode++)for(int mask=1;mask<=63;mask++){
   C2Axis axes[6]={0};Check out={0};
   int clipped=c2render(&file,mask,mode,limits,mode==0,0,610000,800,6,axes,sample,&out);

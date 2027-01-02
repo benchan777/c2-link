@@ -14,6 +14,7 @@ double c2at(void *p,int index,int k){
  return k==6?s.v[index].t:k==7?s.v[index].raw:value(s,index,k);
 }
 int c2nearest(void *p,double t){return nearest(*(Series*)p,t);}
+int c2splitBefore(void *p,int i){return splitBefore(*(Series*)p,i);}
 C2Totals c2totals(void *p,int l,int r){
  Range m=measures(*(Series*)p,l,r);
  return (C2Totals){m.wh,m.peak,m.avg,m.mah,m.trough};

@@ -2,6 +2,18 @@ import Foundation
 
 @main struct ViewerChecks {
     static func main() throws {
+        precondition(CSVIntent.drop(option:false,shift:false) == .preview)
+        precondition(CSVIntent.drop(option:true,shift:false) == .save)
+        precondition(CSVIntent.drop(option:false,shift:true) == .saveAndOpen)
+        precondition(CSVIntent.drop(option:true,shift:true) == .saveAndOpen)
+        precondition(CSVIntent.accepts(URL(fileURLWithPath:"/recording.CSV")))
+        precondition(!CSVIntent.accepts(URL(fileURLWithPath:"/other.txt")))
+        precondition(!CSVIntent.accepts(URL(string:"https://example.org/data.csv")!))
+        precondition(comparisonTime(elapsed:0,first:400,last:400)==400)
+        precondition(comparisonTime(elapsed:100,first:400,last:500)==500)
+        precondition(comparisonTime(elapsed:101,first:400,last:500)==nil)
+        precondition(comparisonTime(elapsed:101,first:1000,last:2000)==1101)
+        precondition(comparisonTime(elapsed:-1,first:0,last:20)==nil)
         let header=Data("time,power\r\n".utf8)
         var csv=ViewerCSV(header)
         var expected=header

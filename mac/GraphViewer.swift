@@ -1136,3 +1136,109 @@ struct GraphViewer:View {
         }
     }
 }
+
+// Both traces use the existing unsmoothed Fit projection. Map their independent
+// y ranges to one scale without modifying either recording or its timestamps.
+struct CSVComparison: View {
+    let a: Snapshot
+    let b: Snapshot
+    let done: () -> Void
+    @State private var channel = 2
+    @State private var fraction = 0.0
+    @State private var traces = [Traces]()
+    private var span: Double { max(a.duration,b.duration) }
+    private var elapsed: Double { fraction*span }
+
+    private func reading(_ file: Snapshot) -> Double {
+        guard let t=comparisonTime(elapsed:elapsed,first:file.start,last:file.at(file.count-1,6)) else{return .nan}
+        let i=file.nearest(t)
+        let stamp=file.at(i,6)
+        let right=stamp<t ? i+1:i
+        if stamp != t && right<file.count && c2splitBefore(file.ptr,Int32(right)) != 0{return .nan}
+        return file.at(i,channel)
+    }
+
+    private func legend(_ file:Snapshot,_ label:String,_ color:Color,_ value:Double)->some View{
+        VStack(alignment:.leading,spacing:6){
+            Text(label+"  "+file.title).lineLimit(1).truncationMode(.middle).help(file.title)
+            Text(metric(value,channel)).font(.title3.bold()).foregroundStyle(color)
+            Text(clockText(file.at(file.count-1,6)-file.start)+" · \(file.count) samples").foregroundStyle(pale)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(panel,in:RoundedRectangle(cornerRadius:12))
+    }
+
+    var body: some View {
+        let x=reading(a), y=reading(b)
+        VStack(spacing:12){
+            HStack {
+                Picker("Compare",selection:$channel){
+                    ForEach(0..<6,id:\.self){i in Text(channels[i]).tag(i)}
+                }.fixedSize()
+                Spacer()
+                Text("Elapsed  "+clockText(elapsed))
+                Spacer()
+                Text("Δ B − A   "+metric(y-x,channel)).bold()
+            }
+            HStack {
+                legend(a,"A ━",traceInk,x)
+                legend(b,"B ┄",Ink.energy,y)
+            }
+            if traces.first?.config.bits == 1<<channel {
+                plot
+            } else { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
+            Text("Raw samples · Aligned at start · Hover to compare nearest samples · — indicates unavailable data")
+                .font(.callout).foregroundStyle(pale)
+        }.monospacedDigit().padding().background(Midnight.window).environment(\.colorScheme,.dark)
+        .navigationTitle("Compare CSVs")
+        .toolbar{Button("Done",action:done)}
+        .task(id:channel){
+            let projector=Projector()
+            var result=[Traces]()
+            for file in [a,b]{
+                let config=Projection(bits:1<<channel,mode:1,width:2048,divisions:6,original:false,
+                                      smooth:false,left:file.start,span:span,pins:Array(repeating:"",count:12))
+                guard let trace=await projector.render(file,config), !Task.isCancelled else{return}
+                result.append(trace)
+            }
+            traces=result
+        }
+    }
+
+    private var plot: some View {
+        let k=channel
+        let axes=traces.map{$0.axes[k]}.filter{$0.present != 0}
+        let low=axes.map(\.min).min() ?? 0, high=axes.map(\.max).max() ?? 1
+        let range=max(high-low,1e-12)
+        return Canvas { context,size in
+            let w=size.width,h=size.height
+            for j in 0...6 {
+                let f=Double(j)/6
+                var grid=Path()
+                grid.move(to:CGPoint(x:0,y:f*h))
+                grid.addLine(to:CGPoint(x:w,y:f*h))
+                context.stroke(grid,with:.color(plotGridInk),style:plotGridStyle)
+                let tick=String(format:"%.5g",high-f*range)+" "+units[k]
+                context.draw(Text(tick).font(.caption),at:CGPoint(x:-8,y:f*h),anchor:.trailing)
+                if j%2==0 {
+                    context.draw(Text(clockText(f*span)).font(.caption),at:CGPoint(x:f*w,y:h+16),
+                                 anchor:j==0 ? .leading:j==6 ? .trailing:.center)
+                }
+            }
+            for (i,trace) in traces.enumerated(){
+                let axis=trace.axes[k]
+                guard axis.present != 0 else{continue}
+                let transform=CGAffineTransform(a:w,b:0,c:0,d:h*(axis.max-axis.min)/range,
+                                               tx:0,ty:h*(high-axis.max)/range)
+                let color=i==0 ? traceInk:Ink.energy
+                let path=trace.lines[k].applying(transform)
+                if trace.sampleCount==1,let p=path.currentPoint{
+                    context.fill(Path(ellipseIn:CGRect(x:-3,y:p.y-3,width:6,height:6)),with:.color(color))
+                }else{
+                    context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:2,dash:i==0 ? []:[7,4]))
+                }
+            }
+            context.fill(Path(CGRect(x:fraction*w,y:0,width:1,height:h)),with:.color(pale))
+        }.overlay(PlotWheel(inspect:{ if let f=$0{fraction=min(1,max(0,f))} },scroll:{_,_,_ in }))
+        .padding(.leading,96).padding(.trailing,12).padding(.vertical,28)
+        .background(panel,in:RoundedRectangle(cornerRadius:12))
+    }
+}

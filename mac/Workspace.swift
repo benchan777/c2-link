@@ -28,6 +28,19 @@ func clockText(_ milliseconds:Double)->String{
 @MainActor final class Lifecycle:NSObject,NSApplicationDelegate,ObservableObject {
     @Published var quit=false
     var showWindow:(()->Void)?
+    private var queued=[URL]()
+    var openFiles:(([URL])->Void)? {
+        didSet {
+            if let openFiles,!queued.isEmpty {
+                let files=queued
+                queued.removeAll()
+                openFiles(files)
+            }
+        }
+    }
+    func application(_ application:NSApplication,open urls:[URL]){
+        if let openFiles {openFiles(urls)} else {queued.append(contentsOf:urls)}
+    }
     func applicationDidFinishLaunching(_ notification:Notification){DisconnectAlerts.shared.start();c2start()}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let showWindow else{return .terminateNow}
@@ -70,6 +83,8 @@ private struct MenuReading:View {
     @Published var opening=false
     @Published var problem=""
     var pending=[String:Snapshot]()
+    var comparisons=[String:Snapshot]()
+    var showMain:(()->Void)?
     @Published var csvReceipt:ImportReceipt?
     var libraryFocus:String?
     var showGraph:((String)->Void)?
@@ -134,14 +149,18 @@ private struct MenuReading:View {
                 .onDisappear{Synology.shared.visible=false}
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in Synology.shared.wake()}
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)){_ in Synology.shared.wake()}
-                .onAppear{MergeStore.recover();Synology.shared.start();Synology.shared.visible=mainVisible;DisconnectAlerts.shared.openSync={openWindow(id:"main");desk.go(3);NSApp.activate()};desk.showGraph={openWindow(id:"viewer",value:$0)};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}}
+                .onAppear{MergeStore.recover();Synology.shared.start();Synology.shared.visible=mainVisible;DisconnectAlerts.shared.openSync={openWindow(id:"main");desk.go(3);NSApp.activate()};desk.showGraph={openWindow(id:"viewer",value:$0)};lifecycle.showWindow={openWindow(id:"main");NSApp.activate()}
+                    desk.showMain=lifecycle.showWindow
+                    lifecycle.openFiles={desk.receiveCSVs($0,.preview)}
+                }
         }.defaultSize(width:1010,height:820).windowToolbarStyle(.unifiedCompact(showsTitle:false))
         .commands{
             CommandGroup(replacing:.appSettings){
                 Button("Settings…"){openWindow(id:"main");desk.go(3)}.keyboardShortcut(",")
             }
             CommandGroup(replacing:.newItem){
-                Button("Open CSV (Preview)…"){openWindow(id:"main");desk.go(20)}.keyboardShortcut("o")
+                Button("Open CSV (Preview)…"){openWindow(id:"main");desk.pickCSV(.preview)}.keyboardShortcut("o")
+                Button("Compare Two CSVs…"){openWindow(id:"main");desk.pickCSV(.compare)}
                 Divider()
                 Button("Import CSV…"){openWindow(id:"main");desk.importCSV(open:false)}
                 Button("Import & Open…"){openWindow(id:"main");desk.importCSV(open:true)}
@@ -159,7 +178,7 @@ private struct MenuReading:View {
         }.defaultSize(width:1000,height:680).windowToolbarStyle(.unifiedCompact)
         WindowGroup("Power preview",for:[Recording].self){ $items in
             if let items {
-                Comparison(rows:items,desk:desk).tint(actionInk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380)
+                Comparison(rows:items,desk:desk).tint(actionInk).environment(\.meterTheme,colorTheme).preferredColorScheme(theme).padding().frame(minWidth:700,minHeight:380).modifier(CSVDrop(desk:desk))
             }
         }.defaultSize(width:840,height:460).restorationBehavior(.disabled)
 
@@ -349,10 +368,7 @@ struct Workspace:View{
                 ToolbarItem(placement:.principal){MeterNavigation(selected:navigation,compact:compact)}.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement:.primaryAction){connection}.sharedBackgroundVisibility(.hidden)
         }.transaction{if reduceMotion{$0.disablesAnimations=true}}
-        .dropDestination(for:URL.self){urls,_ in
-            guard let url=urls.first,url.isFileURL,url.pathExtension.lowercased()=="csv" else{return false}
-            c2open(url.path);return true
-        }
+        .modifier(CSVDrop(desk:desk))
         .alert("Quit C2 Link?",isPresented:$lifecycle.quit){
             Button("Cancel",role:.cancel){NSApp.reply(toApplicationShouldTerminate:false)}
             Button("Quit",role:.destructive){c2action(116);NSApp.reply(toApplicationShouldTerminate:!flag(16))}

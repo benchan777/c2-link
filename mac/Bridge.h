@@ -26,6 +26,7 @@ int c2count(void *);
 int c2peak(void *);
 double c2at(void *,int index,int field);
 int c2nearest(void *,double);
+int c2splitBefore(void *,int);
 double c2step(void *);
 C2Totals c2totals(void *,int,int);
 int c2render(void *,int mask,int mode,const double *pins,int smooth,double left,double span,int width,int divisions,C2Axis *axes,C2Emit callback,void *ctx);

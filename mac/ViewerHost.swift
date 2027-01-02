@@ -108,6 +108,8 @@ struct ViewerHost:View {
     let key:String
     let desk:Desk
     @State private var snapshot:Snapshot?
+    @State private var second:Snapshot?
+    @State private var comparing=false
     @State private var meter:MeterGraph?
     @State private var loadingTitle=""
     @State private var message=""
@@ -117,7 +119,11 @@ struct ViewerHost:View {
     var body:some View {
         VStack(spacing:0){
             if !message.isEmpty{Text(message).foregroundStyle(.orange)}
-            if let meter{KMChart(graph:meter,key:key,desk:desk)}
+            if let snapshot,let second {
+                CSVComparison(a:snapshot,b:second,done:{
+                    if key.hasPrefix("pair-"){dismiss()}else{self.second=nil}
+                })
+            }else if let meter{KMChart(graph:meter,key:key,desk:desk)}
             else if let snapshot{GraphViewer(file:snapshot,close:{dismiss()},live:live,previewCSV:key.hasPrefix("preview-"))}
             else if message.isEmpty{
                 VStack(spacing:12){
@@ -127,9 +133,30 @@ struct ViewerHost:View {
             }
         }.frame(minWidth:760,minHeight:580).tint(actionInk)
         .overlay(alignment:.bottom){CSVReceipt(desk:desk,route:key)}
+        .modifier(CSVDrop(desk:desk))
+        .toolbar {
+            if let snapshot,!live,meter==nil,second==nil {
+                Button("Compare with CSV…",systemImage:"arrow.left.arrow.right"){
+                    let panel=NSOpenPanel()
+                    panel.allowedContentTypes=[.commaSeparatedText]
+                    panel.prompt="Compare"
+                    panel.message="Compare with "+snapshot.title+" without importing."
+                    guard panel.runModal() == .OK,let url=panel.url else{return}
+                    comparing=true
+                    Task {
+                        defer{comparing=false}
+                        if let other=await readCSV(url){
+                            second=other
+                            message=""
+                        }else{message="Could not compare this file. Choose a compatible seven-column CSV."}
+                    }
+                }.disabled(comparing).help("Compare with CSV…")
+            }
+        }
         .background(WindowActivity(visible:$visible))
         .task(id:key){
             let path=CsvStore().recent.first{viewerKey($0)==key}
+            second=desk.comparisons.removeValue(forKey:key)
             snapshot=desk.pending.removeValue(forKey:key)
             guard let path else{
                 if snapshot==nil{message="This recording is no longer available."}
@@ -171,55 +198,168 @@ struct ViewerHost:View {
     }
 }
 
+private func readCSV(_ url:URL) async -> Snapshot? {
+    await Task.detached(priority:.userInitiated){
+        let accessing=url.startAccessingSecurityScopedResource()
+        defer{if accessing{url.stopAccessingSecurityScopedResource()}}
+        return Snapshot.library(url.path)
+    }.value
+}
+
+struct CSVDrop:ViewModifier {
+    let desk:Desk
+    @State private var targeted=false
+    @State private var dropped:(DropSession.ID,CSVIntent)?
+    private var intent:CSVIntent {
+        let flags=NSEvent.modifierFlags
+        return .drop(option:flags.contains(.option),shift:flags.contains(.shift))
+    }
+    func body(content:Content)->some View{
+        content.contentShape(Rectangle())
+            .dropDestination(for:URL.self,isEnabled:true){urls,session in
+                // Finder can finish transferring URLs after the user releases the keys.
+                let action=dropped.flatMap{$0.0==session.id ? $0.1:nil} ?? intent
+                desk.receiveCSVs(urls,action)
+            }
+            .onDropSessionUpdated{session in
+                switch session.phase {
+                case .entering,.active:targeted=true
+                case .ended:
+                    dropped=(session.id,intent)
+                    targeted=false
+                default:targeted=false
+                }
+            }
+            .overlay {
+                if targeted {
+                    TimelineView(.periodic(from:.now,by:0.1)){_ in
+                        VStack(spacing:8){
+                            Label(intent.rawValue+" CSV files",systemImage:"doc.badge.plus").font(.title2.bold())
+                            Text("Drop to preview   ·   ⌥ Import only   ·   ⇧ Import & open")
+                        }.padding(22).background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+                    }.allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 @MainActor extension Desk {
-    func importCSV(open:Bool){
+    func importCSV(open:Bool){pickCSV(open ? .saveAndOpen:.save)}
+
+    func pickCSV(_ intent:CSVIntent){
         let panel=NSOpenPanel()
         panel.allowedContentTypes=[.commaSeparatedText]
-        panel.prompt=open ? "Import & Open":"Import CSV"
-        panel.message="Save a copy in Recordings. Saved copies are included in optional sync."
-        guard panel.runModal() == .OK,let url=panel.url else{return}
-        Task{
-            guard let file=await Task.detached(priority:.userInitiated,operation:{Snapshot.library(url.path)}).value else{
-                problem="Cannot open this CSV. Choose a compatible seven-column recording."
-                return
+        panel.allowsMultipleSelection=true
+        panel.prompt=intent.rawValue
+        switch intent {
+        case .compare:panel.message="Select exactly two recordings to compare without saving or syncing."
+        case .preview:panel.message="Open each CSV in a separate preview without saving or syncing."
+        default:panel.message="Save copies in Recordings. Saved copies are included in optional sync."
+        }
+        guard panel.runModal() == .OK else{return}
+        receiveCSVs(panel.urls,intent)
+    }
+
+    private func preview(_ file:Snapshot,with other:Snapshot?=nil){
+        let key=(other==nil ? "preview-":"pair-")+UUID().uuidString
+        pending[key]=file
+        comparisons[key]=other
+        showGraph?(key)
+        Task{[weak self] in
+            try? await Task.sleep(for:.seconds(30))
+            self?.pending[key]=nil
+            self?.comparisons[key]=nil
+        }
+    }
+
+    func receiveCSVs(_ urls:[URL],_ intent:CSVIntent){
+        if intent == .compare && urls.count != 2 {
+            showMain?()
+            problem="Select exactly two CSV files to compare."
+            return
+        }
+        Task {
+            let saving=intent == .save || intent == .saveAndOpen
+            let nas=Synology.shared
+            if saving {
+                guard !nas.busy,!nas.editingLibrary else{
+                    showMain?()
+                    problem="Recordings are busy. Retry after sync finishes."
+                    return
+                }
+                nas.editingLibrary=true
             }
-            if let result=await addCSV(file){
-                csvReceipt=ImportReceipt(route:open ? viewerKey(result.path):"library",message:result.confirmation)
-                if open{showRecording(result.path)}
-                else{libraryFocus=result.path;go(2)}
+            defer{if saving{nas.editingLibrary=false}}
+            var first:Snapshot?
+            var failures=[String]()
+            var last:ExternalCSV.Copy?
+            var saved=0,reused=0
+            for url in urls {
+                guard CSVIntent.accepts(url) else{failures.append(url.lastPathComponent);continue}
+                if intent == .preview,CsvStore().recent.contains(url.path){
+                    showRecording(url.path)
+                    continue
+                }
+                guard let file=await readCSV(url) else{failures.append(url.lastPathComponent);continue}
+                switch intent {
+                case .compare:
+                    if let first{preview(first,with:file)}else{first=file}
+                case .preview:preview(file)
+                case .save,.saveAndOpen:
+                    do{
+                        let result=try await saveCSV(file)
+                        last=result
+                        if result.reused{reused+=1}else{saved+=1}
+                        if intent == .saveAndOpen{showRecording(result.path)}
+                    }catch{failures.append(url.lastPathComponent+" — "+error.localizedDescription)}
+                }
+            }
+            if let last {
+                let summary=urls.count==1 ? last.confirmation:"Saved \(saved) · Reused \(reused)"
+                csvReceipt=ImportReceipt(route:intent == .save ? "library":viewerKey(last.path),message:summary)
+                if intent == .save{showMain?();libraryFocus=last.path;go(2)}
+            }
+            if !failures.isEmpty{
+                showMain?()
+                problem="Could not process \(failures.count) file(s). Choose compatible seven-column CSVs.\n"+failures.prefix(5).joined(separator:"\n")
             }
         }
     }
 
     func addCSV(_ file:Snapshot) async ->ExternalCSV.Copy?{
-        let nas=Synology.shared,store=CsvStore()
+        let nas=Synology.shared
         guard !nas.busy,!nas.editingLibrary else{problem="Recordings are busy. Retry after sync finishes.";return nil}
         nas.editingLibrary=true
         defer{nas.editingLibrary=false}
-        do{
-            let paths=store.recent.filter{!CsvStore.active($0)}
-            let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link")
-            let copy=try await Task.detached(priority:.userInitiated){
-                try ExternalCSV.save(file.csv.data,paths:paths,root:root)
-            }.value
-            guard CsvStore.stamp(copy.path)==copy.stamp,!CsvStore.active(copy.path),
-                  !copy.reused || store.recent.contains(copy.path) else{throw SyncFailure("Recording changed. Retry the import.")}
-            if !copy.reused {
-                var labels=store.labels
-                labels[copy.path]=file.title
-                store.labels=labels
-                c2rememberExport(copy.path,file.meter)
-                nas.wake()
-            }
-            return copy
-        }catch{problem="CSV import failed. "+error.localizedDescription;return nil}
+        do{return try await saveCSV(file)}
+        catch{problem="CSV import failed. "+error.localizedDescription;return nil}
+    }
+
+    private func saveCSV(_ file:Snapshot) async throws -> ExternalCSV.Copy{
+        let nas=Synology.shared,store=CsvStore()
+        let paths=store.recent.filter{!CsvStore.active($0)}
+        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("C2 Link")
+        let copy=try await Task.detached(priority:.userInitiated){
+            try ExternalCSV.save(file.csv.data,paths:paths,root:root)
+        }.value
+        guard CsvStore.stamp(copy.path)==copy.stamp,!CsvStore.active(copy.path),
+              !copy.reused || store.recent.contains(copy.path) else{throw SyncFailure("Recording changed. Retry the import.")}
+        if !copy.reused {
+            var labels=store.labels
+            labels[copy.path]=file.title
+            store.labels=labels
+            c2rememberExport(copy.path,file.meter)
+            nas.wake()
+        }
+        return copy
     }
 }
 
 struct CSVActions:View {
     @EnvironmentObject private var desk:Desk
     var body:some View{
-        Button("Open CSV (Preview)…",systemImage:"eye"){desk.go(20)}.help("Preview without saving or syncing")
+        Button("Open CSV (Preview)…",systemImage:"eye"){desk.pickCSV(.preview)}.help("Preview without saving or syncing")
+        Button("Compare Two CSVs…",systemImage:"arrow.left.arrow.right"){desk.pickCSV(.compare)}
         Divider()
         Button("Import CSV…",systemImage:"tray.and.arrow.down"){desk.importCSV(open:false)}
         Button("Import & Open…",systemImage:"chart.xyaxis.line"){desk.importCSV(open:true)}

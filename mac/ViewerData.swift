@@ -40,3 +40,22 @@ func tooltipOrigin(plot: CGSize, box: CGSize, cursor: CGFloat) -> CGPoint {
     return CGPoint(x: max(0, min(x, plot.width - box.width)),
                    y: max(0, min(10, plot.height - box.height)))
 }
+
+enum CSVIntent: String, Sendable {
+    case preview = "Preview"
+    case save = "Import Only"
+    case saveAndOpen = "Import & Open"
+    case compare = "Compare Two CSVs"
+
+    static func drop(option: Bool, shift: Bool) -> Self {
+        shift ? .saveAndOpen : option ? .save : .preview
+    }
+    static func accepts(_ url: URL) -> Bool {
+        url.isFileURL && url.pathExtension.lowercased() == "csv"
+    }
+}
+
+func comparisonTime(elapsed: Double, first: Double, last: Double) -> Double? {
+    guard elapsed >= 0, elapsed <= last-first else { return nil }
+    return first+elapsed
+}
