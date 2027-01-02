@@ -910,10 +910,7 @@ struct GraphViewer:View {
     }
     private var energyShare:String?{
         let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
-        guard sum>0,sum.isFinite,wh.isFinite else{return nil}
-        let percent=100*wh/sum
-        let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
-        return share+"%"
+        return energyPercentage(wh,sum)
     }
     private var readout:some View{
         let wh=file.at(cursor,3),sum=file.at(file.count-1,3)
@@ -1137,108 +1134,466 @@ struct GraphViewer:View {
     }
 }
 
-// Both traces use the existing unsmoothed Fit projection. Map their independent
-// y ranges to one scale without modifying either recording or its timestamps.
-struct CSVComparison: View {
-    let a: Snapshot
-    let b: Snapshot
-    let done: () -> Void
-    @State private var channel = 2
-    @State private var fraction = 0.0
-    @State private var traces = [Traces]()
-    private var span: Double { max(a.duration,b.duration) }
-    private var elapsed: Double { fraction*span }
 
-    private func reading(_ file: Snapshot) -> Double {
-        guard let t=comparisonTime(elapsed:elapsed,first:file.start,last:file.at(file.count-1,6)) else{return .nan}
-        let i=file.nearest(t)
-        let stamp=file.at(i,6)
-        let right=stamp<t ? i+1:i
-        if stamp != t && right<file.count && c2splitBefore(file.ptr,Int32(right)) != 0{return .nan}
-        return file.at(i,channel)
-    }
+private func energyPercentage(_ wh:Double,_ sum:Double)->String?{
+        guard sum>0,sum.isFinite,wh.isFinite else{return nil}
+        let percent=100*wh/sum
+        let share=wh>0 && wh<sum && percent<0.005 ? "<0.01" : wh>0 && wh<sum && percent>=99.995 ? ">99.99" : num(percent,2)
+        return share+"%"
+}
 
-    private func legend(_ file:Snapshot,_ label:String,_ color:Color,_ value:Double)->some View{
-        VStack(alignment:.leading,spacing:6){
-            Text(label+"  "+file.title).lineLimit(1).truncationMode(.middle).help(file.title)
-            Text(metric(value,channel)).font(.title3.bold()).foregroundStyle(color)
-            Text(clockText(file.at(file.count-1,6)-file.start)+" · \(file.count) samples").foregroundStyle(pale)
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(panel,in:RoundedRectangle(cornerRadius:12))
-    }
+private struct PairRequest:Equatable {
+    let ids:[ObjectIdentifier], times:[ComparisonTimeline], bits:Int, smooth:Bool
+    let range:ComparisonWindow
+}
 
-    var body: some View {
-        let x=reading(a), y=reading(b)
-        VStack(spacing:12){
-            HStack {
-                Picker("Compare",selection:$channel){
-                    ForEach(0..<6,id:\.self){i in Text(channels[i]).tag(i)}
-                }.fixedSize()
-                Spacer()
-                Text("Elapsed  "+clockText(elapsed))
-                Spacer()
-                Text("Δ B − A   "+metric(y-x,channel)).bold()
-            }
-            HStack {
-                legend(a,"A ━",traceInk,x)
-                legend(b,"B ┄",Ink.energy,y)
-            }
-            if traces.first?.config.bits == 1<<channel {
-                plot
-            } else { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
-            Text("Raw samples · Aligned at start · Hover to compare nearest samples · — indicates unavailable data")
-                .font(.callout).foregroundStyle(pale)
-        }.monospacedDigit().padding().background(Midnight.window).environment(\.colorScheme,.dark)
-        .navigationTitle("Compare CSVs")
-        .toolbar{Button("Done",action:done)}
-        .task(id:channel){
-            let projector=Projector()
-            var result=[Traces]()
-            for file in [a,b]{
-                let config=Projection(bits:1<<channel,mode:1,width:2048,divisions:6,original:false,
-                                      smooth:false,left:file.start,span:span,pins:Array(repeating:"",count:12))
-                guard let trace=await projector.render(file,config), !Task.isCancelled else{return}
-                result.append(trace)
-            }
-            traces=result
+private struct PairDrawing {
+    let request:PairRequest
+    let traces:[Traces]
+    let axes:[C2Axis]
+    init(_ request:PairRequest,_ traces:[Traces]){
+        self.request=request
+        self.traces=traces
+        axes=(0..<6).map{k in
+            let values=traces.map{$0.axes[k]}.filter{$0.present != 0}
+            var axis=C2Axis()
+            axis.min=values.map(\.min).min() ?? 0
+            axis.max=values.map(\.max).max() ?? 1
+            axis.present=values.isEmpty ? 0:1
+            return axis
         }
     }
+}
 
-    private var plot: some View {
-        let k=channel
-        let axes=traces.map{$0.axes[k]}.filter{$0.present != 0}
-        let low=axes.map(\.min).min() ?? 0, high=axes.map(\.max).max() ?? 1
-        let range=max(high-low,1e-12)
-        return Canvas { context,size in
-            let w=size.width,h=size.height
-            for j in 0...6 {
-                let f=Double(j)/6
+struct CSVComparison:View {
+    @State private var files:[Snapshot]
+    let done:()->Void
+    @State private var bits=4
+    @State private var smooth=false
+    @State private var alignment=ComparisonAlignment.elapsed
+    @State private var activeStarts:[Double]?
+    @State private var threshold=0.1
+    @State private var shown=[true,true]
+    @State private var expanded=false
+    @State private var loading=false
+    @State private var error=""
+    @State private var range=ComparisonWindow()
+    @State private var drag:ComparisonWindow?
+    @State private var hover:Double?
+    @State private var position=0.0
+    @State private var main:PairDrawing?
+    @State private var mini:PairDrawing?
+    @State private var worker=Projector()
+
+    init(a:Snapshot,b:Snapshot,done:@escaping ()->Void){
+        _files=State(initialValue:[a,b])
+        self.done=done
+    }
+    private var keys:[Int]{(0..<6).filter{bits & (1<<$0) != 0}}
+    private var ids:[ObjectIdentifier]{files.map{ObjectIdentifier($0)}}
+    private var times:[ComparisonTimeline]{
+        let starts=alignment == .active ? activeStarts ?? files.map(\.start):files.map(\.start)
+        let ends=files.map{$0.at($0.count-1,6)}
+        let longest=max(1,ends[0]-starts[0],ends[1]-starts[1])
+        return (0...1).map{i in
+            ComparisonTimeline(start:starts[i],end:ends[i],scale:alignment == .progress ? max(1,ends[i]-starts[i]):longest)
+        }
+    }
+    private var minimum:Double{min(1,(0...1).map{c2step(files[$0].ptr)/times[$0].scale}.min() ?? 1)}
+    private func request(_ viewport:ComparisonWindow)->PairRequest{
+        PairRequest(ids:ids,times:times,bits:bits,smooth:smooth,range:viewport)
+    }
+    private func render(_ req:PairRequest) async -> PairDrawing? {
+        let sources=files
+        guard ids==req.ids else{return nil}
+        var pair=[Traces]()
+        for i in 0...1 {
+            let t=req.times[i]
+            let config=Projection(bits:req.bits,mode:1,width:2048,divisions:6,original:false,
+                smooth:req.smooth,left:t.start+t.scale*req.range.left,span:t.scale*req.range.span,
+                pins:Array(repeating:"",count:12))
+            guard let trace=await worker.render(sources[i],config),!Task.isCancelled else{return nil}
+            pair.append(trace)
+        }
+        return PairDrawing(req,pair)
+    }
+    private func index(_ i:Int,_ fraction:Double)->Int?{
+        let file=files[i]
+        guard let t=times[i].time(fraction) else{return nil}
+        let n=file.nearest(t), stamp=file.at(n,6)
+        let right=stamp<t ? n+1:n
+        if stamp != t && right<file.count && c2splitBefore(file.ptr,Int32(right)) != 0{return nil}
+        return n
+    }
+    private func value(_ i:Int,_ k:Int)->Double{
+        guard let n=index(i,position) else{return .nan}
+        return files[i].at(n,k)
+    }
+    private func share(_ i:Int)->String{
+        energyPercentage(value(i,3),files[i].at(files[i].count-1,3)) ?? "—"
+    }
+    private func stamp(_ f:Double)->String{
+        alignment == .progress ? num(f*100,range.span<0.01 ? 4:2)+"%":clockText(f*times[0].scale)
+    }
+    private func change(_ i:Int){
+        let panel=NSOpenPanel()
+        panel.allowedContentTypes=[.commaSeparatedText]
+        panel.prompt="Replace "+(i==0 ? "A":"B")
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        loading=true
+        Task{
+            defer{loading=false}
+            guard let file=await readCSV(url) else{error="Choose a compatible seven-column CSV. Both recordings have been kept.";return}
+            activeStarts=nil
+            files[i]=file
+            shown[i]=true
+            reset()
+        }
+    }
+    private func reset(){range=ComparisonWindow();position=0;hover=nil;drag=nil}
+    private func inspect(_ x:Double){
+        hover=min(1,max(0,x))
+        position=range.left+range.span*(hover ?? 0)
+    }
+    private func move(_ next:ComparisonWindow){
+        range=next
+        position=min(next.left+next.span,max(position,next.left))
+    }
+    private func zoom(_ factor:Double,_ anchor:Double,_ original:ComparisonWindow){
+        move(original.zoom(factor,anchor:anchor,minimum:minimum))
+    }
+    private func card(_ i:Int)->some View{
+        let file=files[i], name=i==0 ? "A ━":"B ┄"
+        return VStack(alignment:.leading,spacing:4){
+            HStack{
+                Text(name).bold().foregroundStyle(keys.count==1 ? (i==0 ? traceInk:Ink.energy):Color.white)
+                Text(file.title).bold().lineLimit(1).truncationMode(.middle).help(file.title)
+                Spacer()
+                Button("Replace…"){change(i)}.disabled(loading)
+                Button(shown[i] ? "Hide":"Show",systemImage:shown[i] ? "eye":"eye.slash"){shown[i].toggle()}
+                    .labelStyle(.iconOnly).disabled(!shown[1-i]).help("Toggle trace "+name)
+            }
+            Text(durationLabel(Int((file.at(file.count-1,6)-file.start)/1000))+" · "+file.count.formatted()+" samples · "+file.date)
+                .foregroundStyle(pale).lineLimit(1)
+            HStack{
+                let total=file.at(file.count-1,3)
+                let ratio=total>0 ? value(i,3)/total:0
+                ProgressView(value:ratio.isFinite ? min(1,max(0,ratio)):0).tint(Ink.energy)
+                Text(share(i)+" energy").foregroundStyle(Ink.energy)
+            }
+        }.font(.callout).padding(9).background(panel,in:RoundedRectangle(cornerRadius:12))
+    }
+    private func tile(_ k:Int)->some View{
+        let selected=bits & (1<<k) != 0
+        return Button{
+            if NSEvent.modifierFlags.contains(.option){bits=1<<k}
+            else if bits != 1<<k{bits ^= 1<<k}
+        }label:{
+            VStack(alignment:.leading,spacing:3){
+                Label(channels[k],systemImage:selected ? "checkmark.square.fill":"square").font(.caption.bold())
+                ForEach(0...1,id:\.self){i in
+                    Text((i==0 ? "A  ":"B  ")+metric(value(i,k),k)).font(.system(size:15,weight:.bold))
+                        .foregroundStyle(selected ? Color.white:pale)
+                }
+            }.lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth:.infinity,alignment:.leading)
+                .padding(7).foregroundStyle(selected ? palette[k]:pale)
+                .background(selected ? palette[k].opacity(0.15):panel,in:RoundedRectangle(cornerRadius:10))
+                .overlay(RoundedRectangle(cornerRadius:10).stroke(selected ? palette[k]:plotGridInk))
+        }.buttonStyle(.plain).help("Toggle "+channels[k]+" · Option-click to isolate")
+    }
+
+    private func difference(_ k:Int)->String{
+        let a=value(0,k),b=value(1,k)
+        let percent=comparisonPercent(a,b).map{num($0,2)+"%"} ?? "—"
+        return metric(b-a,k)+" · "+percent
+    }
+    private func tip(_ size:CGSize,_ x:Double)->some View{
+        let w=min(400,max(220,size.width-10))
+        let height=Double(54+keys.count*39)
+        let scale=min(1,size.height/height)
+        let origin=tooltipOrigin(plot:size,box:CGSize(width:w*scale,height:height*scale),cursor:x)
+        return VStack(spacing:3){
+            HStack{Text(alignment.rawValue);Spacer();Text(stamp(position))}
+            HStack{Text("A  "+share(0)+" energy");Spacer();Text("B  "+share(1)+" energy")}
+            Divider()
+            ForEach(keys,id:\.self){k in
+                VStack(spacing:1){
+                    HStack{Text("A  "+metric(value(0,k),k));Spacer();Text("B  "+metric(value(1,k),k))}
+                    Text("Δ B − A   "+difference(k))
+                }.foregroundStyle(palette[k]).frame(height:35)
+            }
+        }.font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.55)
+            .padding(.horizontal,10).frame(width:w,height:height)
+            .background(Midnight.rgb(0x080E16).opacity(0.95),in:RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).stroke(plotGridInk))
+            .scaleEffect(scale,anchor:.topLeading).offset(x:origin.x,y:origin.y).allowsHitTesting(false)
+    }
+
+    private func lines(_ drawing:PairDrawing,_ small:Bool,_ markers:Bool)->some View{
+        Canvas{c,s in
+            let w=s.width,h=s.height
+            let bounds=CGRect(origin:.zero,size:s)
+            c.fill(Path(bounds),with:.color(Midnight.window))
+            c.clip(to:Path(bounds))
+            if !small {
                 var grid=Path()
-                grid.move(to:CGPoint(x:0,y:f*h))
-                grid.addLine(to:CGPoint(x:w,y:f*h))
-                context.stroke(grid,with:.color(plotGridInk),style:plotGridStyle)
-                let tick=String(format:"%.5g",high-f*range)+" "+units[k]
-                context.draw(Text(tick).font(.caption),at:CGPoint(x:-8,y:f*h),anchor:.trailing)
-                if j%2==0 {
-                    context.draw(Text(clockText(f*span)).font(.caption),at:CGPoint(x:f*w,y:h+16),
-                                 anchor:j==0 ? .leading:j==6 ? .trailing:.center)
+                let n=max(2,min(10,Int(w/115)))
+                for i in 0...n{
+                    let x=w*Double(i)/Double(n)
+                    grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:h))
+                }
+                for i in 0...6{
+                    let y=h*Double(i)/6
+                    grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))
+                }
+                c.stroke(grid,with:.color(plotGridInk),style:plotGridStyle)
+                c.stroke(Path(bounds),with:.color(pale.opacity(0.5)))
+            }
+            let req=drawing.request
+            for k in keys {
+                let scale=drawing.axes[k], dy=scale.max-scale.min
+                guard dy>0 else{continue}
+                for i in 0...1 where shown[i] {
+                    let trace=drawing.traces[i], axis=trace.axes[k]
+                    guard axis.present != 0 else{continue}
+                    let ink=keys.count==1 ? (i==0 ? traceInk:Ink.energy):palette[k]
+                    let t=CGAffineTransform(a:w,b:0,c:0,d:h*(axis.max-axis.min)/dy,tx:0,ty:h*(scale.max-axis.max)/dy)
+                    let path=trace.lines[k].applying(t)
+                    if trace.sampleCount==1,let p=path.currentPoint{
+                        c.fill(Path(ellipseIn:CGRect(x:-3,y:p.y-3,width:6,height:6)),with:.color(ink))
+                    }else{
+                        let style=StrokeStyle(lineWidth:small ? 1:1.8,lineCap:.round,dash:i==0 ? []:[6,4])
+                        c.stroke(path,with:.color(ink),style:style)
+                    }
+                    if markers,!small,let n=index(i,position) {
+                        let v=req.smooth ? c2filtered(files[i].ptr,Int32(n),Int32(k)):files[i].at(n,k)
+                        guard v.isFinite else{continue}
+                        let x=(position-req.range.left)*w/req.range.span
+                        let y=h*(scale.max-v)/dy
+                        let box=CGRect(x:x-5,y:y-5,width:10,height:10)
+                        let dot=i==0 ? Path(ellipseIn:box):Path(box)
+                        c.fill(dot,with:.color(ink));c.stroke(dot,with:.color(Midnight.window),lineWidth:1.5)
+                    }
                 }
             }
-            for (i,trace) in traces.enumerated(){
-                let axis=trace.axes[k]
-                guard axis.present != 0 else{continue}
-                let transform=CGAffineTransform(a:w,b:0,c:0,d:h*(axis.max-axis.min)/range,
-                                               tx:0,ty:h*(high-axis.max)/range)
-                let color=i==0 ? traceInk:Ink.energy
-                let path=trace.lines[k].applying(transform)
-                if trace.sampleCount==1,let p=path.currentPoint{
-                    context.fill(Path(ellipseIn:CGRect(x:-3,y:p.y-3,width:6,height:6)),with:.color(color))
-                }else{
-                    context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:2,dash:i==0 ? []:[7,4]))
+            if small{
+                let rect=CGRect(x:w*range.left,y:0,width:w*range.span,height:h)
+                c.fill(Path(rect),with:.color(pale.opacity(0.14)))
+                c.stroke(Path(rect),with:.color(pale))
+            }
+            if markers{
+                let x=w*(position-req.range.left)/req.range.span
+                c.fill(Path(CGRect(x:x,y:0,width:1,height:h)),with:.color(.white.opacity(0.8)))
+            }
+        }
+    }
+    private func scales(_ drawing:PairDrawing,_ right:Bool)->some View{
+        let split=(keys.count+1)/2
+        let cols=right ? Array(keys.dropFirst(split)):Array(keys.prefix(split))
+        return HStack(spacing:3){
+            ForEach(cols,id:\.self){k in
+                let axis=drawing.axes[k]
+                GeometryReader{g in
+                    let edge:Alignment=right ? .leading:.trailing
+                    Text(units[k]).bold().frame(width:g.size.width,alignment:edge).offset(y:-23)
+                    ForEach(0...6,id:\.self){j in
+                        if j%2==0 || g.size.height>115 {
+                            Text(axis.present==0 ? "—":tickLabel(axis,j,6,false))
+                                .lineLimit(1).minimumScaleFactor(0.55)
+                                .frame(width:g.size.width,height:16,alignment:edge)
+                                .offset(y:g.size.height*Double(6-j)/6-8)
+                        }
+                    }
+                }.foregroundStyle(palette[k]).frame(width:54)
+            }
+        }.font(.system(size:12,weight:.medium))
+    }
+    private func timeline(_ drawing:PairDrawing)->some View{
+        Canvas{c,s in
+            let n=max(2,min(10,Int(s.width/115)))
+            for j in 0...n {
+                let f=Double(j)/Double(n)
+                let label=stamp(drawing.request.range.left+f*drawing.request.range.span)
+                c.draw(Text(label).font(.system(size:12).monospacedDigit()).foregroundColor(pale),
+                       at:CGPoint(x:f*s.width,y:10),anchor:j==0 ? .leading:j==n ? .trailing:.center)
+            }
+        }.frame(height:20)
+    }
+    private func interactive(_ drawing:PairDrawing)->some View{
+        GeometryReader{g in
+            let w=max(1,g.size.width)
+            lines(drawing,false,true)
+                .contentShape(Rectangle())
+                .gesture(DragGesture().onChanged{v in
+                    let base=drag ?? range
+                    drag=base
+                    move(ComparisonWindow(base.left-v.translation.width*base.span/w,base.span))
+                }.onEnded{_ in drag=nil})
+                .simultaneousGesture(MagnifyGesture().onChanged{v in
+                    let base=drag ?? range
+                    drag=base
+                    zoom(1/v.magnification,v.startAnchor.x,base)
+                }.onEnded{_ in drag=nil})
+                .onTapGesture(count:2){p in zoom(0.5,p.x/w,range)}
+                .overlay{
+                    PlotWheel(inspect:{f in
+                        if let f,drag==nil{inspect(f)}else{hover=nil}
+                    }){event,anchor,width in
+                        let x=event.scrollingDeltaX,y=event.scrollingDeltaY
+                        guard width>0,x.isFinite,y.isFinite else{return}
+                        if abs(x)>abs(y){
+                            let dx=x*(event.hasPreciseScrollingDeltas ? 1:18)
+                            move(ComparisonWindow(range.left-dx*range.span/width,range.span))
+                        }else{
+                            let delta=y*(event.hasPreciseScrollingDeltas ? 0.012:0.18)
+                            zoom(exp(-min(0.8,max(-0.8,delta))),anchor,range)
+                        }
+                        inspect(anchor)
+                    }
+                }
+            if let hover,drag==nil{tip(g.size,hover*w)}
+        }
+    }
+    private func chart(_ drawing:PairDrawing,export:Bool)->some View{
+        HStack(spacing:7){
+            scales(drawing,false).padding(.bottom,26)
+            VStack(spacing:6){
+                if export{lines(drawing,false,false)}else{interactive(drawing)}
+                timeline(drawing)
+            }
+            scales(drawing,true).padding(.bottom,26)
+        }.padding(.top,28).padding(.horizontal,8).padding(.bottom,3)
+            .background(panel,in:RoundedRectangle(cornerRadius:12))
+    }
+    private func overview(_ drawing:PairDrawing)->some View{
+        GeometryReader{g in
+            lines(drawing,true,true).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance:1).onChanged{v in
+                    let w=max(1,g.size.width)
+                    let start=v.startLocation.x/w,end=min(1,max(0,v.location.x/w))
+                    let base=drag ?? range
+                    drag=base
+                    if base.span<1 && start>=base.left && start<=base.left+base.span{
+                        move(ComparisonWindow(base.left+end-start,base.span))
+                    }else{
+                        move(ComparisonWindow(min(start,end),max(minimum,abs(end-start))))
+                    }
+                }.onEnded{_ in drag=nil})
+                .onTapGesture(count:2){reset()}
+        }.frame(height:38)
+    }
+
+    private func row(_ name:String,_ a:Double,_ b:Double,_ format:(Double)->String)->some View{
+        HStack{
+            Text(name).frame(maxWidth:.infinity,alignment:.leading)
+            ForEach(0...2,id:\.self){i in
+                let v=[a,b,b-a][i]
+                Text(v.isFinite ? format(v):"—").frame(maxWidth:.infinity,alignment:.trailing)
+            }
+        }
+    }
+    private var statistics:some View{
+        let a=files[0],b=files[1]
+        return VStack(spacing:3){
+            HStack{
+                ForEach(["Full session","A","B","Δ B − A"],id:\.self){s in
+                    Text(s).bold().frame(maxWidth:.infinity,alignment:s=="Full session" ? .leading:.trailing)
                 }
             }
-            context.fill(Path(CGRect(x:fraction*w,y:0,width:1,height:h)),with:.color(pale))
-        }.overlay(PlotWheel(inspect:{ if let f=$0{fraction=min(1,max(0,f))} },scroll:{_,_,_ in }))
-        .padding(.leading,96).padding(.trailing,12).padding(.vertical,28)
-        .background(panel,in:RoundedRectangle(cornerRadius:12))
+            row("Duration",a.at(a.count-1,6)-a.start,b.at(b.count-1,6)-b.start){($0<0 ? "−":"")+clockText(abs($0))}
+            row("Energy",a.total.wh,b.total.wh){metric($0,3)}
+            row("Charge",a.total.mah,b.total.mah){num($0,3)+" mAh"}
+            row("Sample average",a.total.avg,b.total.avg){metric($0,2)}
+            row("Peak power",a.total.peak,b.total.peak){metric($0,2)}
+        }.font(.callout).lineLimit(1).minimumScaleFactor(0.65).padding(8).background(panel,in:RoundedRectangle(cornerRadius:10))
+    }
+    private func save(_ drawing:PairDrawing){
+        let image=VStack(alignment:.leading,spacing:12){
+            Text("C2 Link · "+alignment.rawValue+" · "+(smooth ? "Smooth":"Raw")).font(.headline)
+            ForEach(0...1,id:\.self){i in
+                Text((i==0 ? "A ━  ":"B ┄  ")+files[i].title+(shown[i] ? "":" (hidden)")).lineLimit(1)
+            }
+            chart(drawing,export:true)
+            statistics
+        }.monospacedDigit().foregroundStyle(.white).padding().background(Midnight.window)
+        exportPNG(image,size:CGSize(width:1400,height:930))
+    }
+    private var controls:some View{
+        HStack{
+            Picker("Align",selection:$alignment){
+                ForEach(ComparisonAlignment.allCases,id:\.self){mode in
+                    Text(mode.rawValue).tag(mode).disabled(mode == .active && activeStarts==nil)
+                }
+            }.fixedSize().help("First active sample uses power magnitude ≥ "+thresholdText(threshold)+" in both files.")
+            Picker("Display",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
+                .pickerStyle(.segmented).labelsHidden().frame(width:135)
+            Spacer()
+            Text(stamp(position)).bold()
+            if keys.count==1{
+                Text("Δ B − A  "+difference(keys[0])).lineLimit(1).minimumScaleFactor(0.65)
+            }
+            Spacer()
+            Button("−"){zoom(2,0.5,range)}.disabled(range.span>=1)
+            Button("+"){zoom(0.5,0.5,range)}.disabled(range.span<=minimum)
+            Button("Reset zoom"){reset()}
+        }.controlSize(.small).lineLimit(1)
+    }
+    var body:some View{
+        let req=request(range),nav=request(ComparisonWindow())
+        VStack(spacing:7){
+            controls
+            HStack{
+                card(0)
+                Button("Swap",systemImage:"arrow.left.arrow.right"){
+                    files.swapAt(0,1)
+                    activeStarts?.swapAt(0,1)
+                    shown.swapAt(0,1)
+                }.labelStyle(.iconOnly).help("Swap A and B").disabled(loading)
+                card(1)
+            }
+            HStack(spacing:5){ForEach(0..<6,id:\.self){k in tile(k)}}
+            if let main,main.request.ids==ids,main.request.bits==bits{
+                chart(main,export:false)
+            }else{ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)}
+            if let mini,mini.request==nav{overview(mini)}
+            DisclosureGroup("Session comparison",isExpanded:$expanded){statistics}
+            if !expanded{
+                Text("Hover to compare raw samples · Option-click to isolate · Scroll or pinch to zoom · Drag below to select a range")
+                    .font(.caption).foregroundStyle(pale)
+            }
+        }.monospacedDigit().padding(10).background(Midnight.window).environment(\.colorScheme,.dark)
+        .navigationTitle("Compare CSVs")
+        .toolbar{
+            Button("Export PNG",systemImage:"photo"){if let main{save(main)}}.disabled(main?.request != req)
+            Button("Done",action:done)
+        }
+        .alert("Could not replace CSV",isPresented:Binding(get:{!error.isEmpty},set:{_ in error=""})){
+            Button("OK"){error=""}
+        } message:{Text(error)}
+        .onChange(of:alignment){_,_ in reset()}
+        .task(id:ids){
+            let pair=files
+            let limit=UserDefaults.standard.object(forKey:"Threshold") as? Double ?? 0.1
+            threshold=limit
+            let starts=await Task.detached{
+                pair.compactMap{file -> Double? in
+                    let n=c2firstActive(file.ptr,limit)
+                    return n<0 ? nil:file.at(Int(n),6)
+                }
+            }.value
+            guard !Task.isCancelled else{return}
+            activeStarts=starts.count==2 ? starts:nil
+            if starts.count<2 && alignment == .active{alignment = .elapsed}
+        }
+        .task(id:req){
+            if req==nav{main=mini?.request==req ? mini:nil}
+            else if let result=await render(req),!Task.isCancelled{main=result}
+        }
+        .task(id:nav){
+            if let result=await render(nav),!Task.isCancelled{
+                mini=result
+                if range==nav.range{main=result}
+            }
+        }
     }
 }

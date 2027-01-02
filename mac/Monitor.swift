@@ -62,6 +62,7 @@ enum TraceCursor {
 struct LiveTraces:View{
     @State private var geometry=LiveGeometry()
     var inset:Double {
+        if bits.nonzeroBitCount>1{return 112}
         let font=NSFont.monospacedDigitSystemFont(ofSize:NSFont.smallSystemFontSize,weight:.regular)
         let sample=bits==32 ? "−100":bits & 4 != 0 ? "−0.0001 mW":"−0.000001"
         return ceil((sample as NSString).size(withAttributes:[.font:font]).width)+10
@@ -160,6 +161,15 @@ struct LiveTraces:View{
                     context.stroke(line,with:.color(plotGridInk),style:plotGridStyle)
                     let label=abs(v)<step*1e-7 ? "0":milli ? String(format:"%.4g mW",v*1000):String(format:"%.6g",v)
                     context.draw(Text(label).font(.caption.monospacedDigit()).foregroundColor(.secondary),at:CGPoint(x:inset-7,y:z),anchor:.trailing)
+                }
+                if lanes>1 {
+                    let v=last>=first ? c2plot(last,channel,6):Double.nan
+                    let label=liveNames[k]+" ("+liveUnits[k]+")"
+                    let point=CGPoint(x:inset-7,y:y+h/2)
+                    context.draw(Text(label).font(.caption.bold()).foregroundColor(inks[k]),
+                        at:CGPoint(x:point.x,y:point.y-8),anchor:.trailing)
+                    context.draw(Text(v.isFinite ? num(v,liveDigits[k]):"—").font(.callout.bold().monospacedDigit()).foregroundColor(inks[k]),
+                        at:CGPoint(x:point.x,y:point.y+8),anchor:.trailing)
                 }
                 let shape:LiveGeometry.Shape
                 if let saved=geometry.shapes[k]{shape=saved}else{
@@ -309,6 +319,9 @@ struct MonitorPage:View{
     @EnvironmentObject private var desk:Desk
     @ObservedObject private var km=KMModel.shared
     @AppStorage("liveScale") var scale:LiveScale = .auto
+    @AppStorage("fitBluetoothSignal") private var fitSignal=false
+    @AppStorage("liveGraphInspected") private var inspected=false
+    private var graphScale:LiveScale{bits==32 ? (fitSignal ? .detail:.auto):scale}
     @AppStorage("liveChannels") private var storedChannels=4
     private var bits:Int{LiveMeasurement.supported(storedChannels)}
     @AppStorage("Threshold") private var threshold=0.1
@@ -361,10 +374,10 @@ struct MonitorPage:View{
     }
     private func interactiveGraph(_ date:Date)->some View{
         GeometryReader{geo in
-            let inset=LiveTraces(bits:bits,seconds:span,scale:scale).inset
+            let inset=LiveTraces(bits:bits,seconds:span,scale:graphScale).inset
             let width=max(1,geo.size.width-inset-14)
             let cursor=heldFraction.map{inset+width*$0} ?? pointer
-            LiveTraces(pointer:cursor,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale)
+            LiveTraces(pointer:cursor,refresh:date,pinnedEnd:endpoint,bits:bits,seconds:span,scale:graphScale)
                 .contentShape(Rectangle())
                 .onTapGesture(count:2){follow()}
                 .onTapGesture{p in
@@ -378,6 +391,7 @@ struct MonitorPage:View{
                     switch phase{
                     case .active(let p):
                         if p.x>=inset && p.x<=inset+width && c2plotCount()>0 {
+                            if !inspected{inspected=true}
                             // Hover tracks live data until a click pins the window.
                             pointer=p.x
                         }else{pointer=nil;inspecting=nil}
@@ -434,7 +448,18 @@ struct MonitorPage:View{
                     summary("Profile",contract.profile,.primary)
                 }.monospacedDigit()}
                 DisclosureGroup("Advanced diagnostics",isExpanded:$diagnostics){
-                    if available{Text(contract.fields.joined(separator:"  ·  ")).foregroundStyle(TileInk.secondary).textSelection(.enabled)}
+                    if available{
+                        let raw=contract.fields.joined(separator:"  ·  ")
+                        HStack{
+                            Text("Raw PD data").bold()
+                            Text(raw).foregroundStyle(TileInk.secondary).textSelection(.enabled)
+                            Spacer()
+                            Button("Copy",systemImage:"doc.on.doc"){
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(raw,forType:.string)
+                            }.controlSize(.small)
+                        }
+                    }
                     HStack{
                         ForEach(0..<4,id:\.self){i in
                             let v=c2live() != 0 ? value(c2metric(6,Int32(i)),3,"V"):"—"
@@ -484,19 +509,24 @@ struct MonitorPage:View{
     }
     private var options:some View{
         MoreActions(title:"Graph options"){
+            if bits==32{
+                Toggle("Fit Signal",isOn:$fitSignal)
+            }else{
             Picker("Y-axis scale · "+scale.rawValue,selection:$scale){
                 ForEach(LiveScale.allCases,id:\.self){mode in Text(mode.rawValue).tag(mode)}
+            }
             }
             Divider()
             rangePicker
             if UserDefaults.standard.bool(forKey:"AdvancedRecording"){
-                Button("Export graph…",systemImage:"square.and.arrow.up"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:scale).padding(),size:CGSize(width:1120,height:480))}
+                Button("Export graph…",systemImage:"square.and.arrow.up"){exportPNG(LiveTraces(pinnedEnd:endpoint,bits:bits,seconds:span,scale:graphScale).padding(),size:CGSize(width:1120,height:480))}
             }
         }
     }
     var actions:some View{
         HStack(spacing:8){
             let held=pinned != nil || heldFraction != nil
+            if held || !inspected || pointer != nil {
             ZStack{
                 Button("Return to live"){follow()}.buttonStyle(.borderedProminent)
                     .help("The graph is held. Return to the latest readings without changing recording.")
@@ -505,6 +535,7 @@ struct MonitorPage:View{
                     Text(pointer == nil ? "Hover to inspect":"Click to hold")
                         .font(.caption).foregroundStyle(TileInk.secondary)
                 }
+            }
             }
             if !activeGraphPath().isEmpty {
                 Button("Open recording graph",systemImage:"chart.xyaxis.line"){desk.showRecording(activeGraphPath())}
@@ -523,8 +554,9 @@ struct MonitorPage:View{
         HStack(spacing:10){
             Button(curve ? "Collapse graph":"Show graph",systemImage:curve ? "chevron.down":"chevron.right"){curve.toggle();expanded=false;follow()}.labelStyle(.iconOnly).buttonStyle(.plain)
             measurement
-            ForEach(0..<6,id:\.self){i in
-                if bits.nonzeroBitCount>1 && bits & (1<<i) != 0{Label(liveNames[i],systemImage:"circle.fill").foregroundStyle(inks[i]).font(.caption.bold())}
+            if bits==32{
+                Toggle("Fit Signal",isOn:$fitSignal).toggleStyle(.button).controlSize(.small)
+                    .help("Fit the scale to visible Bluetooth readings. Turn off for the fixed signal range.")
             }
             if c2plotCount()>0 && ![0.0,60,300,900].contains(seconds){Text(num(seconds,seconds.rounded()==seconds ? 0:1)+" s").monospacedDigit().font(.caption)}
         }.fixedSize()
@@ -539,8 +571,8 @@ struct MonitorPage:View{
                 }
             }else{
             ViewThatFits(in:.horizontal){
-                HStack(spacing:10){graphTitle;Spacer(minLength:4);recordingControl;actions;timeRanges.disabled(c2plotCount()==0)}
-                HStack(spacing:8){graphTitle;Spacer(minLength:4);recordingControl;actions}
+                HStack(spacing:10){graphTitle;Spacer(minLength:4);actions;recordingControl;timeRanges.disabled(c2plotCount()==0)}
+                HStack(spacing:8){graphTitle;Spacer(minLength:4);actions;recordingControl}
                 VStack{HStack{measurement;Spacer();actions};recordingControl}
             }
                 let empty=c2plotCount()==0 && !flag(13)

@@ -59,3 +59,33 @@ func comparisonTime(elapsed: Double, first: Double, last: Double) -> Double? {
     guard elapsed >= 0, elapsed <= last-first else { return nil }
     return first+elapsed
 }
+
+enum ComparisonAlignment:String,CaseIterable {
+    case elapsed="Elapsed time", progress="Duration (%)", active="First active sample"
+}
+
+struct ComparisonWindow:Equatable {
+    var left=0.0, span=1.0
+    init(_ start:Double=0,_ width:Double=1){
+        span=min(1,max(0.0000001,width))
+        left=min(1-span,max(0,start))
+    }
+    func zoom(_ factor:Double,anchor:Double,minimum:Double)->Self {
+        let width=min(1,max(minimum,span*factor))
+        return Self(left+anchor*(span-width),width)
+    }
+}
+
+struct ComparisonTimeline:Equatable {
+    let start:Double, end:Double, scale:Double
+    func time(_ fraction:Double)->Double? {
+        if fraction==1 && scale==end-start{return end}
+        return comparisonTime(elapsed:fraction*scale,first:start,last:end)
+    }
+}
+
+func comparisonPercent(_ a:Double,_ b:Double)->Double? {
+    guard a.isFinite,b.isFinite,a != 0 else{return nil}
+    let result=(b-a)/abs(a)*100
+    return result.isFinite ? result:nil
+}

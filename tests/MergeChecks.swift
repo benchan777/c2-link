@@ -124,6 +124,10 @@ import Foundation
             prefs.set("changed",forKey:key+".stamp")
             precondition(Recording(a.id).captureBytes==nil)
         }
+        let signal=LiveScale.auto.bounds(-84,-76,channel:5)
+        let fitted=LiveScale.detail.bounds(-84,-76,channel:5)
+        precondition(signal.low == -100 && signal.high == -20)
+        precondition(fitted.low <= -84 && fitted.high >= -76 && fitted.high-fitted.low<40)
         let idleAxis=LiveScale.auto.bounds(0,0,channel:2)
         precondition(idleAxis.low==0 && idleAxis.high>0 && idleAxis.step>0)
         let detail=LiveScale.detail.bounds(57.01,57.09,channel:2)

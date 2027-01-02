@@ -146,7 +146,7 @@ struct ViewerHost:View {
                     Task {
                         defer{comparing=false}
                         if let other=await readCSV(url){
-                            second=other
+                            desk.preview(snapshot,with:other)
                             message=""
                         }else{message="Could not compare this file. Choose a compatible seven-column CSV."}
                     }
@@ -198,7 +198,7 @@ struct ViewerHost:View {
     }
 }
 
-private func readCSV(_ url:URL) async -> Snapshot? {
+func readCSV(_ url:URL) async -> Snapshot? {
     await Task.detached(priority:.userInitiated){
         let accessing=url.startAccessingSecurityScopedResource()
         defer{if accessing{url.stopAccessingSecurityScopedResource()}}
@@ -260,7 +260,7 @@ struct CSVDrop:ViewModifier {
         receiveCSVs(panel.urls,intent)
     }
 
-    private func preview(_ file:Snapshot,with other:Snapshot?=nil){
+    func preview(_ file:Snapshot,with other:Snapshot?=nil){
         let key=(other==nil ? "preview-":"pair-")+UUID().uuidString
         pending[key]=file
         comparisons[key]=other

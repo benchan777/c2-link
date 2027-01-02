@@ -86,6 +86,12 @@ int main(void){
   v[i]=(Sample){{12+(i%3-1)*.01,1.7+(i%5-2)*.01,i==140?60:20+(i%5-2)*.05},i*.005,i*.0004,t,t,i==200?NAN:7.1};
  }
  assert(c2nearest(&file,304500)==299);
+ Sample active[4]={0};
+ Series probe={active,4,0,1000,1,NULL};
+ active[0].val[2]=NAN;active[1].val[2]=0.05;active[2].val[2]=-0.1;
+ assert(c2firstActive(&probe,0.1)==2 && c2firstActive(&probe,1)==-1);
+ assert(c2filtered(&file,300,2)==filtered(file,300,2));
+ assert(c2filtered(&file,300,3)==c2at(&file,300,3));
  assert(!c2splitBefore(&file,299) && c2splitBefore(&file,300));
  assert(fabs(filtered(file,300,2)-19.95)<1e-9);
  assert(isnan(filtered(file,200,5)));

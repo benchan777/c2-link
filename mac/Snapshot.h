@@ -15,6 +15,12 @@ double c2at(void *p,int index,int k){
 }
 int c2nearest(void *p,double t){return nearest(*(Series*)p,t);}
 int c2splitBefore(void *p,int i){return splitBefore(*(Series*)p,i);}
+double c2filtered(void *p,int i,int k){return filtered(*(Series*)p,i,k);}
+int c2firstActive(void *p,double threshold){
+ Series *s=p;
+ for(int i=0;i<s->n;i++){double w=s->v[i].val[2];if(isfinite(w)&&fabs(w)>=threshold)return i;}
+ return -1;
+}
 C2Totals c2totals(void *p,int l,int r){
  Range m=measures(*(Series*)p,l,r);
  return (C2Totals){m.wh,m.peak,m.avg,m.mah,m.trough};

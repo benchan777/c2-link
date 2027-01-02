@@ -195,6 +195,13 @@ private struct MenuReading:View {
 struct SignalMeter:View{
     let db:Int
     var barsOnly=false
+    private var quality:String{["Unavailable","Weak","Fair","Good","Strong"][bars]}
+    private var hint:String{
+        let age=c2signalAge()
+        guard db != 0,age>=0 else{return "Waiting for a Bluetooth signal reading"}
+        let stamp=Date(timeIntervalSinceNow:-age).formatted(date:.omitted,time:.standard)
+        return "\(quality) · \(db) dBm · Measured at \(stamp)"+(bars==1 ? " · Move closer to the meter.":"")
+    }
     var bars:Int{db==0 ? 0:db >= -60 ? 4:db >= -70 ? 3:db >= -80 ? 2:1}
     var body:some View{
         HStack(spacing:5){
@@ -203,9 +210,10 @@ struct SignalMeter:View{
                     RoundedRectangle(cornerRadius:1).fill(Color.primary.opacity(i<=bars ? 0.9:0.22)).frame(width:3,height:CGFloat(i*3))
                 }
             }
+            if !barsOnly && bars>0{Text(quality).font(.caption)}
             if !barsOnly{Text(db==0 ? "— dBm":"\(db) dBm").monospacedDigit().frame(width:db < -99 ? 66:58,alignment:.leading)}
         }.foregroundStyle(bars==1 ? AnyShapeStyle(Color.orange):AnyShapeStyle(TileInk.secondary))
-         .fixedSize().help(bars==1 ? "Weak Bluetooth signal. Move closer to the meter.":info(5))
+         .fixedSize().help(hint).accessibilityLabel(hint)
     }
 }
 struct Workspace:View{

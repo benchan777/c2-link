@@ -34,6 +34,7 @@ static int preferredRank=0,explicitSelection=0;
 static int selected=-1,rateIndex=2;
 static unsigned long long exportedCount;
 static double signalAt,nextSignal;
+double c2signalAge(void){return signalAt ? now()-signalAt : -1;}
 static int stalled,writeFailures;
 static NSMutableArray *namesList;
 #include "library.h"
