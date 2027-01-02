@@ -1143,7 +1143,7 @@ private func energyPercentage(_ wh:Double,_ sum:Double)->String?{
 }
 
 private struct PairRequest:Equatable {
-    let ids:[ObjectIdentifier], times:[ComparisonTimeline], bits:Int, smooth:Bool
+    let ids:[ObjectIdentifier], times:[ComparisonTimeline], bits:Int, smooth:Bool, energy:Bool
     let range:ComparisonWindow
 }
 
@@ -1169,6 +1169,11 @@ struct CSVComparison:View {
     @State private var files:[Snapshot]
     let done:()->Void
     @State private var bits=4
+    @State private var custom=4
+    @State private var energyReady=false
+    private let presets=[("Power",12),("V/A/W",7),("V/A/W/Wh",15),("Capacity",24),("All",63),("Custom",0)]
+    private func recordingInk(_ i:Int)->Color{i==0 ? traceInk:Ink.energy}
+    private var normalized:Bool{alignment == .progress || alignment == .energy}
     @State private var smooth=false
     @State private var alignment=ComparisonAlignment.elapsed
     @State private var activeStarts:[Double]?
@@ -1201,7 +1206,7 @@ struct CSVComparison:View {
     }
     private var minimum:Double{min(1,(0...1).map{c2step(files[$0].ptr)/times[$0].scale}.min() ?? 1)}
     private func request(_ viewport:ComparisonWindow)->PairRequest{
-        PairRequest(ids:ids,times:times,bits:bits,smooth:smooth,range:viewport)
+        PairRequest(ids:ids,times:times,bits:bits,smooth:smooth,energy:alignment == .energy && energyReady,range:viewport)
     }
     private func render(_ req:PairRequest) async -> PairDrawing? {
         let sources=files
@@ -1209,8 +1214,9 @@ struct CSVComparison:View {
         var pair=[Traces]()
         for i in 0...1 {
             let t=req.times[i]
-            let config=Projection(bits:req.bits,mode:1,width:2048,divisions:6,original:false,
-                smooth:req.smooth,left:t.start+t.scale*req.range.left,span:t.scale*req.range.span,
+            let config=Projection(bits:req.bits,mode:req.energy ? 4:1,width:2048,divisions:6,original:false,
+                smooth:req.smooth,left:req.energy ? req.range.left:t.start+t.scale*req.range.left,
+                span:req.energy ? req.range.span:t.scale*req.range.span,
                 pins:Array(repeating:"",count:12))
             guard let trace=await worker.render(sources[i],config),!Task.isCancelled else{return nil}
             pair.append(trace)
@@ -1219,6 +1225,11 @@ struct CSVComparison:View {
     }
     private func index(_ i:Int,_ fraction:Double)->Int?{
         let file=files[i]
+        if alignment == .energy {
+            guard energyReady else{return nil}
+            let n=c2energyIndex(file.ptr,fraction)
+            return n<0 ? nil:Int(n)
+        }
         guard let t=times[i].time(fraction) else{return nil}
         let n=file.nearest(t), stamp=file.at(n,6)
         let right=stamp<t ? n+1:n
@@ -1230,10 +1241,11 @@ struct CSVComparison:View {
         return files[i].at(n,k)
     }
     private func share(_ i:Int)->String{
-        energyPercentage(value(i,3),files[i].at(files[i].count-1,3)) ?? "—"
+        let base=alignment == .energy ? files[i].at(0,3):0
+        return energyPercentage(value(i,3)-base,files[i].at(files[i].count-1,3)-base) ?? "—"
     }
     private func stamp(_ f:Double)->String{
-        alignment == .progress ? num(f*100,range.span<0.01 ? 4:2)+"%":clockText(f*times[0].scale)
+        normalized ? num(f*100,range.span<0.01 ? 4:2)+"%":clockText(f*times[0].scale)
     }
     private func change(_ i:Int){
         let panel=NSOpenPanel()
@@ -1245,6 +1257,8 @@ struct CSVComparison:View {
             defer{loading=false}
             guard let file=await readCSV(url) else{error="Choose a compatible seven-column CSV. Both recordings have been kept.";return}
             activeStarts=nil
+            energyReady=false
+            if alignment == .energy || alignment == .active{alignment = .elapsed}
             files[i]=file
             shown[i]=true
             reset()
@@ -1266,7 +1280,7 @@ struct CSVComparison:View {
         let file=files[i], name=i==0 ? "A ━":"B ┄"
         return VStack(alignment:.leading,spacing:4){
             HStack{
-                Text(name).bold().foregroundStyle(keys.count==1 ? (i==0 ? traceInk:Ink.energy):Color.white)
+                Text(name).bold().foregroundStyle(recordingInk(i))
                 Text(file.title).bold().lineLimit(1).truncationMode(.middle).help(file.title)
                 Spacer()
                 Button("Replace…"){change(i)}.disabled(loading)
@@ -1276,10 +1290,11 @@ struct CSVComparison:View {
             Text(durationLabel(Int((file.at(file.count-1,6)-file.start)/1000))+" · "+file.count.formatted()+" samples · "+file.date)
                 .foregroundStyle(pale).lineLimit(1)
             HStack{
-                let total=file.at(file.count-1,3)
-                let ratio=total>0 ? value(i,3)/total:0
-                ProgressView(value:ratio.isFinite ? min(1,max(0,ratio)):0).tint(Ink.energy)
-                Text(share(i)+" energy").foregroundStyle(Ink.energy)
+                let base=alignment == .energy ? file.at(0,3):0
+                let total=file.at(file.count-1,3)-base
+                let ratio=total>0 ? (value(i,3)-base)/total:0
+                ProgressView(value:ratio.isFinite ? min(1,max(0,ratio)):0).tint(recordingInk(i))
+                Text(metric(value(i,3),3)+" · "+share(i)).foregroundStyle(recordingInk(i)).lineLimit(1)
             }
         }.font(.callout).padding(9).background(panel,in:RoundedRectangle(cornerRadius:12))
     }
@@ -1288,12 +1303,16 @@ struct CSVComparison:View {
         return Button{
             if NSEvent.modifierFlags.contains(.option){bits=1<<k}
             else if bits != 1<<k{bits ^= 1<<k}
+            if !presets.contains(where:{$0.1==bits}){custom=bits}
         }label:{
             VStack(alignment:.leading,spacing:3){
                 Label(channels[k],systemImage:selected ? "checkmark.square.fill":"square").font(.caption.bold())
                 ForEach(0...1,id:\.self){i in
-                    Text((i==0 ? "A  ":"B  ")+metric(value(i,k),k)).font(.system(size:15,weight:.bold))
-                        .foregroundStyle(selected ? Color.white:pale)
+                    HStack(spacing:3){
+                        Text(i==0 ? "A":"B").foregroundStyle(recordingInk(i))
+                        Spacer(minLength:0)
+                        Text(metric(value(i,k),k)).foregroundStyle(selected ? Color.white:pale)
+                    }.font(.system(size:15,weight:.bold)).opacity(selected ? 1:0.78)
                 }
             }.lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth:.infinity,alignment:.leading)
                 .padding(7).foregroundStyle(selected ? palette[k]:pale)
@@ -1304,24 +1323,36 @@ struct CSVComparison:View {
 
     private func difference(_ k:Int)->String{
         let a=value(0,k),b=value(1,k)
-        let percent=comparisonPercent(a,b).map{num($0,2)+"%"} ?? "—"
-        return metric(b-a,k)+" · "+percent
+        guard (b-a).isFinite else{return "—"}
+        let percent=comparisonPercent(a,b).map{deltaSign($0)+num(abs($0),2)+"%"} ?? "—"
+        return deltaSign(b-a)+metric(abs(b-a),k)+" ("+percent+")"
     }
     private func tip(_ size:CGSize,_ x:Double)->some View{
-        let w=min(400,max(220,size.width-10))
-        let height=Double(54+keys.count*39)
-        let scale=min(1,size.height/height)
+        let w=460.0
+        let height=Double(105+keys.count*42)
+        let scale=max(0,min(1,size.height/height,(size.width-6)/w))
         let origin=tooltipOrigin(plot:size,box:CGSize(width:w*scale,height:height*scale),cursor:x)
         return VStack(spacing:3){
             HStack{Text(alignment.rawValue);Spacer();Text(stamp(position))}
-            HStack{Text("A  "+share(0)+" energy");Spacer();Text("B  "+share(1)+" energy")}
+            Divider()
+            HStack{
+                ForEach(0...1,id:\.self){i in
+                    VStack(alignment:.trailing,spacing:4){
+                        Text((i==0 ? "A ━  ":"B ┄  ")+files[i].title).truncationMode(.middle)
+                        Text(metric(value(i,3),3)+" · "+share(i))
+                        if alignment == .energy {
+                            Text(index(i,position).map{clockText(files[i].at($0,6)-files[i].start)} ?? "—")
+                        }
+                        ForEach(keys.filter{$0 != 3},id:\.self){k in
+                            Text(metric(value(i,k),k)).foregroundStyle(keys.count==1 ? recordingInk(i):palette[k])
+                        }
+                    }.foregroundStyle(recordingInk(i)).frame(maxWidth:.infinity,alignment:.trailing)
+                }
+            }
             Divider()
             ForEach(keys,id:\.self){k in
-                VStack(spacing:1){
-                    HStack{Text("A  "+metric(value(0,k),k));Spacer();Text("B  "+metric(value(1,k),k))}
-                    Text("Δ B − A   "+difference(k))
-                }.foregroundStyle(palette[k]).frame(height:35)
-            }
+                HStack{Text("Δ B − A · "+channels[k]);Spacer();Text(difference(k))}
+            }.foregroundStyle(Color.white)
         }.font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.55)
             .padding(.horizontal,10).frame(width:w,height:height)
             .background(Midnight.rgb(0x080E16).opacity(0.95),in:RoundedRectangle(cornerRadius:12))
@@ -1376,10 +1407,32 @@ struct CSVComparison:View {
                     }
                 }
             }
+            if !small {
+                for i in 0...1 where shown[i] {
+                    let t=req.times[i]
+                    let end=normalized ? 1:(t.end-t.start)/t.scale
+                    let x=w*(end-req.range.left)/req.range.span
+                    guard x>=0,x<=w+0.001 else{continue}
+                    let color=recordingInk(i)
+                    c.fill(Path(CGRect(x:min(x,w-1),y:0,width:1,height:h)),with:.color(color.opacity(0.45)))
+                    let file=files[i]
+                    let duration=durationLabel(Int((file.at(file.count-1,6)-file.start)/1000))
+                    let label=(i==0 ? "A  ":"B  ")+duration+" · "+metric(file.at(file.count-1,3),3)
+                    let text=c.resolve(Text(label).font(.caption.bold()).foregroundColor(color))
+                    let width=text.measure(in:s).width+12
+                    let box=CGRect(x:max(0,min(w-width,x-width)),y:4+Double(i)*22,width:width,height:20)
+                    c.fill(Path(roundedRect:box,cornerRadius:5),with:.color(panel.opacity(0.95)))
+                    c.draw(text,at:CGPoint(x:box.midX,y:box.midY))
+                }
+            }
             if small{
                 let rect=CGRect(x:w*range.left,y:0,width:w*range.span,height:h)
                 c.fill(Path(rect),with:.color(pale.opacity(0.14)))
                 c.stroke(Path(rect),with:.color(pale))
+                for x in [rect.minX,rect.maxX]{
+                    let grip=CGRect(x:max(0,min(w-7,x-3.5)),y:h/2-12,width:7,height:24)
+                    c.fill(Path(roundedRect:grip,cornerRadius:3),with:.color(pale))
+                }
             }
             if markers{
                 let x=w*(position-req.range.left)/req.range.span
@@ -1413,7 +1466,10 @@ struct CSVComparison:View {
             let n=max(2,min(10,Int(s.width/115)))
             for j in 0...n {
                 let f=Double(j)/Double(n)
-                let label=stamp(drawing.request.range.left+f*drawing.request.range.span)
+                let viewport=drawing.request.range
+                let point=viewport.left+f*viewport.span
+                let unit=drawing.request.times[0].scale
+                let label=normalized ? stamp(point):comparisonTick(point*unit,step:unit*viewport.span/Double(n))
                 c.draw(Text(label).font(.system(size:12).monospacedDigit()).foregroundColor(pale),
                        at:CGPoint(x:f*s.width,y:10),anchor:j==0 ? .leading:j==n ? .trailing:.center)
             }
@@ -1473,14 +1529,23 @@ struct CSVComparison:View {
                     let start=v.startLocation.x/w,end=min(1,max(0,v.location.x/w))
                     let base=drag ?? range
                     drag=base
-                    if base.span<1 && start>=base.left && start<=base.left+base.span{
+                    let right=base.left+base.span
+                    let dl=abs(start-base.left),dr=abs(start-right)
+                    if min(dl,dr)*w<=9 {
+                        if dl<=dr {
+                            let left=min(right-minimum,end)
+                            move(ComparisonWindow(left,right-left))
+                        }else{
+                            move(ComparisonWindow(base.left,max(minimum,end-base.left)))
+                        }
+                    }else if base.span<1 && start>=base.left && start<=base.left+base.span{
                         move(ComparisonWindow(base.left+end-start,base.span))
                     }else{
                         move(ComparisonWindow(min(start,end),max(minimum,abs(end-start))))
                     }
                 }.onEnded{_ in drag=nil})
                 .onTapGesture(count:2){reset()}
-        }.frame(height:38)
+        }.frame(height:54).help("Drag an edge to resize, drag inside to pan, or double-click to reset.")
     }
 
     private func row(_ name:String,_ a:Double,_ b:Double,_ format:@escaping (Double)->String)->some View{
@@ -1488,9 +1553,17 @@ struct CSVComparison:View {
             Text(name).frame(maxWidth:.infinity,alignment:.leading)
             ForEach(0...2,id:\.self){i in
                 let v=[a,b,b-a][i]
-                Text(v.isFinite ? format(v):"—").frame(maxWidth:.infinity,alignment:.trailing)
+                Text(v.isFinite ? (i==2 ? deltaSign(v)+format(abs(v)):format(v)):"—").frame(maxWidth:.infinity,alignment:.trailing)
             }
         }
+    }
+    private var summary:String{
+        let a=files[0],b=files[1]
+        let dt=(b.at(b.count-1,6)-b.start)-(a.at(a.count-1,6)-a.start)
+        func delta(_ v:Double,_ k:Int)->String{v.isFinite ? deltaSign(v)+metric(abs(v),k):"—"}
+        return ["Full session Δ B − A","Duration "+deltaSign(dt)+clockText(abs(dt)),
+                "Energy "+delta(b.total.wh-a.total.wh,3),"Average "+delta(b.total.avg-a.total.avg,2),
+                "Peak "+delta(b.total.peak-a.total.peak,2)].joined(separator:"    ·    ")
     }
     private var statistics:some View{
         let a=files[0],b=files[1]
@@ -1522,9 +1595,9 @@ struct CSVComparison:View {
         HStack{
             Picker("Align",selection:$alignment){
                 ForEach(ComparisonAlignment.allCases,id:\.self){mode in
-                    Text(mode.rawValue).tag(mode).disabled(mode == .active && activeStarts==nil)
+                    Text(mode.rawValue).tag(mode).disabled((mode == .active && activeStarts==nil) || (mode == .energy && !energyReady))
                 }
-            }.fixedSize().help("First active sample uses power magnitude ≥ "+thresholdText(threshold)+" in both files.")
+            }.fixedSize().help("First active sample uses power magnitude ≥ "+thresholdText(threshold)+" in both files. Energy (%) aligns the Wh gained since each first sample. Both files need nondecreasing energy with a positive gain.")
             Picker("Display",selection:$smooth){Text("Raw").tag(false);Text("Smooth").tag(true)}
                 .pickerStyle(.segmented).labelsHidden().frame(width:135)
             Spacer()
@@ -1552,18 +1625,23 @@ struct CSVComparison:View {
                 card(1)
             }
             HStack(spacing:5){ForEach(0..<6,id:\.self){k in tile(k)}}
-            if let main,main.request.ids==ids,main.request.bits==bits{
+            if let main,main.request.ids==ids,main.request.bits==bits,main.request.energy==req.energy{
                 chart(main,export:false)
             }else{ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)}
             if let mini,mini.request==nav{overview(mini)}
             DisclosureGroup("Session comparison",isExpanded:$expanded){statistics}
             if !expanded{
-                Text("Hover to compare raw samples · Option-click to isolate · Scroll or pinch to zoom · Drag below to select a range")
+                Text(summary).lineLimit(1).minimumScaleFactor(0.65)
                     .font(.caption).foregroundStyle(pale)
             }
         }.monospacedDigit().padding(10).background(Midnight.window).environment(\.colorScheme,.dark)
         .navigationTitle("Compare CSVs")
         .toolbar{
+            Picker("Measurements",selection:Binding(get:{
+                presets.contains(where:{$0.1==bits}) ? bits:0
+            },set:{bits=$0==0 ? custom:$0})){
+                ForEach(presets,id:\.1){p in Text(p.0).tag(p.1)}
+            }.pickerStyle(.segmented).labelsHidden().help("Custom restores your last manual trace combination.")
             Button("Export PNG",systemImage:"photo"){if let main{save(main)}}.disabled(main?.request != req)
             Button("Done",action:done)
         }
@@ -1581,7 +1659,10 @@ struct CSVComparison:View {
                     return n<0 ? nil:file.at(Int(n),6)
                 }
             }.value
+            let ready=await Task.detached{pair.allSatisfy{c2energyReady($0.ptr) != 0}}.value
             guard !Task.isCancelled else{return}
+            energyReady=ready
+            if !ready && alignment == .energy{alignment = .elapsed}
             activeStarts=starts.count==2 ? starts:nil
             if starts.count<2 && alignment == .active{alignment = .elapsed}
         }

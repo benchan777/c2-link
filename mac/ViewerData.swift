@@ -61,7 +61,7 @@ func comparisonTime(elapsed: Double, first: Double, last: Double) -> Double? {
 }
 
 enum ComparisonAlignment:String,CaseIterable {
-    case elapsed="Elapsed time", progress="Duration (%)", active="First active sample"
+    case elapsed="Elapsed time", progress="Duration (%)", active="First active sample", energy="Energy (%)"
 }
 
 struct ComparisonWindow:Equatable {
@@ -88,4 +88,15 @@ func comparisonPercent(_ a:Double,_ b:Double)->Double? {
     guard a.isFinite,b.isFinite,a != 0 else{return nil}
     let result=(b-a)/abs(a)*100
     return result.isFinite ? result:nil
+}
+
+func comparisonTick(_ milliseconds:Double,step:Double)->String {
+    let ms=Int(milliseconds.rounded())
+    let t=step<1000 ? ms/1000:Int((milliseconds/1000).rounded())
+    let label=t>=3600 ? String(format:"%d:%02d:%02d",t/3600,t/60%60,t%60):String(format:"%d:%02d",t/60,t%60)
+    return step<1000 ? label+String(format:".%03d",ms%1000):label
+}
+
+func deltaSign(_ value:Double)->String {
+    value>0 ? "+":value<0 ? "−":""
 }

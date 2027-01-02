@@ -29,9 +29,32 @@ typedef struct {C2Emit out;void *ctx;int k;} Destination;
 static void emitToSwift(void *ptr,int i,int start,int edge,double x,double y){
  Destination *d=ptr;d->out(d->ctx,d->k,start?10+edge:edge,x,y);
 }
+int c2energyReady(void *p){
+ Series s=*(Series*)p;
+ if(s.n<2||!(s.v[s.n-1].wh>s.v[0].wh))return 0;
+ for(int i=0;i<s.n;i++)
+  if(!isfinite(s.v[i].wh)||(i && s.v[i].wh<s.v[i-1].wh))return 0;
+ return 1;
+}
+// Validated immutable series only. Resolve plateaus at their first sample,
+// except for the final endpoint. Never read through a recorded interruption.
+int c2energyIndex(void *p,double f){
+ Series s=*(Series*)p;
+ if(!(f>=0 && f<=1))return -1;
+ if(f==1)return s.n-1;
+ int r=energyBound(s,f,0);
+ if(r>=s.n)return -1;
+ double high=plotCoordinate(s,r,1);
+ if(!r||high==f)return r;
+ if(splitBefore(s,r))return -1;
+ return f-plotCoordinate(s,r-1,1)<=high-f ? r-1:r;
+}
 int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left,double span,int width,int div,C2Axis *axes,C2Emit callback,void *ctx){
  Series s=*(Series*)p;
- int l=lowerIndex(s,left,0),r=lowerIndex(s,left+span,1),count=0;
+ int energy=mode==4;
+ if(energy)mode=FIT_RANGE;
+ int l=energy?energyBound(s,left,0):lowerIndex(s,left,0);
+ int r=energy?energyBound(s,left+span,1):lowerIndex(s,left+span,1),count=0;
  double *scratch=mode==AUTO_RANGE?malloc(sizeof(double)*(r-l)):NULL;
  unsigned char *seen=mode==AUTO_RANGE?calloc(r-l,1):NULL;
  for(int k=0;k<6;k++)if(bits&(1<<k)){
@@ -43,7 +66,7 @@ int c2render(void *p,int bits,int mode,const double *pins,int smooth,double left
    if(seen&&!seen[i-l]){seen[i-l]=1;count++;}
   }
   Destination d={callback,ctx,k};
-  emitPath(s,k,b,l,r,left,span,width,smooth,mode==AUTO_RANGE&&(isfinite(pins[k*2])||isfinite(pins[k*2+1])),emitToSwift,&d);
+  emitPath(s,energy,k,b,l,r,left,span,width,smooth,mode==AUTO_RANGE&&(isfinite(pins[k*2])||isfinite(pins[k*2+1])),emitToSwift,&d);
  }
  free(seen);free(scratch);return count;
 }

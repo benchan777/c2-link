@@ -98,6 +98,25 @@ int main(void){
  assert(c2at(&file,250,4)==100);
  Sample copy[601];memcpy(copy,v,sizeof v);
  double limits[12];for(int i=0;i<12;i++)limits[i]=NAN;
+ // Independent energy origin, plateau, endpoints, gap and invalid axes.
+ {
+  assert(!c2energyReady(&probe));
+  for(int i=0;i<4;i++){active[i].t=active[i].raw=i*1000;active[i].wh=10+(i==3?4:i>0);}
+  assert(c2energyReady(&probe));
+  assert(c2energyIndex(&probe,0)==0 && c2energyIndex(&probe,1)==3);
+  assert(c2energyIndex(&probe,.25)==1 && c2energyIndex(&probe,.8)==3);
+  assert(c2energyIndex(&probe,NAN)==-1 && c2energyIndex(&probe,1.01)==-1);
+  active[3].boundary=1;
+  assert(c2energyIndex(&probe,.8)==-1);
+  C2Axis axes[6]={0}; Check out={0};
+  c2render(&probe,8,4,limits,0,0,1,800,6,axes,sample,&out);
+  assert(out.first==0 && out.last==1 && out.starts==2);
+  out=(Check){0};
+  c2render(&probe,8,4,limits,1,.125,.25,800,6,axes,sample,&out);
+  assert(out.first==.5 && out.last==.5 && out.count==2);
+  active[2].wh=10;assert(!c2energyReady(&probe));
+  active[2].wh=NAN;assert(!c2energyReady(&probe));
+ }
  // A shorter CSV starts at the same origin and stops midway through the
  // comparison. The projection must preserve both ends and the outage.
  {

@@ -116,13 +116,28 @@ static int lowerIndex(Series s,double t,int after){
  int a=0,b=s.n;while(a<b){int m=(a+b)/2;if(s.v[m].t<t||(after&&s.v[m].t==t))a=m+1;else b=m;}return a;
 }
 typedef void (*PlotEmit)(void *,int,int,int,double,double);
-static void emitPath(Series s,int k,Band band,int l,int r,double left,double len,int pixels,int smooth,int custom,PlotEmit emit,void *ctx){
+// Energy comparisons use a dimensionless x coordinate. Never rewrite sample
+// times, which also define the boundaries used by smoothing and inspection.
+static double plotCoordinate(Series s,int i,int energy){
+ if(!energy)return s.v[i].t;
+ return (s.v[i].wh-s.v[0].wh)/(s.v[s.n-1].wh-s.v[0].wh);
+}
+static int energyBound(Series s,double f,int after){
+ int a=0,b=s.n;
+ while(a<b){
+  int m=a+(b-a)/2;
+  double x=plotCoordinate(s,m,1);
+  if(x<f||(after&&x==f))a=m+1;else b=m;
+ }
+ return a;
+}
+static void emitPath(Series s,int energy,int k,Band band,int l,int r,double left,double len,int pixels,int smooth,int custom,PlotEmit emit,void *ctx){
  int first=1,lastSide=0;
  for(int i=l;i<r;){
   double v=value(s,i,k);if(!isfinite(v)){first=1;i++;continue;}
   if(splitBefore(s,i))first=1;
-  int begin=i,mi=i,ma=i,col=(int)((s.v[i].t-left)*pixels/len);
-  while(++i<r&&!splitBefore(s,i)&&(int)((s.v[i].t-left)*pixels/len)==col){
+  int begin=i,mi=i,ma=i,col=(int)((plotCoordinate(s,i,energy)-left)*pixels/len);
+  while(++i<r&&!splitBefore(s,i)&&(int)((plotCoordinate(s,i,energy)-left)*pixels/len)==col){
    double x=value(s,i,k);if(!isfinite(x))break;
    if(x<value(s,mi,k))mi=i;if(x>value(s,ma,k))ma=i;
   }
@@ -130,7 +145,7 @@ static void emitPath(Series s,int k,Band band,int l,int r,double left,double len
   for(int j=0;j<4;j++){
    int idn=ids[j];if(j&&ids[j-1]==idn)continue;double raw=value(s,idn,k);
    int edge=side(band,raw);
-   emit(ctx,idn,first||(custom&&edge&&lastSide==edge),edge,s.n==1?.5:(s.v[idn].t-left)/len,project(band,raw,smooth?filtered(s,idn,k):raw));first=0;lastSide=edge;
+   emit(ctx,idn,first||(custom&&edge&&lastSide==edge),edge,s.n==1?.5:(plotCoordinate(s,idn,energy)-left)/len,project(band,raw,smooth?filtered(s,idn,k):raw));first=0;lastSide=edge;
   }
  }
 }

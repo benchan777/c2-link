@@ -28,6 +28,8 @@ double c2at(void *,int index,int field);
 int c2nearest(void *,double);
 int c2splitBefore(void *,int);
 double c2filtered(void *,int,int);
+int c2energyReady(void *);
+int c2energyIndex(void *,double);
 int c2firstActive(void *,double);
 double c2step(void *);
 C2Totals c2totals(void *,int,int);
